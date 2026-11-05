@@ -46,6 +46,15 @@ final class PolicyTests: XCTestCase {
         }
     }
 
+    func testOrganizationsAliasHitsTheOrgRules() {
+        for path in ["/organizations/123/hooks", "/organizations/123/hooks/9/config", "/organizations/123/actions/runners",
+                     "/Organizations/123/actions/runner-groups", "/organizations/123/actions/runners/registration-token"] {
+            XCTAssertTrue(isDenied(check("GET", path)), path)
+        }
+        XCTAssertTrue(isDenied(check("POST", "/organizations/123/repos")))
+        XCTAssertEqual(check("GET", "/organizations/123/repos"), .allow(rule: "read"))
+    }
+
     func testHardDenyIncludingMixedCaseAndAlias() {
         let cases: [(String, String)] = [
             ("GET", "/authorizations"), ("POST", "/authorizations"), ("GET", "/Applications/x/token"),

@@ -82,11 +82,15 @@ enum GitHubPolicy {
     ]
     static let graphqlStepUp: Set<String> = ["mergePullRequest", "enablePullRequestAutoMerge"]
 
-    /// `/repositories/{id}/…` is GitHub's alias for `/repos/{owner}/{repo}/…`; rules see both alike.
+    /// `/repositories/{id}/…` and `/organizations/{id}/…` are GitHub's aliases for
+    /// `/repos/{owner}/{repo}/…` and `/orgs/{org}/…` (gh's `--paginate` follows them); rules see
+    /// both alike.
     static func segments(_ path: String) -> [String] {
         var s = RoutePattern.split(path.lowercased())
         if s.count >= 2, s[0] == "repositories", s[1].allSatisfy(\.isASCIIDigitCharacter) {
             s = ["repos", s[1], "_"] + s.dropFirst(2)
+        } else if s.count >= 2, s[0] == "organizations", s[1].allSatisfy(\.isASCIIDigitCharacter) {
+            s = ["orgs", s[1]] + s.dropFirst(2)
         }
         return s
     }
