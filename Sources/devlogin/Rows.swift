@@ -126,8 +126,10 @@ struct UnlockCountdown: View {
     let until: Date?
 
     var body: some View {
-        if let until, until > .now {
-            Text(timerInterval: Date.now...until, countsDown: true)
+        // One clock read for both checks: a second read could land past `until` and trap the range.
+        let now = Date.now
+        if let until, until > now {
+            Text(timerInterval: now...until, countsDown: true)
         } else {
             Text("Open")
         }

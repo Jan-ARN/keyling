@@ -61,18 +61,20 @@ struct SecretDetail: View {
                 RowDivider()
                 FormRow("Right now") {
                     HStack(spacing: 6) {
-                        if secret.unlocked {
-                            Text("Unlocked, closes in")
-                            UnlockCountdown(until: secret.unlockedUntil).monospacedDigit()
-                        } else {
-                            Text("Locked")
+                        Group {
+                            if secret.unlocked {
+                                Text("Unlocked, closes in")
+                                UnlockCountdown(until: secret.unlockedUntil).monospacedDigit()
+                            } else {
+                                Text("Locked")
+                            }
                         }
+                        .foregroundStyle(secret.unlocked ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                         Spacer()
                         if secret.unlocked {
                             Button("Lock Now") { run("Locked") { _ = Agent.lock() } }
                         }
                     }
-                    .foregroundStyle(secret.unlocked ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                 }
             }
             FormSection("Expiry", footer: "Dev Login reminds you from 7 days before and refuses once it has expired.") {
