@@ -32,6 +32,20 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(isDenied(check("POST", "/x", host: "objects.githubusercontent.com")))
     }
 
+    func testActionsLogAndArtifactHostsAreDownloadOnly() {
+        for host in ["productionresultssa0.blob.core.windows.net", "productionresultssa17.blob.core.windows.net",
+                     "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com",
+                     "pipelinesghubeus22.actions.githubusercontent.com", "ProductionResultsSA3.blob.core.windows.net"] {
+            XCTAssertEqual(check("GET", "/actions-results/x/logs.txt", host: host), .allow(rule: "pass-host"), host)
+            XCTAssertTrue(isDenied(check("PUT", "/actions-results/x", host: host)), host)
+        }
+        for host in ["evilproductionresultssa0.blob.core.windows.net", "productionresultssa0.blob.core.windows.net.evil.com",
+                     "productionresultssa.blob.core.windows.net", "attacker.blob.core.windows.net",
+                     "productionresultssa0xblob.core.windows.net", "x.actions.githubusercontent.com"] {
+            XCTAssertEqual(check("GET", "/x", host: host), .unknownHost, host)
+        }
+    }
+
     func testHardDenyIncludingMixedCaseAndAlias() {
         let cases: [(String, String)] = [
             ("GET", "/authorizations"), ("POST", "/authorizations"), ("GET", "/Applications/x/token"),

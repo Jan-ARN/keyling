@@ -156,7 +156,12 @@ extension ProxyProfile {
         name: "github",
         socketName: "gh.sock",
         injectHosts: ["api.github.com", "uploads.github.com"],
-        passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com"],
+        // Release assets and archives, plus where Actions logs and artifacts redirect to
+        // (`gh run view --log`, `gh run download`). Downloads only, never with the token.
+        passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com",
+                    "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com"],
+        passHostPatterns: [#"productionresultssa[0-9]{1,3}\.blob\.core\.windows\.net"#,
+                           #"pipelinesghubeus[0-9]{1,3}\.actions\.githubusercontent\.com"#],
         authFormat: "token %s",
         decide: GitHubPolicy.decide,
         bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },

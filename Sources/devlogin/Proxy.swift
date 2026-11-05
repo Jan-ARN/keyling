@@ -61,7 +61,7 @@ enum Proxy {
             guard let auth = head.header("authorization"), constantTimeEqual(auth, "token \(session.capability)") else {
                 throw ProxyRefusal(403, "capability", "blocked by DevLogin: wrong or missing capability")
             }
-        } else if !profile.passHosts.contains(head.host) {
+        } else if !profile.isPassHost(head.host) {
             throw ProxyRefusal(421, "unknown-host", "blocked by DevLogin: \(head.host) is not a GitHub host")
         }
 

@@ -79,6 +79,9 @@ struct ProxyProfile {
     let injectHosts: Set<String>
     /// Hosts reached without any credential, GET and HEAD only (downloads).
     let passHosts: Set<String>
+    /// Whole-name regexes for download hosts that come in numbered families (anchored here, so
+    /// a lookalike that only starts or ends the same way never matches).
+    var passHostPatterns: [String] = []
     /// The Authorization value, with %s for the secret.
     let authFormat: String
     let decide: (ProxyRequest, CallerClass, [RoutePattern]) -> PolicyDecision
@@ -89,8 +92,14 @@ struct ProxyProfile {
 
     func authorization(_ secret: String) -> String { authFormat.replacingOccurrences(of: "%s", with: secret) }
 
+    func isPassHost(_ host: String) -> Bool {
+        let host = host.lowercased()
+        return passHosts.contains(host)
+            || passHostPatterns.contains { host.range(of: "^(?:\($0))$", options: .regularExpression) != nil }
+    }
+
     func check(_ request: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern] = []) -> PolicyDecision {
-        if passHosts.contains(request.host) {
+        if isPassHost(request.host) {
             return ["GET", "HEAD"].contains(request.method)
                 ? .allow(rule: "pass-host") : .deny(rule: "pass-host-read-only", message: "only downloads from \(request.host)")
         }
