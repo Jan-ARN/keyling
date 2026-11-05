@@ -8,6 +8,10 @@ cd "$(dirname "$0")"
 # Pinned by SHA-1 to "Apple Development: 72962267+Jan-ARN@users.noreply.github.com" (Personal Team); a name would also
 # match another certificate. The key lives in the signing keychain, which must be unlocked.
 IDENTITY="${DEVLOGIN_SIGN_IDENTITY:-0000000000000000000000000000000000000000}"
+SIGNING_KEYCHAIN="${DEVLOGIN_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
+# Relock the signing keychain however the script ends: while it is unlocked, any process
+# running as Jan could sign its own binary with his certificate.
+trap 'security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true' EXIT
 
 swift build -c release
 APP=build/DevLogin.app
@@ -23,6 +27,13 @@ cp Info.plist "$APP/Contents/"
 codesign --force --options runtime --sign "$IDENTITY" --identifier io.github.jan-arn.keyling "$APP"
 
 if [[ "${1:-}" == install ]]; then
+    # The agent only talks to its own exact build (cdhash), so stop the old one first.
+    # Builds before the proxy don't know __stop-agent (and would open the app), so ask only newer ones.
+    if ~/.local/bin/devlogin help 2>/dev/null | grep -q "devlogin policy allow"; then
+        ~/.local/bin/devlogin __stop-agent >/dev/null 2>&1 || true
+    fi
+    sleep 0.3
+    pkill -f "DevLogin.app/Contents/MacOS/devlogin __agent" 2>/dev/null || true
     mkdir -p ~/Applications ~/.local/bin
     rm -rf ~/Applications/DevLogin.app
     cp -R "$APP" ~/Applications/
