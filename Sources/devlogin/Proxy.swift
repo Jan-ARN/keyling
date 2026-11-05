@@ -92,7 +92,7 @@ enum Proxy {
             }
         }
 
-        let upstream = Upstream(host: head.host)
+        let upstream = try Upstream(host: head.host)
         try upstream.connect()
         let authorization = secret.map(profile.authorization)
         try upstream.send(HTTPHead.upstreamHead(head, authorization: authorization, bodyLength: request.body.count) + Data(request.body))

@@ -87,3 +87,18 @@ final class ProcessTests: XCTestCase {
         XCTAssertTrue(peer.satisfies(CodeHash.requirement(cdhash: try XCTUnwrap(CodeHash.ofFile("/usr/bin/curl")))))
     }
 }
+
+#if DEBUG
+final class DebugUpstreamTests: XCTestCase {
+    func testHarnessNeverFallsBackToRealGitHub() throws {
+        XCTAssertThrowsError(try DebugSeams.upstreamTarget(nil, harness: true))
+        XCTAssertThrowsError(try DebugSeams.upstreamTarget("http://127.0.0.1", harness: true))
+        XCTAssertThrowsError(try DebugSeams.upstreamTarget("127.0.0.1:8123", harness: true))
+        XCTAssertThrowsError(try DebugSeams.upstreamTarget("https://127.0.0.1:8123", harness: true))
+        XCTAssertNil(try DebugSeams.upstreamTarget(nil, harness: false))
+        let target = try XCTUnwrap(DebugSeams.upstreamTarget("http://127.0.0.1:8123", harness: true))
+        XCTAssertEqual(target.host, "127.0.0.1")
+        XCTAssertEqual(target.port, 8123)
+    }
+}
+#endif

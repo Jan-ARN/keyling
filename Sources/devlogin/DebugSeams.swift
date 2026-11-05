@@ -5,8 +5,6 @@ import Foundation
 enum DebugSeams {
     #if DEBUG
     private static let env = ProcessInfo.processInfo.environment
-    /// Plain HTTP upstream that every proxied host is sent to, e.g. http://127.0.0.1:8123.
-    static let upstream: URL? = env["DEVLOGIN_DEBUG_UPSTREAM"].flatMap(URL.init(string:))
     /// Turns on the harness: records live as files, sealing uses a software key, nothing prompts.
     static let fakeToken: String? = env["DEVLOGIN_DEBUG_FAKE_TOKEN"]
     static let supportDir: String? = env["DEVLOGIN_DEBUG_SUPPORT_DIR"]
@@ -15,6 +13,20 @@ enum DebugSeams {
     /// Skips the CLI's static cdhash check, so the agent's own check can be tested.
     static let skipStaticPin = env["DEVLOGIN_DEBUG_SKIP_STATIC_PIN"] == "1"
     static var harness: Bool { fakeToken != nil }
+
+    /// Plain HTTP upstream that every proxied host is sent to (DEVLOGIN_DEBUG_UPSTREAM, e.g.
+    /// http://127.0.0.1:8123). Inside the harness a missing or unreadable
+    /// override is an error, never a quiet fallback to the real GitHub.
+    static func upstreamTarget(_ raw: String? = env["DEVLOGIN_DEBUG_UPSTREAM"], harness: Bool = harness) throws -> (host: String, port: UInt16)? {
+        guard let raw else {
+            if harness { throw CLIError("DEVLOGIN_DEBUG_UPSTREAM is required in the harness") }
+            return nil
+        }
+        guard let url = URL(string: raw), url.scheme == "http", let host = url.host, !host.isEmpty,
+              let port = url.port, let p = UInt16(exactly: port), p > 0
+        else { throw CLIError("DEVLOGIN_DEBUG_UPSTREAM must look like http://127.0.0.1:<port>") }
+        return (host, p)
+    }
     static var forwardedEnvironment: [String] {
         env.filter { $0.key.hasPrefix("DEVLOGIN_DEBUG_") }.map { "\($0.key)=\($0.value)" }
     }
@@ -27,7 +39,6 @@ enum DebugSeams {
         exit(2)
     }
     #else
-    static let upstream: URL? = nil
     static let fakeToken: String? = nil
     static let supportDir: String? = nil
     static let promptApproves = false

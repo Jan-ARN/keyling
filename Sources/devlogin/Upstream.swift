@@ -8,10 +8,10 @@ final class Upstream {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "devlogin.upstream")
 
-    init(host: String) {
+    init(host: String) throws {
         #if DEBUG
-        if let override = DebugSeams.upstream, let h = override.host, let port = override.port {
-            connection = NWConnection(host: NWEndpoint.Host(h), port: NWEndpoint.Port(integerLiteral: UInt16(port)), using: .tcp)
+        if let target = try DebugSeams.upstreamTarget() {
+            connection = NWConnection(host: NWEndpoint.Host(target.host), port: NWEndpoint.Port(integerLiteral: target.port), using: .tcp)
             return
         }
         #endif
