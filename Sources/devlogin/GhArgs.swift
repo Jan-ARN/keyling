@@ -22,9 +22,6 @@ enum GhArgs {
         // Cobra skips flags (and their values) when it looks for the subcommand, so any later
         // word may be the one it runs: `gh auth --hostname x token` runs `auth token`.
         let later = Set(words.dropFirst())
-        if args.isEmpty || args.contains(where: helpFlags.contains) || command.map(offline.contains) == true {
-            return .noSession
-        }
         if command == "auth" {
             if let hit = later.intersection(authRefused).sorted().first { return .refuse("gh auth \(hit) is handled by DevLogin, not gh") }
             if later.contains("status"), args.contains(where: isShowToken) { return .refuse("refusing to print the token") }
@@ -47,6 +44,10 @@ enum GhArgs {
                     return .refuse("gh api may only call GitHub")
                 }
             }
+        }
+        // After the refusals, so a stray -h can't skip them.
+        if args.isEmpty || args.contains(where: helpFlags.contains) || command.map(offline.contains) == true {
+            return .noSession
         }
         return .session
     }

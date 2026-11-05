@@ -43,6 +43,7 @@ final class GhArgsTests: XCTestCase {
             XCTAssertTrue(refused(line), line)
         }
         XCTAssertEqual(verdict("api x --jq .environment"), .session)
+        XCTAssertTrue(refused("api x --jq $ENV.GH_TOKEN -h"), "a stray -h does not skip the refusals")
     }
 
     func testApiHostRules() {
@@ -75,7 +76,7 @@ final class ExecEnvTests: XCTestCase {
 
     func testNoTokenWithoutSessionAndPromptsOnTTY() {
         let env = ExecEnv.gh(["GH_TOKEN": "old"], capability: nil, stdinIsTTY: true)
-        XCTAssertNil(env["GH_TOKEN"])
+        XCTAssertEqual(env["GH_TOKEN"], ExecEnv.noSessionToken)
         XCTAssertNil(env["GH_PROMPT_DISABLED"])
     }
 

@@ -81,6 +81,8 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
 - `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
   `… is locked; run devlogin unlock gh`.
 - `gh --version`, `help`, `completion` and `-h` run with no session and never prompt.
+- Step-up prompts are always raised by the agent, so merge, dispatch and release writes depend on
+  the windowless agent being able to show Touch ID. If it can't, those writes are refused.
 - Until Jan has confirmed that the windowless agent can show Touch ID (`devlogin debug-prompt` in
   a DEBUG build, then `touch …/DevLogin/lazy-unlock`), the CLI asks for Touch ID before it
   execs gh, through the same broker. With lazy unlock on, the agent asks on the first request

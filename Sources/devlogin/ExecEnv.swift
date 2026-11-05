@@ -12,13 +12,15 @@ enum ExecEnv {
         return dropped.contains(upper) || droppedPrefixes.contains { upper.hasPrefix($0) } || upper.hasSuffix("_PROXY")
     }
 
+    /// Stands in for the capability when no session is needed, so gh never falls back to a
+    /// token of its own (an old keyring entry) for calls that need none.
+    static let noSessionToken = "dlcap_none"
+
     /// For gh in proxy mode. `capability` is nil for calls that need no session (--version, help).
     static func gh(_ base: [String: String], capability: String?, stdinIsTTY: Bool) -> [String: String] {
         var env = base.filter { !isDropped($0.key) }
-        if let capability {
-            env["GH_TOKEN"] = capability
-            env["GITHUB_TOKEN"] = capability
-        }
+        env["GH_TOKEN"] = capability ?? noSessionToken
+        env["GITHUB_TOKEN"] = capability ?? noSessionToken
         env["GH_CONFIG_DIR"] = GhSetup.configDir
         env["GH_NO_UPDATE_NOTIFIER"] = "1"
         env["GH_NO_EXTENSION_UPDATE_NOTIFIER"] = "1"
