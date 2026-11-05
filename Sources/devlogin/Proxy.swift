@@ -5,8 +5,10 @@ import Foundation
 /// for, then sends the request to GitHub over TLS with the real token. gh never sees the token,
 /// so reading gh's environment or memory gains nothing.
 enum Proxy {
+    /// Listens on the profile's socket. TCP profiles listen per record instead (see TCPListeners).
     static func start(profile: ProxyProfile) throws {
-        let fd = try UnixSocket.listen(Support.path(profile.socketName))
+        guard let socket = profile.socketName else { return }
+        let fd = try UnixSocket.listen(Support.path(socket))
         AgentServer.serve(fd, label: profile.name) { handle($0, profile: profile) }
     }
 
@@ -16,19 +18,21 @@ enum Proxy {
         var message: String
     }
 
-    static func handle(_ fd: Int32, profile: ProxyProfile) {
+    /// `listener`: the TCP listener the connection came in on (its record and port), nil for a
+    /// Unix socket.
+    static func handle(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID? = nil) {
         UnixSocket.setTimeout(fd, seconds: 30)
         var log = ProxyLog.Line(pid: 0, caller: "-", method: "-", path: "-", status: 0, rule: "")
         defer { ProxyLog.write(log) }
         do {
-            try serve(fd, profile: profile, log: &log)
+            try serve(fd, profile: profile, listener: listener, log: &log)
         } catch let outcome as ProxyRefusal {
             log.status = outcome.status
             log.rule = outcome.rule
             try? UnixSocket.writeAll(fd, HTTPHead.response(status: outcome.status, message: outcome.message))
         } catch {
             // A failure after the response head went out is the end of that response, not a
-            // second one: gh already has its status line.
+            // second one: the client already has its status line.
             guard log.status == 0 else { return }
             log.status = 502
             log.rule = "upstream-error"
@@ -36,30 +40,52 @@ enum Proxy {
         }
     }
 
-    private static func serve(_ fd: Int32, profile: ProxyProfile, log: inout ProxyLog.Line) throws {
-        // 1-4: who is calling, by the kernel's account.
+    /// 1-4: who is calling, by the kernel's account, and the session it belongs to.
+    private static func identify(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID?) throws -> (SessionTable.Session, pid_t) {
+        if let listener {
+            guard let found = TCPPeer.identify(fd, listener: listener) else {
+                throw ProxyRefusal(403, "no-session", "blocked by Keyling: this connection does not come from a \(profile.name) session")
+            }
+            return found
+        }
         guard let peer = PeerIdentity.of(socket: fd) else { throw ProxyRefusal(403, "no-peer", "blocked by Keyling: unknown peer") }
-        log.pid = peer.pid
-        guard let session = AgentServer.sessions.authorize(pid: peer.pid, pidversion: peer.pidversion) else {
-            throw ProxyRefusal(403, "no-session", "blocked by Keyling: this process has no gh session; run gh through keyling")
+        let noSession = profile.name == ProxyProfile.github.name
+            ? "blocked by Keyling: this process has no gh session; run gh through keyling"
+            : "blocked by Keyling: this process has no \(profile.name) session; run it through keyling exec"
+        guard let session = AgentServer.sessions.authorize(pid: peer.pid, pidversion: peer.pidversion, profile: profile.name) else {
+            throw ProxyRefusal(403, "no-session", noSession)
         }
-        log.caller = session.caller.callerClass.rawValue
         guard let cdhash = session.policy.cdhash, peer.satisfies(CodeHash.requirement(cdhash: cdhash)) else {
-            throw ProxyRefusal(403, "cdhash", "blocked by Keyling: this is not the gh binary that was trusted")
+            throw ProxyRefusal(403, "cdhash", "blocked by Keyling: this is not the program that was trusted")
         }
-        guard peer.isIntact else { throw ProxyRefusal(403, "code-integrity", "blocked by Keyling: gh is being debugged or invalid") }
+        guard peer.isIntact else { throw ProxyRefusal(403, "code-integrity", "blocked by Keyling: the program is being debugged or invalid") }
+        return (session, peer.pid)
+    }
+
+    private static func serve(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID?, log: inout ProxyLog.Line) throws {
+        let (session, pid) = try identify(fd, profile: profile, listener: listener)
+        log.pid = pid
+        log.caller = session.caller.callerClass.rawValue
+        let fixedHost = profile.upstream(session.policy)
 
         var reader = HTTPReader(SocketSource(fd: fd))
         let head: HTTPRequestHead
-        do { head = try HTTPHead.parse(reader.readHead()) } catch { throw ProxyRefusal(400, "bad-request", "blocked by Keyling: \(error)") }
+        do { head = try HTTPHead.parse(reader.readHead(), loopbackHost: fixedHost != nil) } catch {
+            throw ProxyRefusal(400, "bad-request", "blocked by Keyling: \(error)")
+        }
         log.method = head.method
         log.path = head.path
+        if let refusal = profile.admit(head, session.policy) { throw ProxyRefusal(403, "browser-origin", refusal) }
 
-        // 5: the capability, for hosts that would get the real token.
-        let injects = profile.injectHosts.contains(head.host)
+        // 5: the capability, for hosts that would get the real credential.
+        let host = fixedHost ?? head.host
+        let injects = fixedHost != nil || profile.injectHosts.contains(head.host)
         if injects {
-            guard let auth = head.header("authorization"), constantTimeEqual(auth, "token \(session.capability)") else {
-                throw ProxyRefusal(403, "capability", "blocked by Keyling: wrong or missing capability")
+            if let format = profile.capabilityFormat {
+                let expected = format.replacingOccurrences(of: "%s", with: session.capability)
+                guard let auth = head.header("authorization"), constantTimeEqual(auth, expected) else {
+                    throw ProxyRefusal(403, "capability", "blocked by Keyling: wrong or missing capability")
+                }
             }
         } else if !profile.isPassHost(head.host) {
             throw ProxyRefusal(421, "unknown-host", "blocked by Keyling: \(head.host) is not a GitHub host")
@@ -67,17 +93,17 @@ enum Proxy {
 
         // 6: the policy first, so a request that would be refused never raises Touch ID.
         var body: [UInt8]
-        do { body = try reader.readBody(head.body, cap: profile.bodyCap(head.host, head.path)) } catch {
+        do { body = try reader.readBody(head.body, cap: profile.bodyCap(host, head.path)) } catch {
             throw ProxyRefusal(400, "bad-body", "blocked by Keyling: \(error)")
         }
-        var request = ProxyRequest(method: head.method, host: head.host, path: head.path, body: body)
+        var request = ProxyRequest(method: head.method, host: host, path: head.path, body: body, query: head.query)
         do { request.body = try profile.canonicalBody(request) } catch {
             throw ProxyRefusal(403, "body-unreadable", "blocked by Keyling: a request body it cannot read")
         }
         let extra = (session.policy.extraAllow ?? []).compactMap { try? RoutePattern.parseExtra($0) }
-        let decision = profile.isFollowUp(request) && AgentServer.sessions.takeFollowUp(pid: peer.pid)
+        let decision = profile.isFollowUp(request) && AgentServer.sessions.takeFollowUp(pid: pid, profile: profile.name)
             ? .allow(rule: "follow-up-of-merge")
-            : profile.check(request, caller: session.caller.callerClass, extraAllow: extra)
+            : profile.check(request, caller: session.caller.callerClass, extraAllow: extra, policy: session.policy)
         switch decision {
         case .allow(let rule), .stepUp(let rule, _): log.rule = rule
         case .deny(let rule, let message): throw ProxyRefusal(403, rule, message)
@@ -98,13 +124,29 @@ enum Proxy {
             }
         }
 
-        let upstream = try Upstream(host: head.host)
+        let target: String
+        let authorization: String?
+        if let secret {
+            do { target = try profile.upstreamTarget(head, secret) } catch {
+                throw ProxyRefusal(403, "no-such-value", "blocked by Keyling: \(error)")
+            }
+            authorization = profile.authorization(secret)
+            // A stored value with a line break would add headers of its own.
+            if let authorization, !authorization.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) {
+                throw ProxyRefusal(502, "bad-secret", "Keyling: the stored value cannot go in a header")
+            }
+        } else {
+            (target, authorization) = (head.target, nil)
+        }
+        let upstream = try Upstream(host: host)
         try upstream.connect()
-        let authorization = secret.map(profile.authorization)
-        try upstream.send(HTTPHead.upstreamHead(head, authorization: authorization, bodyLength: request.body.count) + Data(request.body))
+        // Cookies for localhost (other dev servers' sessions) never go to a fixed upstream.
+        let alsoDrop: Set<String> = fixedHost != nil ? ["cookie", "origin", "referer"] : []
+        try upstream.send(HTTPHead.upstreamHead(head, host: host, target: target, authorization: authorization,
+                                                bodyLength: request.body.count, alsoDrop: alsoDrop) + Data(request.body))
         try splice(from: { try upstream.receive() }, to: { try UnixSocket.writeAll(fd, $0) }, status: &log.status)
         if case .stepUp(let rule, _) = decision, profile.grantsFollowUp.contains(rule), (200..<300).contains(log.status) {
-            AgentServer.sessions.grantFollowUp(pid: peer.pid)
+            AgentServer.sessions.grantFollowUp(pid: pid, profile: profile.name)
         }
     }
 
@@ -112,6 +154,12 @@ enum Proxy {
     /// sessions get an immediate `403 locked`.
     private static func unlockedSecret(_ key: WindowStore.Key, session: SessionTable.Session, head: HTTPRequestHead) throws -> String {
         if let value = AgentServer.windows.use(key) { return value }
+        if session.policy.tierValue == .c {
+            // No prompt by design: the Secure Enclave key of a tier C record has no fingerprint rule.
+            let value = try Secrets.open(session.record, reason: "use \(session.id)")
+            AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: .c)
+            return value
+        }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: locked; run `keyling unlock \(session.id)`")
         guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }
         let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
@@ -120,7 +168,7 @@ enum Proxy {
         do {
             try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) }) {
                 let value = try Secrets.open(session.record, reason: reason)
-                AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy))
+                AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue)
                 AgentNotify.post("\(session.id) unlocked", body: "Asked by: \(session.caller.label)")
             }
         } catch {

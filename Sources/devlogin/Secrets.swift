@@ -30,7 +30,23 @@ struct SecretPolicy: Codable, Equatable {
     /// Extra write rules Jan allowed with `keyling policy allow`.
     var extraAllow: [String]?
 
+    /// Touch ID tier (A, B or C); absent means A (every gh record before tiers).
+    var tier: String?
+    /// The one host the proxy sends this record's requests to, set at add time (not gh).
+    var upstream: String?
+    /// prod or dev, for profiles whose policy differs between them (myapi).
+    var environment: String?
+    /// The loopback TCP port the agent listens on for this record (myapi, web-app).
+    var port: Int?
+    /// web-app: the dev server's own port, the only browser origin allowed.
+    var originPort: Int?
+    /// PostHog: the projects requests may name.
+    var projects: [Int]?
+    /// Names of the values in a record that holds several (Discord events); the values stay sealed.
+    var valueNames: [String]?
+
     var isProxy: Bool { mode == "proxy" }
+    var tierValue: Tier { tier.flatMap(Tier.init(rawValue:)) ?? .a }
 }
 
 /// One protected secret as stored in the keychain. Without this Mac's Secure Enclave and
@@ -190,8 +206,11 @@ enum Secrets {
         }
         guard SecureEnclave.isAvailable else { throw CLIError("this Mac has no Secure Enclave") }
         var error: Unmanaged<CFError>?
+        // Tier C opens without a prompt: the key still lives in this Mac's Secure Enclave, only
+        // without the fingerprint requirement.
+        let flags: SecAccessControlCreateFlags = policy.tierValue == .c ? [.privateKeyUsage] : [.privateKeyUsage, .biometryCurrentSet]
         guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], &error)
+            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error)
         else { throw CLIError("could not create Touch ID access control: \(error!.takeRetainedValue())") }
         let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
         let (ephemeral, sealed) = try SecretCrypto.seal(value, policy: policyData, recipient: enclave.publicKey)
@@ -203,7 +222,8 @@ enum Secrets {
     /// background caller with nobody at the Mac fails instead of hanging.
     static func open(_ record: SecretRecord, reason: String, timeout: TimeInterval = 60) throws -> String {
         if DebugSeams.harness {
-            guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied") }
+            let silent = (try? record.decodedPolicy())?.tierValue == .c
+            guard silent || DebugSeams.promptApproves else { throw CLIError("Touch ID was denied") }
             let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: record.enclaveKey)
             return try SecretCrypto.open(record) { try key.sharedSecretFromKeyAgreement(with: $0) }
         }
@@ -345,22 +365,48 @@ enum SecretOps {
     @discardableResult
     static func add(id: String, program: String, envVar: String, windowMinutes: Int, expires: Date?,
                     renewURL: String?, value: String, presence: Presence = .touchID) throws -> SecretPolicy {
+        try add(id: id, program: program, envVar: envVar, windowMinutes: windowMinutes, expires: expires,
+                renewURL: renewURL, value: value, options: nil, presence: presence)
+    }
+
+    /// `options` names a proxy profile (posthog, discord, myapi, web-app) and what it needs;
+    /// nil keeps the old behaviour: gh goes through its proxy, anything else gets the value in `envVar`.
+    @discardableResult
+    static func add(id: String, program: String, envVar: String?, windowMinutes: Int, expires: Date?,
+                    renewURL: String?, value: String, options: ProfileOptions?, presence: Presence = .touchID) throws -> SecretPolicy {
         guard !id.isEmpty, id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
+        let profile: ProxyProfile? = try options.map {
+            guard let p = ProxyProfile.named($0.profile), p.name != ProxyProfile.github.name else {
+                throw CLIError("unknown profile \($0.profile); use one of \(ProxyProfile.addable.joined(separator: ", "))")
+            }
+            return p
+        }
+        let envVar = envVar ?? profile?.defaultEnvVar ?? ""
         guard envVar.range(of: "^[A-Z_][A-Z0-9_]*$", options: .regularExpression) != nil else {
             throw CLIError("the variable must be a name like GH_TOKEN")
         }
         guard (0...24 * 60).contains(windowMinutes) else { throw CLIError("minutes must be 0…1440") }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw CLIError("no token given") }
         let binary = try Secrets.resolvedPath(program)
         var policy = SecretPolicy(id: id, requestedPath: program, binary: binary, binarySHA256: "", envVar: envVar,
                                   windowSeconds: windowMinutes * 60)
-        if isGh(binary) {
+        if let profile, let options {
+            policy.mode = "proxy"
+            policy.profile = profile.name
+            policy.tier = (options.tier ?? profile.defaultTier).rawValue
+            try profile.configure(&policy, options)
+            if policy.tierValue != .a { policy.windowSeconds = Int(Tier.longWindow) }
+            trimmed = try profile.normalizeValue(trimmed)
+            guard renewURL == nil else { throw CLIError("--renew-url is for GitHub tokens only") }
+        } else if isGh(binary) {
             policy.mode = "proxy"
             policy.profile = ProxyProfile.github.name
+            policy.renewURL = try RenewURL.validated(renewURL ?? defaultRenewURL(binary: binary))
+        } else {
+            policy.renewURL = try RenewURL.validated(renewURL)
         }
         policy.expires = expires
-        policy.renewURL = try RenewURL.validated(renewURL ?? defaultRenewURL(binary: binary))
         try pin(&policy, program: program)
         if (try? Secrets.load(id)) != nil { try presence.confirm(PromptText.touchID("replace the stored \(id) token", by: Callers.who())) }
         try Secrets.save(Secrets.seal(trimmed, policy: policy), id: id)
@@ -380,8 +426,10 @@ enum SecretOps {
         if policy.expires == nil { policy.expires = record.expires }
         if policy.renewURL == nil { policy.renewURL = record.renewURL.flatMap { RenewURL.isValid($0) ? $0 : nil } }
         try edit(&policy)
-        let value = try presence.open(record, PromptText.touchID(reason(policy), window: window ? policy.windowSeconds : nil,
-                                                                 by: Callers.who(), context: context))
+        let prompt = PromptText.touchID(reason(policy), window: window ? policy.windowSeconds : nil, by: Callers.who(), context: context)
+        // A tier C record opens without a fingerprint, so a change to it asks for one on its own.
+        if (try record.decodedPolicy()).tierValue == .c || policy.tierValue == .c { try presence.confirm(prompt) }
+        let value = try presence.open(record, prompt)
         let resealed = try Secrets.seal(value, policy: policy)
         let wasOpen = Agent.isOpen(id, digest: record.digest)
         try Secrets.save(resealed, id: id)

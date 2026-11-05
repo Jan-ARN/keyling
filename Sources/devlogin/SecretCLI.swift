@@ -83,16 +83,19 @@ enum SecretCLI {
                 print("\(s.id)  \(mode) → \(s.policy.requestedPath)  window \(s.policy.windowSeconds / 60) min\(expiry)")
             }
         case "add":
-            guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
-                throw CLIError("usage: keyling secret add <id> --exec <path> --env <VAR> [--window <minutes>] [--expires <date>]")
+            let options = try profileOptions(args)
+            guard let id = args.positional.first, let exec = args.options["exec"], options != nil || args.options["env"] != nil else {
+                throw CLIError("usage: keyling secret add <id> --exec <path> (--env <VAR> | --profile <name> …) [--window <minutes>] [--expires <date>]")
             }
             let expires = try args.options["expires"].flatMap(Expiry.parse)
             let window = try minutes(args.options["window"] ?? "15")
             _ = try Secrets.resolvedPath(exec)
             _ = try RenewURL.validated(args.options["renew-url"])
-            let policy = try SecretOps.add(id: id, program: exec, envVar: envVar, windowMinutes: window, expires: expires,
-                                           renewURL: args.options["renew-url"], value: try readSecretInput())
-            let how = policy.isProxy ? "through Keyling's proxy (it never sees the token)" : "as \(envVar)"
+            let policy = try SecretOps.add(id: id, program: exec, envVar: args.options["env"], windowMinutes: window, expires: expires,
+                                           renewURL: args.options["renew-url"], value: try readSecretInput(prompt: options?.profile == "discord"
+                                               ? "Webhooks as JSON {\"event\": \"https://discord.com/api/webhooks/…\"} (not shown): " : "Token (not shown): "),
+                                           options: options)
+            let how = policy.isProxy ? "through Keyling's proxy (it never sees the token)" : "as \(policy.envVar)"
             print("added \(id): only \(policy.binary) can use it, \(how), after Touch ID"
                 + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `keyling secret expires`)"))
         case "setup-gh":
@@ -128,16 +131,60 @@ enum SecretCLI {
     // MARK: exec
 
     private static func exec(_ raw: [String]) throws {
-        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: keyling exec <id> -- <args…>") }
-        let id = raw[0]
+        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>") }
+        let ids = raw[0].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard !ids.contains(""), Set(ids).count == ids.count else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>") }
         let programArgs = Array(raw.dropFirst(2))
-        let record = try Secrets.load(id)
-        let policy = try record.decodedPolicy()
-        if policy.isProxy {
-            try execProxy(id, record: record, policy: policy, args: programArgs)
-        } else {
-            try execWithEnv(id, record: record, policy: policy, args: programArgs)
+        let records = try ids.map { id in
+            let record = try Secrets.load(id)
+            return (id, record, try record.decodedPolicy())
         }
+        if records.count == 1, let (id, record, policy) = records.first {
+            if !policy.isProxy { return try execWithEnv(id, record: record, policy: policy, args: programArgs) }
+            if policy.profile == ProxyProfile.github.name { return try execProxy(id, record: record, policy: policy, args: programArgs) }
+        }
+        try execProfiles(records, args: programArgs)
+    }
+
+    /// One program with sessions for one or more non-gh proxy secrets (`keyling exec posthog,discord -- …`).
+    /// All of them must trust the same program, and each must be a different profile.
+    private static func execProfiles(_ records: [(String, SecretRecord, SecretPolicy)], args: [String]) throws {
+        var items: [(id: String, record: SecretRecord, policy: SecretPolicy, profile: ProxyProfile)] = []
+        for (id, record, policy) in records {
+            guard policy.isProxy, let profile = policy.profile.flatMap(ProxyProfile.named), profile.name != ProxyProfile.github.name else {
+                throw CLIError("\(id) can't be combined: only proxy secrets other than gh's go together")
+            }
+            items.append((id, record, policy, profile))
+        }
+        guard let first = items.first else { throw CLIError("no secret named") }
+        guard items.allSatisfy({ $0.policy.binary == first.policy.binary && $0.policy.cdhash == first.policy.cdhash }) else {
+            throw CLIError("\(items.map(\.id).joined(separator: ", ")) trust different programs; add them for the same one")
+        }
+        guard Set(items.map(\.profile.name)).count == items.count else { throw CLIError("two secrets of the same profile in one exec") }
+        for item in items {
+            guard pinHolds(item.policy) else {
+                throw CLIError("\(item.policy.requestedPath) changed since it was approved (an update, or tampering). "
+                    + "If you updated it, run `keyling repin \(item.id)` in a terminal yourself.")
+            }
+            if let refusal = item.profile.refuseArgs(args) { throw CLIError(refusal) }
+            if let reminder = try Expiry.check(item.record, id: item.id) { Expiry.remindOncePerDay(reminder, id: item.id) }
+        }
+        var grants: [ExecEnv.Grant] = []
+        for item in items {
+            let capability = Capability.make()
+            let (open, port) = try Agent.openSessionWithPort(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
+            if !open {
+                if noPrompt { throw CLIError("\(item.id) is locked; run `keyling unlock \(item.id)`") }
+                if !lazyUnlock {
+                    _ = try unlock(item.id, record: item.record, policy: item.policy, action: summary(item.policy, args)) {
+                        Agent.isOpen(item.id, digest: item.record.digest)
+                    }
+                }
+            }
+            grants.append(.init(profile: item.profile, policy: item.policy, capability: capability, port: port))
+        }
+        for item in items { UsageLog.write(id: item.id, action: summary(item.policy, args)) }
+        replace(with: first.policy.binary, args: args, env: ExecEnv.proxied(ProcessInfo.processInfo.environment, grants: grants))
     }
 
     private static func execProxy(_ id: String, record: SecretRecord, policy: SecretPolicy, args: [String]) throws {
@@ -351,11 +398,38 @@ enum SecretCLI {
         return m
     }
 
-    private static func readSecretInput() throws -> String {
+    /// `--profile` and what it takes, or nil without one.
+    private static func profileOptions(_ args: ArgList) throws -> ProfileOptions? {
+        guard let name = args.options["profile"] else {
+            let extra = ["upstream", "environment", "tier", "port", "origin-port", "projects"].filter { args.options[$0] != nil }
+            if let first = extra.first { throw CLIError("--\(first) needs --profile") }
+            return nil
+        }
+        func number(_ key: String) throws -> Int? {
+            try args.options[key].map { text in
+                guard let n = Int(text) else { throw CLIError("--\(key) must be a number") }
+                return n
+            }
+        }
+        let tier = try args.options["tier"].map { text in
+            guard let t = Tier(rawValue: text.uppercased()) else { throw CLIError("--tier must be A, B or C") }
+            return t
+        }
+        let projects = try args.options["projects"].map { text in
+            try text.split(separator: ",").map { part in
+                guard let n = Int(part.trimmingCharacters(in: .whitespaces)), n > 0 else { throw CLIError("--projects is a comma-separated list of project numbers") }
+                return n
+            }
+        }
+        return ProfileOptions(profile: name, upstream: args.options["upstream"], environment: args.options["environment"], tier: tier,
+                              port: try number("port"), originPort: try number("origin-port"), projects: projects)
+    }
+
+    private static func readSecretInput(prompt: String = "Token (not shown): ") throws -> String {
         var value: String
         if isatty(0) == 1 {
             var buffer = [CChar](repeating: 0, count: 8192)
-            guard readpassphrase("Token (not shown): ", &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil else {
+            guard readpassphrase(prompt, &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil else {
                 throw CLIError("no token entered")
             }
             value = String(cString: buffer)

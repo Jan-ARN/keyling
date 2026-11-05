@@ -17,6 +17,7 @@ final class WindowStore {
         var opened: Date
         var lastUse: Date
         var idle: TimeInterval
+        var tier: Tier
     }
 
     static let hardCap: TimeInterval = 8 * 3600
@@ -36,11 +37,11 @@ final class WindowStore {
         min(w.lastUse.addingTimeInterval(w.idle), w.opened.addingTimeInterval(cap))
     }
 
-    func open(_ key: Key, value: String, idle: TimeInterval) {
+    func open(_ key: Key, value: String, idle: TimeInterval, tier: Tier = .a) {
         lock.withLock {
             windows = windows.filter { $0.key.id != key.id }
             let t = now()
-            windows[key] = Window(value: value, opened: t, lastUse: t, idle: max(idle, 1))
+            windows[key] = Window(value: value, opened: t, lastUse: t, idle: max(idle, 1), tier: tier)
         }
     }
 
@@ -74,11 +75,15 @@ final class WindowStore {
     }
 
     @discardableResult
-    func closeAll() -> [String] {
+    func closeAll() -> [String] { close(tiers: Set(Tier.allCases)) }
+
+    /// Closes the windows of these tiers only (a screen lock closes tier A, not B or C).
+    @discardableResult
+    func close(tiers: Set<Tier>) -> [String] {
         lock.withLock {
-            let ids = Set(windows.keys.map(\.id)).sorted()
-            windows.removeAll()
-            return ids
+            let closing = windows.filter { tiers.contains($0.value.tier) }
+            for key in closing.keys { windows[key] = nil }
+            return Set(closing.keys.map(\.id)).sorted()
         }
     }
 
@@ -91,20 +96,33 @@ final class WindowStore {
 
     var isEmpty: Bool { lock.withLock { windows.isEmpty } }
 
-    static let lockNotifications: [Notification.Name] = [
+    /// Screen lock and switching to another user: tier A closes, B and C stay.
+    static let screenLockNotifications: [Notification.Name] = [
         // Not display sleep: the screen lock that follows it (when a password is required) closes
         // the window anyway, and display sleep alone would cost a prompt after every short pause.
-        NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
-        Notification.Name("com.apple.screenIsLocked"),
-        Notification.Name("com.apple.logoutContinued"), NSWorkspace.willPowerOffNotification,
+        NSWorkspace.sessionDidResignActiveNotification, Notification.Name("com.apple.screenIsLocked"),
     ]
 
-    /// Closes every window when any of `names` is posted on `center`.
-    func closeOn(_ names: [Notification.Name] = WindowStore.lockNotifications, center: NotificationCenter) {
+    /// Sleep, logout and power off: every window closes.
+    static let endNotifications: [Notification.Name] = [
+        NSWorkspace.willSleepNotification, Notification.Name("com.apple.logoutContinued"), NSWorkspace.willPowerOffNotification,
+    ]
+
+    static let lockNotifications = screenLockNotifications + endNotifications
+
+    /// Closes the windows of `tiers` when any of `names` is posted on `center`.
+    func closeOn(_ names: [Notification.Name] = WindowStore.lockNotifications, center: NotificationCenter,
+                 tiers: Set<Tier> = Set(Tier.allCases)) {
         for name in names {
-            let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.closeAll() }
+            let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.close(tiers: tiers) }
             observers.append((center, token))
         }
+    }
+
+    /// The agent's wiring: a screen lock closes tier A, an end of the session closes everything.
+    func closeOnLockAndEnd(center: NotificationCenter) {
+        closeOn(Self.screenLockNotifications, center: center, tiers: [.a])
+        closeOn(Self.endNotifications, center: center)
     }
 }
 

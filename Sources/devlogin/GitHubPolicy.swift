@@ -302,7 +302,7 @@ enum GitHubPolicy {
 extension ProxyProfile {
     static let github = ProxyProfile(
         name: "github",
-        socketName: "gh.sock",
+        transport: .unix("gh.sock"),
         injectHosts: ["api.github.com", "uploads.github.com"],
         // Release assets and archives, plus where Actions logs and artifacts redirect to
         // (`gh run view --log`, `gh run download`). Downloads only, never with the token.
@@ -310,8 +310,9 @@ extension ProxyProfile {
                     "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com"],
         passHostPatterns: [#"productionresultssa[0-9]{1,2}\.blob\.core\.windows\.net"#,
                            #"pipelinesghubeus[0-9]{1,2}\.actions\.githubusercontent\.com"#],
-        authFormat: "token %s",
-        decide: GitHubPolicy.decide,
+        capabilityFormat: "token %s",
+        injection: .header("token %s"),
+        decide: { GitHubPolicy.decide($0, caller: $1.caller, extraAllow: $1.extraAllow) },
         bodyCap: { host, path in
             if host == "uploads.github.com" { return GitHubPolicy.uploadBodyCap }
             return host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap
@@ -319,5 +320,8 @@ extension ProxyProfile {
         canonicalBody: GitHubPolicy.canonicalBody,
         grantsFollowUp: ["pr-merge", "graphql:mergePullRequest"],
         isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge,
-        shadowsExtra: GitHubPolicy.hardDenyCovering)
+        shadowsExtra: GitHubPolicy.hardDenyCovering,
+        defaultTier: .a,
+        defaultEnvVar: "GH_TOKEN",
+        subject: "GitHub")
 }

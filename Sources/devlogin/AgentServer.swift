@@ -24,10 +24,12 @@ enum AgentServer {
         restoreCooldown()
         broker.onCooldownChange = { writeCooldown($0) }
         serve(server, label: "agent", handler: handle)
-        do {
-            try Proxy.start(profile: .github)
-        } catch {
-            AgentNotify.log("proxy did not start: \(error)")
+        for profile in ProxyProfile.all {
+            do {
+                try Proxy.start(profile: profile)
+            } catch {
+                AgentNotify.log("\(profile.name) proxy did not start: \(error)")
+            }
         }
 
         let sweep = DispatchSource.makeTimerSource(queue: .global())
@@ -39,8 +41,8 @@ enum AgentServer {
         }
         sweep.resume()
 
-        windows.closeOn(center: NSWorkspace.shared.notificationCenter)
-        windows.closeOn(center: DistributedNotificationCenter.default())
+        windows.closeOnLockAndEnd(center: NSWorkspace.shared.notificationCenter)
+        windows.closeOnLockAndEnd(center: DistributedNotificationCenter.default())
         SleepWatch.start { windows.closeAll() }
         AgentNotify.requestPermission()
         RunLoop.main.run()
@@ -50,7 +52,7 @@ enum AgentServer {
     static func stop() -> Never {
         writeCooldown(broker.cooldownUntil)
         unlink(Agent.socketPath)
-        unlink(Support.path(ProxyProfile.github.socketName))
+        for socket in ProxyProfile.all.compactMap(\.socketName) { unlink(Support.path(socket)) }
         exit(0)
     }
 
@@ -112,14 +114,14 @@ enum AgentServer {
         case "put":
             let (id, record, policy) = try record(request)
             guard let value = request.value else { throw CLIError("bad put") }
-            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy))
+            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue)
             broker.end(id, approved: true)
             AgentNotify.post("\(id) unlocked", body: request.note ?? "")
         case "status":
             let (id, record, _) = try record(request)
             response.windowOpen = windows.isOpen(.init(id: id, digest: record.digest))
         case "session-open":
-            response.windowOpen = try openSession(request, peer: peer)
+            (response.windowOpen, response.port) = try openSession(request, peer: peer)
         case "prompt-begin":
             guard let id = request.id else { throw CLIError("missing id") }
             switch broker.begin(id, asker: peer.pid) {
@@ -155,23 +157,27 @@ enum AgentServer {
         return response
     }
 
-    /// Proxy windows last at least a minute: gh makes several requests per command.
+    /// Proxy windows last at least a minute: gh makes several requests per command. Tiers B
+    /// and C last the whole 8 h.
     static func idleSeconds(_ policy: SecretPolicy) -> TimeInterval {
-        TimeInterval(policy.isProxy ? max(policy.windowSeconds, 60) : policy.windowSeconds)
+        if policy.isProxy, policy.tierValue != .a { return Tier.longWindow }
+        return TimeInterval(policy.isProxy ? max(policy.windowSeconds, 60) : policy.windowSeconds)
     }
 
-    private static func openSession(_ request: Agent.Request, peer: PeerIdentity) throws -> Bool {
+    private static func openSession(_ request: Agent.Request, peer: PeerIdentity) throws -> (Bool, Int?) {
         let (id, record, policy) = try record(request)
-        guard policy.isProxy, let profile = policy.profile, ProxyProfile.named(profile) != nil, policy.cdhash != nil else {
+        guard policy.isProxy, let name = policy.profile, let profile = ProxyProfile.named(name), policy.cdhash != nil else {
             throw CLIError("\(id) is not a proxy secret")
         }
         guard let capability = request.capability, capability.hasPrefix("dlcap_"), capability.count == 70 else {
             throw CLIError("bad capability")
         }
         let caller = Callers.describe(pid: peer.pid)
+        // The listener comes first: once the session exists, its program may start any moment.
+        let port = profile.isTCP ? Int(try TCPListeners.ensure(id: id, policy: policy, profile: profile)) : nil
         try sessions.open(.init(pid: peer.pid, id: id, digest: record.digest, capability: capability,
                                 noPrompt: request.noPrompt ?? false, caller: caller, policy: policy, record: record))
-        return windows.isOpen(.init(id: id, digest: record.digest))
+        return (windows.isOpen(.init(id: id, digest: record.digest)) || policy.tierValue == .c, port)
     }
 
     // MARK: Cooldown across restarts

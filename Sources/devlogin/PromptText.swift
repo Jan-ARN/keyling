@@ -71,9 +71,11 @@ enum PromptText {
         return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
     }
 
-    /// What a secret is used as: "GitHub" for the gh proxy, else its id.
+    /// What a secret is used as: "GitHub" for the gh proxy, the service for other profiles,
+    /// else its id.
     static func subject(id: String, profile: String?) -> String {
-        profile == ProxyProfile.github.name ? "GitHub" : id
+        guard let p = profile.flatMap(ProxyProfile.named) else { return id }
+        return p.name == ProxyProfile.github.name ? p.subject : "\(p.subject) (\(id))"
     }
 
     /// A step-up rule in plain words ("merge pull request a/b#12"). `target` is what the policy

@@ -28,6 +28,46 @@ enum ExecEnv {
         return env
     }
 
+    /// What one proxy session puts in the program's environment.
+    struct Grant {
+        var profile: ProxyProfile
+        var policy: SecretPolicy
+        var capability: String
+        /// The loopback port of a TCP profile.
+        var port: Int?
+    }
+
+    /// Node reads these to load code or change TLS trust (NODE_OPTIONS=--require, NODE_EXTRA_CA_CERTS).
+    static func isNodeVariable(_ key: String) -> Bool { key.uppercased().hasPrefix("NODE_") }
+
+    /// For programs with proxy sessions other than gh's: the caller's environment without what
+    /// redirects or loads code, plus each session's capability (and port).
+    static func proxied(_ base: [String: String], grants: [Grant]) -> [String: String] {
+        var env = base.filter { !isDropped($0.key) && !isNodeVariable($0.key) }
+        for grant in grants {
+            if grant.profile.name == "myapi" {
+                env = env.filter { !$0.key.uppercased().hasPrefix("MYAPI_") }
+            }
+        }
+        for grant in grants {
+            switch grant.profile.name {
+            case "myapi":
+                env["MYAPI_API_KEY"] = grant.capability
+                if let port = grant.port { env["MYAPI_BASE_URL"] = "http://127.0.0.1:\(port)" }
+            case "web-app":
+                // The browser sends a placeholder; the dev server's /api proxy goes to Keyling,
+                // which adds the stored token. Empty API domain: the app uses a same-origin /api.
+                if let port = grant.port { env["API_PROXY_TARGET"] = "http://127.0.0.1:\(port)" }
+                env["APP_API_DOMAIN"] = ""
+                env["REACT_APP_API_TOKEN"] = "Bearer keyling"
+                if let origin = grant.policy.originPort { env["PORT"] = String(origin) }
+            default:
+                env[grant.policy.envVar] = grant.capability
+            }
+        }
+        return env
+    }
+
     /// For env-mode secrets: the caller's environment without DYLD_*, plus the secret.
     static func plain(_ base: [String: String], envVar: String, value: String) -> [String: String] {
         var env = base.filter { !$0.key.uppercased().hasPrefix("DYLD_") }
@@ -67,7 +107,7 @@ enum GhSetup {
         let dir = URL(fileURLWithPath: folder, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         chmod(dir.path, 0o700)
-        let socket = Support.path(ProxyProfile.github.socketName)
+        let socket = Support.path(ProxyProfile.github.socketName ?? "gh.sock")
         try write(configYAML(socket: socket), to: dir.appendingPathComponent("config.yml"))
         if let user {
             guard user.range(of: "^[A-Za-z0-9-]{1,39}$", options: .regularExpression) != nil else { throw CLIError("not a GitHub user name: \(user)") }

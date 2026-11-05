@@ -14,6 +14,12 @@ struct HTTPRequestHead: Equatable {
 
     var path: String { String(target.prefix { $0 != "?" }) }
 
+    /// The query without `?`, or nil when the target has none.
+    var query: String? {
+        guard let mark = target.firstIndex(of: "?") else { return nil }
+        return String(target[target.index(after: mark)...])
+    }
+
     func header(_ name: String) -> String? {
         headers.first { $0.name.lowercased() == name }?.value
     }
@@ -38,8 +44,10 @@ enum HTTPHead {
     private static let droppedHeaders: Set = ["authorization", "connection", "keep-alive", "te", "trailer",
                                               "transfer-encoding", "content-length", "host"]
 
-    /// Parses a head that ends with CRLF CRLF (included in `bytes`).
-    static func parse(_ bytes: [UInt8]) throws -> HTTPRequestHead {
+    /// Parses a head that ends with CRLF CRLF (included in `bytes`). `loopbackHost`: the Host
+    /// must name this Mac literally (`localhost`, `127.0.0.1` or `[::1]`, any port), for
+    /// profiles whose upstream is fixed and whose clients talk to a local socket or port.
+    static func parse(_ bytes: [UInt8], loopbackHost: Bool = false) throws -> HTTPRequestHead {
         guard bytes.count <= maxHeadBytes else { throw HTTPReject("head too large") }
         guard bytes.count >= 4, Array(bytes.suffix(4)) == [13, 10, 13, 10] else { throw HTTPReject("head not terminated") }
         try checkBytes(bytes)
@@ -60,9 +68,9 @@ enum HTTPHead {
             }
             headers.append((name, value))
         }
-        guard let host = headers.first(where: { $0.name.lowercased() == "host" })?.value, isHostName(host) else {
-            throw HTTPReject("missing or invalid Host")
-        }
+        guard let host = headers.first(where: { $0.name.lowercased() == "host" })?.value,
+              loopbackHost ? isLoopbackHost(host) : isHostName(host)
+        else { throw HTTPReject(loopbackHost ? "Host must be localhost or 127.0.0.1" : "missing or invalid Host") }
         let head = HTTPRequestHead(method: method, target: target, headers: headers, host: host.lowercased(),
                                    body: try bodyFraming(headers))
         try checkPath(head.path)
@@ -105,6 +113,10 @@ enum HTTPHead {
     private static func isHostName(_ host: String) -> Bool {
         !host.isEmpty && host.count <= 253
             && host.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }
+    }
+
+    static func isLoopbackHost(_ host: String) -> Bool {
+        host.range(of: #"^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func bodyFraming(_ headers: [(name: String, value: String)]) throws -> HTTPRequestHead.Body {
@@ -178,11 +190,14 @@ enum HTTPHead {
 
     /// The head sent upstream: client credentials and hop-by-hop headers dropped, the real
     /// credential added for inject hosts, framing recomputed, one request per connection.
-    static func upstreamHead(_ head: HTTPRequestHead, authorization: String?, bodyLength: Int) -> Data {
-        var out = "\(head.method) \(head.target) HTTP/1.1\r\nHost: \(head.host)\r\n"
+    /// `host` and `target` replace the client's for profiles with a fixed upstream (and Discord's
+    /// path secret).
+    static func upstreamHead(_ head: HTTPRequestHead, host: String? = nil, target: String? = nil,
+                             authorization: String?, bodyLength: Int, alsoDrop: Set<String> = []) -> Data {
+        var out = "\(head.method) \(target ?? head.target) HTTP/1.1\r\nHost: \(host ?? head.host)\r\n"
         for (name, value) in head.headers {
             let lower = name.lowercased()
-            if droppedHeaders.contains(lower) || lower.hasPrefix("proxy-") { continue }
+            if droppedHeaders.contains(lower) || alsoDrop.contains(lower) || lower.hasPrefix("proxy-") { continue }
             out += "\(name): \(value)\r\n"
         }
         if let authorization { out += "Authorization: \(authorization)\r\n" }
