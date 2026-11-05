@@ -77,6 +77,9 @@ enum Secrets {
             let ephemeral = try P256.KeyAgreement.PublicKey(rawRepresentation: record.ephemeralPublicKey)
             key = try symmetricKey(enclave.sharedSecretFromKeyAgreement(with: ephemeral),
                                    ephemeral: record.ephemeralPublicKey)
+        } catch let error as NSError where error.domain == LAErrorDomain {
+            let timedOut = error.code == LAError.appCancel.rawValue
+            throw CLIError(timedOut ? "nobody confirmed Touch ID within \(Int(timeout)) s" : "Touch ID was denied")
         } catch {
             throw CLIError("Touch ID was not confirmed (\(error.localizedDescription)). If you added or removed "
                 + "a fingerprint, the secret is locked for good: remove it and add it again from 1Password.")
