@@ -11,7 +11,8 @@ struct KeychainError: Error, CustomStringConvertible {
     init(message: String) { description = message }
 }
 
-/// One generic-password item per account in the login keychain, all under one service.
+/// One generic-password item per account in the login keychain, all under one service. Every
+/// query is pinned to the login keychain (see LoginKeychain).
 enum Keychain {
     static let service = "dev-login"
 
@@ -26,7 +27,7 @@ enum Keychain {
 
     /// Reads attributes only; never asks for the password, so it never prompts.
     static func list() throws -> [Account] {
-        var q = query()
+        var q = try LoginKeychain.pinned(query())
         q[kSecMatchLimit as String] = kSecMatchLimitAll
         q[kSecReturnAttributes as String] = true
         var result: CFTypeRef?
@@ -45,7 +46,7 @@ enum Keychain {
     }
 
     static func password(_ id: String) throws -> String {
-        var q = query(id)
+        var q = try LoginKeychain.pinned(query(id))
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         q[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -57,7 +58,7 @@ enum Keychain {
     }
 
     static func add(_ account: Account, password: String) throws {
-        var q = query(account.id)
+        var q = try LoginKeychain.forAdding(query(account.id))
         q.merge(attributes(account)) { $1 }
         q[kSecValueData as String] = Data(password.utf8)
         let status = SecItemAdd(q as CFDictionary, nil)
@@ -69,12 +70,12 @@ enum Keychain {
         var attrs = attributes(account)
         attrs[kSecAttrAccount as String] = account.id
         if let password { attrs[kSecValueData as String] = Data(password.utf8) }
-        let status = SecItemUpdate(query(id) as CFDictionary, attrs as CFDictionary)
+        let status = SecItemUpdate(try LoginKeychain.pinned(query(id)) as CFDictionary, attrs as CFDictionary)
         guard status == errSecSuccess else { throw KeychainError(status) }
     }
 
     static func delete(_ id: String) throws {
-        let status = SecItemDelete(query(id) as CFDictionary)
+        let status = SecItemDelete(try LoginKeychain.pinned(query(id)) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 
