@@ -117,8 +117,78 @@ final class PolicyTests: XCTestCase {
                        .allow(rule: "graphql-read"))
         XCTAssertEqual(graphql("mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { url } } }"),
                        .allow(rule: "graphql-mutation"))
-        XCTAssertEqual(graphql("mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"),
-                       .stepUp(rule: "graphql:mergePullRequest"))
+        XCTAssertEqual(graphql(merge, variables: ["input": ["pullRequestId": "PR_1", "mergeMethod": "SQUASH"]]),
+                       .stepUp(rule: "graphql:mergePullRequest", detail: "GraphQL mergePullRequest PR_1"))
+    }
+
+    private let merge = "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}"
+    private let review = "mutation PullRequestReviewAdd($input:AddPullRequestReviewInput!){addPullRequestReview(input:$input){clientMutationId}}"
+
+    private func graphql(_ query: String, variables: [String: Any]) -> PolicyDecision {
+        let body = try! JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
+        return check("POST", "/graphql", body: String(decoding: body, as: UTF8.self))
+    }
+
+    func testOneFingerprintApprovesExactlyOneNamedMerge() {
+        let one = ["input": ["pullRequestId": "PR_1"]]
+        XCTAssertEqual(graphql("mutation M($input: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input: $input) { clientMutationId } }",
+                               variables: one),
+                       .stepUp(rule: "graphql:enablePullRequestAutoMerge", detail: "GraphQL enablePullRequestAutoMerge PR_1"))
+        let refused: [(String, [String: Any])] = [
+            ("mutation($a: MergePullRequestInput!, $b: MergePullRequestInput!) { a: mergePullRequest(input: $a) { clientMutationId } b: mergePullRequest(input: $b) { clientMutationId } }",
+             ["a": ["pullRequestId": "X"], "b": ["pullRequestId": "Y"]]),
+            ("mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } createIssue(input: {}) { clientMutationId } }", one),
+            ("mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } enablePullRequestAutoMerge(input: $input) { clientMutationId } }", one),
+            ("mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }", [:]),
+            ("mutation($input: MergePullRequestInput = {pullRequestId: \"X\"}) { mergePullRequest(input: $input) { clientMutationId } }", [:]),
+            ("mutation($input: MergePullRequestInput!) { ...F } fragment F on Mutation { mergePullRequest(input: $input) { clientMutationId } }", one),
+            ("mutation($input: MergePullRequestInput!) { ... on Mutation { mergePullRequest(input: $input) { clientMutationId } } }", one),
+            ("query { viewer { login } } mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }", one),
+            ("mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input, input: $input) { clientMutationId } }", one),
+            (merge, ["input": ["pullRequestId": 5]]),
+            (merge, ["input": "x"]),
+        ]
+        for (query, variables) in refused {
+            XCTAssertTrue(isDenied(graphql(query, variables: variables)), query)
+        }
+    }
+
+    func testApprovalsNeedTouchIDCommentsDoNot() {
+        XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "APPROVE"]]),
+                       .stepUp(rule: "graphql:approve", detail: "GraphQL approve pull request PR_1"))
+        XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "COMMENT", "body": "x"]]),
+                       .allow(rule: "graphql-mutation"))
+        XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "REQUEST_CHANGES"]]),
+                       .allow(rule: "graphql-mutation"))
+        XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1"]]), .allow(rule: "graphql-mutation"))
+        XCTAssertTrue(isDenied(graphql("mutation { addPullRequestReview(input: {pullRequestId: \"X\", event: APPROVE}) { clientMutationId } }")))
+        XCTAssertTrue(isDenied(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": 1]])))
+
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"APPROVE","body":"lgtm"}"#),
+                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews"))
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"approve"}"#),
+                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews"))
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews/7/events", body: #"{"event":"APPROVE"}"#),
+                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews/7/events"))
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"COMMENT","body":"x"}"#), .allow(rule: "pr-review"))
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"body":"pending"}"#), .allow(rule: "pr-review"))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/pulls/3/reviews", body: "not json")))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":["APPROVE"]}"#)))
+    }
+
+    func testReviewBodiesAreForwardedAsChecked() throws {
+        let r = ProxyRequest(method: "POST", host: "api.github.com", path: "/repos/a/b/pulls/3/reviews",
+                             body: Array(#"{"event":"COMMENT","event":"APPROVE","body":"a/b"}"#.utf8))
+        let canonical = try GitHubPolicy.canonicalBody(r)
+        let object = try JSONSerialization.jsonObject(with: Data(canonical)) as! [String: Any]
+        XCTAssertEqual(object.count, 2)
+        XCTAssertEqual(gh.check(ProxyRequest(method: r.method, host: r.host, path: r.path, body: canonical), caller: .human),
+                       GitHubPolicy.review(ProxyRequest(method: r.method, host: r.host, path: r.path, body: canonical), rule: "pr-review"))
+        XCTAssertTrue(String(decoding: canonical, as: UTF8.self).contains("\"event\":\"\(object["event"] as! String)\""))
+        XCTAssertThrowsError(try GitHubPolicy.canonicalBody(ProxyRequest(method: "POST", host: "api.github.com",
+                                                                          path: "/repos/a/b/pulls/3/reviews", body: Array("[1]".utf8))))
+        let issue = ProxyRequest(method: "POST", host: "api.github.com", path: "/repos/a/b/issues", body: Array("raw".utf8))
+        XCTAssertEqual(try GitHubPolicy.canonicalBody(issue), Array("raw".utf8))
     }
 
     func testGraphQLLexerReadsTrickyButHarmlessDocuments() throws {

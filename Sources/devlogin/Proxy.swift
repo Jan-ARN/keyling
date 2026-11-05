@@ -72,12 +72,12 @@ enum Proxy {
         }
         var request = ProxyRequest(method: head.method, host: head.host, path: head.path, body: body)
         do { request.body = try profile.canonicalBody(request) } catch {
-            throw ProxyRefusal(403, "graphql-unreadable", "blocked by DevLogin: GraphQL request it cannot read")
+            throw ProxyRefusal(403, "body-unreadable", "blocked by DevLogin: a request body it cannot read")
         }
         let extra = (session.policy.extraAllow ?? []).compactMap { try? RoutePattern.parseExtra($0) }
         let decision = profile.check(request, caller: session.caller.callerClass, extraAllow: extra)
         switch decision {
-        case .allow(let rule), .stepUp(let rule): log.rule = rule
+        case .allow(let rule), .stepUp(let rule, _): log.rule = rule
         case .deny(let rule, let message): throw ProxyRefusal(403, rule, message)
         case .unknownHost: throw ProxyRefusal(421, "unknown-host", "blocked by DevLogin: \(head.host) is not a GitHub host")
         }
@@ -85,9 +85,9 @@ enum Proxy {
         // 7: the window, checked on every request; then step-up.
         let key = WindowStore.Key(id: session.id, digest: session.digest)
         let secret = injects ? try unlockedSecret(key, session: session, head: head) : nil
-        if case .stepUp(let rule) = decision {
+        if case .stepUp(let rule, let detail) = decision {
             guard !session.noPrompt else { throw ProxyRefusal(403, "\(rule):background", "blocked by DevLogin: \(rule) needs Touch ID") }
-            let reason = PromptText.request(caller: session.caller.label, method: head.method, path: head.path)
+            let reason = PromptText.request(caller: session.caller.label, action: detail ?? "\(head.method) \(head.path)")
             do {
                 try AgentServer.broker.run("step-up:\(UUID().uuidString)") { try TouchID.confirm(reason) }
             } catch {

@@ -37,6 +37,10 @@ enum PromptText {
 
     /// "Claude Code wants to use gh for “POST /repos/a/b/issues”".
     static func request(caller: String, method: String, path: String) -> String {
-        clean("\(clean(caller, cap: 60)) wants to use GitHub: \(quoted("\(method) \(path)"))")
+        request(caller: caller, action: "\(method) \(path)")
+    }
+
+    static func request(caller: String, action: String) -> String {
+        clean("\(clean(caller, cap: 60)) wants to use GitHub: \(quoted(action))")
     }
 }

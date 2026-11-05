@@ -8,6 +8,26 @@ enum GraphQLScan {
         var hasSubscription = false
         /// Top-level fields of every mutation operation in the document.
         var mutationFields: Set<String> = []
+        /// Operations in the document (queries, mutations, subscriptions, shorthand).
+        var operationCount = 0
+        /// How many top-level mutation fields the document calls, fragments expanded, so two
+        /// aliased calls of one mutation count twice.
+        var mutationFieldCount = 0
+        /// Top-level fields written directly in a mutation's selection, in order, with their
+        /// arguments. Fields reached through a fragment are only in `mutationFields`.
+        var directMutationFields: [Field] = []
+        /// A mutation's top-level selection uses a fragment spread or inline fragment.
+        var mutationUsesFragments = false
+    }
+
+    struct Field: Equatable {
+        var name: String
+        var arguments: [String: Argument]
+    }
+
+    enum Argument: Equatable {
+        case variable(String)
+        case literal
     }
 
     static func scan(_ source: String) throws -> Summary {
@@ -88,6 +108,7 @@ enum GraphQLScan {
 
     private struct Selection {
         var fields: [String] = []
+        var arguments: [[String: Argument]] = []
         var spreads: [String] = []
         var inline: [Selection] = []
     }
@@ -123,8 +144,10 @@ enum GraphQLScan {
             while peek != nil {
                 switch peek {
                 case .punct("{"):
+                    summary.operationCount += 1
                     _ = try selectionSet()
                 case .name("query"), .name("mutation"), .name("subscription"):
+                    summary.operationCount += 1
                     let kind = try name()
                     if case .name = peek { _ = try name() }
                     if peek == .punct("(") { try variableDefinitions() }
@@ -146,13 +169,22 @@ enum GraphQLScan {
             }
             for set in mutations {
                 var seen: Set<String> = []
-                try collect(set, into: &summary.mutationFields, seen: &seen)
+                var all: [String] = []
+                try collect(set, into: &all, seen: &seen)
+                summary.mutationFields.formUnion(all)
+                summary.mutationFieldCount += all.count
+                for (field, arguments) in zip(set.fields, set.arguments) {
+                    summary.directMutationFields.append(Field(name: field, arguments: arguments))
+                }
+                if !set.spreads.isEmpty || !set.inline.isEmpty { summary.mutationUsesFragments = true }
             }
             return summary
         }
 
-        func collect(_ set: Selection, into fields: inout Set<String>, seen: inout Set<String>) throws {
-            fields.formUnion(set.fields)
+        /// Every top-level field, fragments expanded. A fragment spread twice counts once (GraphQL
+        /// merges identical fields), and counting it once more only makes the check stricter.
+        func collect(_ set: Selection, into fields: inout [String], seen: inout Set<String>) throws {
+            fields += set.fields
             for inline in set.inline { try collect(inline, into: &fields, seen: &seen) }
             for spread in set.spreads {
                 guard let fragment = fragments[spread] else { throw GraphQLError("unknown fragment") }
@@ -183,7 +215,7 @@ enum GraphQLScan {
                     field = try name()
                 }
                 set.fields.append(field)
-                if peek == .punct("(") { try arguments() }
+                set.arguments.append(peek == .punct("(") ? try arguments() : [:])
                 try directives()
                 if peek == .punct("{") { _ = try selectionSet() }
             }
@@ -192,14 +224,28 @@ enum GraphQLScan {
             return set
         }
 
-        mutating func arguments() throws {
+        /// A field's or directive's arguments: which are bare variables, which literals. A
+        /// repeated argument name is refused (GitHub would pick one; the check might pick the other).
+        @discardableResult
+        mutating func arguments() throws -> [String: Argument] {
             try expect("(")
+            var out: [String: Argument] = [:]
             while peek != .punct(")") {
-                _ = try name()
+                let key = try name()
                 try expect(":")
+                let isVariable = peek == .punct("$")
+                let start = i
                 try value()
+                let argument: Argument
+                if isVariable, i == start + 2, case .name(let variable) = tokens[start + 1] {
+                    argument = .variable(variable)
+                } else {
+                    argument = .literal
+                }
+                guard out.updateValue(argument, forKey: key) == nil else { throw GraphQLError("duplicate argument") }
             }
             try expect(")")
+            return out
         }
 
         mutating func directives() throws {

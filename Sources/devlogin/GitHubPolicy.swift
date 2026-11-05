@@ -117,6 +117,7 @@ enum GitHubPolicy {
         }
         guard r.host == "api.github.com" else { return writeDenied }
         if let rule = writeAllow.first(where: { $0.pattern.matches(method: r.method, segments: segs) }) {
+            if reviewRules.contains(rule.name) { return review(r, rule: rule.name) }
             return .allow(rule: rule.name)
         }
         if extraAllow.contains(where: { $0.matches(method: r.method, segments: segs) }) {
@@ -124,6 +125,47 @@ enum GitHubPolicy {
         }
         return writeDenied
     }
+
+    // MARK: Approvals
+
+    /// An approval can satisfy branch protection for someone else's PR, so it needs Touch ID like
+    /// a merge. Comments and change requests stay plain writes.
+    static let reviewRules: Set = ["pr-review", "pr-review-event"]
+    static let reviewRuleRoutes = writeAllow.filter { reviewRules.contains($0.name) }.map(\.pattern)
+    static let harmlessReviewEvents: Set = ["COMMENT", "REQUEST_CHANGES"]
+
+    static func review(_ r: ProxyRequest, rule: String) -> PolicyDecision {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(r.body))) as? [String: Any] else {
+            return r.body.isEmpty ? .allow(rule: rule)
+                : .deny(rule: "\(rule):unreadable", message: "blocked by DevLogin: a review body it cannot read")
+        }
+        switch object["event"] {
+        case nil, is NSNull: return .allow(rule: rule)
+        case let event as String where harmlessReviewEvents.contains(event.uppercased()): return .allow(rule: rule)
+        case is String: return .stepUp(rule: "pr-approve", detail: "approve \(r.method) \(r.path)")
+        default: return .deny(rule: "\(rule):unreadable", message: "blocked by DevLogin: a review event it cannot read")
+        }
+    }
+
+    /// Review bodies are re-encoded like GraphQL bodies, so GitHub reads the `event` that was checked
+    /// (a duplicate key can't say COMMENT to the check and APPROVE to GitHub).
+    static func canonicalReview(_ body: [UInt8]) throws -> [UInt8] {
+        guard !body.isEmpty else { return body }
+        guard let object = try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any] else {
+            throw GraphQLError("review body must be one object")
+        }
+        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+    }
+
+    static func canonicalBody(_ r: ProxyRequest) throws -> [UInt8] {
+        guard r.host == "api.github.com", r.method == "POST" else { return r.body }
+        if r.path.lowercased() == "/graphql" { return try canonicalGraphQL(r.body) }
+        let segs = segments(r.path)
+        if reviewRuleRoutes.contains(where: { $0.matches(method: r.method, segments: segs) }) { return try canonicalReview(r.body) }
+        return r.body
+    }
+
+    // MARK: GraphQL
 
     /// The forwarded GraphQL body: one JSON object with a string `query`, re-encoded so GitHub
     /// receives exactly what was checked (no duplicate keys, no parser differences).
@@ -148,10 +190,35 @@ enum GitHubPolicy {
         if let first = refused.sorted().first {
             return .deny(rule: "graphql-mutation:\(first)", message: "blocked by DevLogin: mutation \(first) not allowed")
         }
-        if let step = summary.mutationFields.intersection(graphqlStepUp).sorted().first {
-            return .stepUp(rule: "graphql:\(step)")
+        let variables = object["variables"] as? [String: Any] ?? [:]
+        if let sensitive = summary.mutationFields.intersection(graphqlStepUp.union([graphqlReview])).sorted().first {
+            return sensitiveMutation(sensitive, summary: summary, variables: variables)
         }
         return .allow(rule: summary.mutationFields.isEmpty ? "graphql-read" : "graphql-mutation")
+    }
+
+    static let graphqlReview = "addPullRequestReview"
+
+    /// Merges, auto-merge and reviews must come alone, the way gh sends them: one operation, one
+    /// top-level field written directly, `input: $variable`. Then the prompt can name the one PR
+    /// a fingerprint approves, and one fingerprint can't approve a batch.
+    static func sensitiveMutation(_ name: String, summary: GraphQLScan.Summary, variables: [String: Any]) -> PolicyDecision {
+        let shape = PolicyDecision.deny(rule: "graphql-\(name):shape",
+                                        message: "blocked by DevLogin: \(name) must be the only mutation in its request, with input: $variable")
+        guard summary.operationCount == 1, summary.mutationFieldCount == 1, !summary.mutationUsesFragments,
+              let field = summary.directMutationFields.first, field.name == name, field.arguments.count == 1,
+              case .variable(let variable)? = field.arguments["input"],
+              let input = variables[variable] as? [String: Any],
+              let pullRequest = input["pullRequestId"] as? String
+        else { return shape }
+        let target = PromptText.clean(pullRequest, cap: 40)
+        guard name == graphqlReview else { return .stepUp(rule: "graphql:\(name)", detail: "GraphQL \(name) \(target)") }
+        switch input["event"] {
+        case nil, is NSNull: return .allow(rule: "graphql-mutation")
+        case let event as String where harmlessReviewEvents.contains(event): return .allow(rule: "graphql-mutation")
+        case is String: return .stepUp(rule: "graphql:approve", detail: "GraphQL approve pull request \(target)")
+        default: return shape
+        }
     }
 }
 
@@ -169,7 +236,5 @@ extension ProxyProfile {
         authFormat: "token %s",
         decide: GitHubPolicy.decide,
         bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },
-        canonicalBody: { r in
-            r.host == "api.github.com" && r.method == "POST" && r.path.lowercased() == "/graphql" ? try GitHubPolicy.canonicalGraphQL(r.body) : r.body
-        })
+        canonicalBody: GitHubPolicy.canonicalBody)
 }
