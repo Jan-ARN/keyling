@@ -92,7 +92,9 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
   - After 3 denials in a row it stops asking: 30 s at first, doubling up to 5 min. An approval
     resets this.
   - Prompt text is stripped of control, line-break and bidi characters and capped at
-    200 characters. Claude Code is named by its code signature, not by its process name.
+    200 characters. Claude Code is named by its code signature, not by its process name. Other
+    callers are shown by name only when Apple or an Apple-issued developer identity signed them;
+    anything else reads `“name” (unverified)`.
 - `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
   `… is locked; run devlogin unlock gh`.
 - `gh --version`, `help`, `completion` and `-h` run with no session and never prompt.

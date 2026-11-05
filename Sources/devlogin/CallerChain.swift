@@ -14,6 +14,9 @@ enum Callers {
     static let claudeRequirement =
         "identifier \"com.anthropic.claude-code\" and anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\""
 
+    /// How many ancestors the label names. All `limit` are checked for Claude Code.
+    static let shown = 5
+
     /// Ancestors of `pid`, nearest first, starting with its parent.
     static func describe(pid: pid_t, limit: Int = 8) -> CallerInfo {
         var names: [String] = []
@@ -24,13 +27,13 @@ enum Callers {
             if isClaudeCode(pid: p) {
                 callerClass = .claudeCode
                 names.append("Claude Code")
-            } else {
-                names.append(name(of: p))
+            } else if names.count < shown {
+                names.append(label(name(of: p), signed: satisfies(pid: p, signedRequirement)))
             }
             current = parent(of: p)
         }
-        let label = names.isEmpty ? "unknown" : names.prefix(5).joined(separator: " ← ")
-        return CallerInfo(callerClass: callerClass, label: PromptText.clean(label, cap: 120))
+        let text = names.isEmpty ? "unknown" : names.prefix(shown).joined(separator: " ← ")
+        return CallerInfo(callerClass: callerClass, label: PromptText.clean(text, cap: 120))
     }
 
     /// The chain above this process, for the CLI's own prompts and log lines.
@@ -52,12 +55,25 @@ enum Callers {
         return "pid \(pid)"
     }
 
-    static func isClaudeCode(pid: pid_t) -> Bool {
+    /// Code Apple signed or a developer identity Apple issued (Developer ID, App Store). Only such
+    /// a program is shown under its own name; anyone can name an unsigned binary "Terminal".
+    static let signedRequirement = "anchor apple generic"
+
+    /// "zsh" for signed code, "“Terminal” (unverified)" otherwise. The words "Claude Code" are
+    /// only ever shown for the signature-checked Claude Code.
+    static func label(_ name: String, signed: Bool) -> String {
+        let name = PromptText.clean(name, cap: 40)
+        return signed ? name : "\(PromptText.quoted(name, cap: 40)) (unverified)"
+    }
+
+    static func isClaudeCode(pid: pid_t) -> Bool { satisfies(pid: pid, claudeRequirement) }
+
+    static func satisfies(pid: pid_t, _ requirementText: String) -> Bool {
         var code: SecCode?
         var requirement: SecRequirement?
         let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
         guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(claudeRequirement as CFString, [], &requirement) == errSecSuccess, let requirement
+              SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess, let requirement
         else { return false }
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }

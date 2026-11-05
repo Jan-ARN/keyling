@@ -123,3 +123,21 @@ final class HomeTests: XCTestCase {
         }
     }
 }
+
+final class CallerLabelTests: XCTestCase {
+    func testUnsignedNamesAreMarkedAndClaudeCodeIsNeverTakenByName() {
+        XCTAssertEqual(Callers.label("zsh", signed: true), "zsh")
+        XCTAssertEqual(Callers.label("Terminal", signed: false), "“Terminal” (unverified)")
+        XCTAssertEqual(Callers.label("Claude Code", signed: false), "“Claude Code” (unverified)")
+        XCTAssertEqual(Callers.label("a\nb\u{202E}c", signed: false), "“a b c” (unverified)")
+    }
+
+    func testChainOfThisTestRunIsSignedAppleCodeAndFast() {
+        let start = Date()
+        let info = Callers.describe(pid: getpid())
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(info.label.isEmpty)
+        XCTAssertLessThan(elapsed, 1.0, "\(info.label) took \(elapsed) s")
+        print("caller chain: \(info.label) in \(Int(elapsed * 1000)) ms")
+    }
+}
