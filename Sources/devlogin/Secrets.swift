@@ -29,9 +29,62 @@ struct SecretRecord: Codable {
     var enclaveKey: Data
     var ephemeralPublicKey: Data
     var sealed: Data
+    /// When the token stops working, and where to make a new one. Not sealed: they only drive reminders.
+    var expires: Date?
+    var renewURL: String?
 
     func decodedPolicy() throws -> SecretPolicy {
         try JSONDecoder().decode(SecretPolicy.self, from: policy)
+    }
+}
+
+/// Reminders before a token runs out, and a clear error once it has.
+enum Expiry {
+    static let warnDays = 7
+
+    static func parse(_ s: String) throws -> Date? {
+        if s == "none" { return nil }
+        if s.hasSuffix("d"), let days = Int(s.dropLast()), days > 0 {
+            return Calendar.current.startOfDay(for: Date()).addingTimeInterval(TimeInterval(days * 86_400))
+        }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        guard let date = f.date(from: s) else { throw CLIError("expiry must be YYYY-MM-DD, a number of days like 90d, or none") }
+        return date
+    }
+
+    static func describe(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        let days = daysLeft(date)
+        let rel = days < 0 ? "expired" : days == 0 ? "expires today" : "in \(days) days"
+        return "\(f.string(from: date)) (\(rel))"
+    }
+
+    static func daysLeft(_ date: Date) -> Int {
+        let cal = Calendar.current
+        return cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day ?? 0
+    }
+
+    /// Throws once expired. Returns a reminder in the last week, nil otherwise.
+    static func check(_ record: SecretRecord, id: String) throws -> String? {
+        guard let date = record.expires else { return nil }
+        let renew = record.renewURL.map { " Make a new one at \($0), then `devlogin secret remove \(id)` and add it again." } ?? ""
+        let days = daysLeft(date)
+        if days < 0 { throw CLIError("the \(id) token expired on \(describe(date)).\(renew)") }
+        guard days <= warnDays else { return nil }
+        return "the \(id) token \(days == 0 ? "expires today" : "expires in \(days) days").\(renew)"
+    }
+
+    /// Prints the reminder to stderr at most once a day, so scripts reading output aren't flooded.
+    static func remindOncePerDay(_ message: String, id: String) {
+        let marker = Agent.folder.appendingPathComponent("reminded-\(id)").path
+        let today = String(Int(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970))
+        guard (try? String(contentsOfFile: marker, encoding: .utf8)) != today else { return }
+        try? FileManager.default.createDirectory(at: Agent.folder, withIntermediateDirectories: true)
+        try? today.write(toFile: marker, atomically: true, encoding: .utf8)
+        FileHandle.standardError.write(Data("devlogin: \(message)\n".utf8))
     }
 }
 

@@ -5,10 +5,13 @@ import Foundation
 /// that only reach the one program they are pinned to, after a fingerprint.
 enum SecretCLI {
     static let usage = """
-      devlogin secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>]
+      devlogin secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>]
           Stores a token (read from stdin, not echoed) behind Touch ID. It is only ever handed to
           that program, in that environment variable. --window: minutes one fingerprint lasts
           (default 15, 0 = every time).
+          --expires <YYYY-MM-DD|90d>: remind from 7 days before, refuse after. --renew-url: where to
+          make a new one (default for gh: the GitHub token page).
+      devlogin secret expires <id> <YYYY-MM-DD|90d|none>
       devlogin secret list | remove <id>
       devlogin secret repin <id> [--exec <path>]    after the program was updated (Touch ID)
       devlogin secret window <id> <minutes>         change the unlock window (Touch ID)
@@ -25,7 +28,9 @@ enum SecretCLI {
         case "unlock":
             guard raw.count == 2 else { throw CLIError("usage: devlogin unlock <id>") }
             let (record, policy) = try loadChecked(raw[1])
-            _ = try value(raw[1], record: record, policy: policy, action: "unlock", interactive: true)
+            let reminder = try Expiry.check(record, id: raw[1])
+            if let reminder { FileHandle.standardError.write(Data("devlogin: \(reminder)\n".utf8)) }
+            _ = try value(raw[1], record: record, policy: policy, action: "unlock", interactive: true, reminder: reminder)
             print("ok: \(raw[1]) is unlocked for \(policy.windowSeconds / 60) min")
         case "lock":
             let closed = Agent.lock()
@@ -43,9 +48,11 @@ enum SecretCLI {
         case "list":
             let open = Set(Agent.unlockedIDs())
             for id in try Secrets.ids() {
-                let policy = try Secrets.load(id).decodedPolicy()
+                let record = try Secrets.load(id)
+                let policy = try record.decodedPolicy()
                 let state = open.contains(id) ? "unlocked" : "locked"
-                print("\(id)  \(policy.envVar) → \(policy.requestedPath)  window \(policy.windowSeconds / 60) min  [\(state)]")
+                let expiry = record.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
+                print("\(id)  \(policy.envVar) → \(policy.requestedPath)  window \(policy.windowSeconds / 60) min\(expiry)  [\(state)]")
             }
         case "add":
             guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
@@ -59,15 +66,27 @@ enum SecretCLI {
             let binary = try Secrets.resolvedPath(exec)
             let policy = SecretPolicy(id: id, requestedPath: exec, binary: binary, binarySHA256: try Secrets.sha256(ofFile: binary),
                                       envVar: envVar, windowSeconds: try minutes(args.options["window"] ?? "15") * 60)
+            let expires = try args.options["expires"].flatMap(Expiry.parse)
             let value = try readSecretInput()
-            try Secrets.save(try Secrets.seal(value, policy: policy), id: id)
-            print("added \(id): only \(binary) gets it, as \(envVar), after Touch ID")
+            var record = try Secrets.seal(value, policy: policy)
+            record.expires = expires
+            record.renewURL = args.options["renew-url"]
+                ?? (URL(fileURLWithPath: binary).lastPathComponent == "gh" ? "https://github.com/settings/tokens" : nil)
+            try Secrets.save(record, id: id)
+            print("added \(id): only \(binary) gets it, as \(envVar), after Touch ID"
+                + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `devlogin secret expires`)"))
         case "remove":
             guard let id = args.positional.first else { throw CLIError("usage: devlogin secret remove <id>") }
             _ = try Secrets.load(id)
             try Secrets.delete(id)
             _ = Agent.lock()
             print("removed \(id)")
+        case "expires":
+            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret expires <id> <YYYY-MM-DD|90d|none>") }
+            var record = try Secrets.load(args.positional[0])
+            record.expires = try Expiry.parse(args.positional[1])
+            try Secrets.save(record, id: args.positional[0])
+            print("ok: \(args.positional[0]) " + (record.expires.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
         case "repin", "window":
             guard let id = args.positional.first else { throw CLIError(usage) }
             let record = try Secrets.load(id)
@@ -85,7 +104,10 @@ enum SecretCLI {
                 ? "change the unlock window of \(id) to \(policy.windowSeconds / 60) min"
                 : "trust \(policy.binary) with \(id)"
             let value = try Secrets.open(record, reason: reason)
-            try Secrets.save(try Secrets.seal(value, policy: policy), id: id)
+            var resealed = try Secrets.seal(value, policy: policy)
+            resealed.expires = record.expires
+            resealed.renewURL = record.renewURL
+            try Secrets.save(resealed, id: id)
             _ = Agent.lock()
             print("ok: \(reason)")
         default:
@@ -101,9 +123,12 @@ enum SecretCLI {
         let programArgs = Array(raw.dropFirst(2))
         let (record, policy) = try loadChecked(id)
         try refuseLeakyArgs(binary: policy.binary, programArgs)
+        let reminder = try Expiry.check(record, id: id)
+        if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
         let summary = ([URL(fileURLWithPath: policy.binary).lastPathComponent] + programArgs.prefix(2)).joined(separator: " ")
         let value = try value(id, record: record, policy: policy, action: summary,
-                              interactive: ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] != "1")
+                              interactive: ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] != "1",
+                              reminder: reminder)
         UsageLog.write(id: id, action: summary)
 
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
@@ -130,7 +155,7 @@ enum SecretCLI {
     /// From the open window, or with one fingerprint. Prompts never overlap: concurrent callers
     /// wait for the first one's answer and then reuse its window.
     private static func value(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String,
-                              interactive: Bool) throws -> String {
+                              interactive: Bool, reminder: String? = nil) throws -> String {
         if let cached = Agent.cached(id) { return cached }
         guard interactive else { throw CLIError("\(id) is locked; run `devlogin unlock \(id)` (Touch ID)") }
 
@@ -153,7 +178,7 @@ enum SecretCLI {
         }
         lock.markDenied(for: 0)
         if policy.windowSeconds > 0 {
-            do { try Agent.remember(id, value: value, seconds: policy.windowSeconds, note: "Asked by: \(callers)") }
+            do { try Agent.remember(id, value: value, seconds: policy.windowSeconds, note: ([reminder.map { "Note: \($0)" }, "Asked by: \(callers)"].compactMap { $0 }).joined(separator: "\n")) }
             catch { FileHandle.standardError.write(Data("devlogin: window not kept (\(error))\n".utf8)) }
         }
         return value
