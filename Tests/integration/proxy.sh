@@ -164,6 +164,27 @@ out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer
 expect "posthog: curl outside a session refused" "$out" 'no posthog session'
 if grep -q "$PHKEY" "$S/proxy.log"; then fail "posthog key absent from proxy.log"; else pass "posthog key absent from proxy.log"; fi
 
+# Discord: named webhooks in one record, tier C (no prompt), the secret only ever in the upstream path.
+HOOKTOKEN=REALFAKEhook0000000000000000000000
+printf '{"prOpened":"https://discord.com/api/webhooks/123456789012345678/%s","agentDone":"https://discord.com/api/webhooks/223456789012345678/%s"}' \
+    "$HOOKTOKEN" "$HOOKTOKEN" | "$BIN" secret add discord --profile discord --exec /usr/bin/curl >/dev/null || fail "discord secret add"
+dc() { # method, path
+    DEVLOGIN_NO_PROMPT=1 DEVLOGIN_DEBUG_PROMPT=deny "$BIN" exec discord -- -s -o /dev/null -w '%{http_code}' --unix-socket "$S/discord.sock" \
+        -X "$1" --variable %KEYLING_DISCORD --expand-header 'Authorization: Bearer {{KEYLING_DISCORD}}' \
+        -H 'Content-Type: application/json' --data '{"content":"hi"}' "http://localhost$2" 2>&1
+}
+"$BIN" lock >/dev/null
+expect "discord: post with no prompt, even locked and in the background" "$(dc POST '/hook/prOpened?wait=true')" '^200$'
+expect "…upstream got the webhook path" "$(tail -1 "$T/upstream.log")" "\"path\": \"/api/webhooks/123456789012345678/$HOOKTOKEN\\?wait=true\""
+expect "…at discord.com" "$(tail -1 "$T/upstream.log")" '"Host": "discord.com"'
+if grep -q "Authorization" <<<"$(tail -1 "$T/upstream.log")"; then fail "…with no Authorization header"; else pass "…with no Authorization header"; fi
+expect "…logged as the hook name" "$(tail -1 "$S/proxy.log")" '/hook/prOpened .*hook:prOpened'
+expect "discord: GET refused" "$(dc GET /hook/prOpened)" '^403$'
+expect "discord: messages refused" "$(dc PATCH /hook/prOpened/messages/1)" '^403$'
+expect "discord: unknown event refused" "$(dc POST /hook/nope)" '^403$'
+if grep -q "$HOOKTOKEN" "$S/proxy.log"; then fail "webhook token absent from proxy.log"; else pass "webhook token absent from proxy.log"; fi
+if grep -q "$HOOKTOKEN" "$S"/records/*.json 2>/dev/null; then fail "webhook token sealed in the record"; else pass "webhook token sealed in the record"; fi
+
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 

@@ -398,6 +398,7 @@ enum SecretOps {
             try profile.configure(&policy, options)
             if policy.tierValue != .a { policy.windowSeconds = Int(Tier.longWindow) }
             trimmed = try profile.normalizeValue(trimmed)
+            policy.valueNames = profile.valueNames(trimmed)
             guard renewURL == nil else { throw CLIError("--renew-url is for GitHub tokens only") }
         } else if isGh(binary) {
             policy.mode = "proxy"

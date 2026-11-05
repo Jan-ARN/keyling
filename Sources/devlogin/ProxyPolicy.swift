@@ -161,6 +161,8 @@ struct ProxyProfile {
     var configure: (inout SecretPolicy, ProfileOptions) throws -> Void = { _, _ in }
     /// The value as it is sealed (Discord's named webhooks become one JSON object).
     var normalizeValue: (String) throws -> String = { $0 }
+    /// The names of the values in a normalized value that holds several, kept in the policy.
+    var valueNames: (String) -> [String]? = { _ in nil }
     /// Why `keyling exec` refuses these program arguments, or nil (gh has GhArgs instead).
     var refuseArgs: ([String]) -> String? = { _ in nil }
 
@@ -197,7 +199,7 @@ struct ProxyProfile {
     }
 
     /// Every profile Keyling knows, by name.
-    static let all: [ProxyProfile] = [.github, .posthog]
+    static let all: [ProxyProfile] = [.github, .posthog, .discord]
 
     static func named(_ name: String) -> ProxyProfile? {
         all.first { $0.name == name }
