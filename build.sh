@@ -5,7 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # Signing with a stable identity keeps keychain "Always Allow" grants valid across rebuilds.
-IDENTITY="${DEVLOGIN_SIGN_IDENTITY:-Apple Development}"
+# Pinned by SHA-1 to "Apple Development: 72962267+Jan-ARN@users.noreply.github.com" (Personal Team); a name would also
+# match another certificate. The key lives in the signing keychain, which must be unlocked.
+IDENTITY="${DEVLOGIN_SIGN_IDENTITY:-0000000000000000000000000000000000000000}"
 
 swift build -c release
 APP=build/DevLogin.app

@@ -11,6 +11,9 @@ if arguments.first == "__render-icon", arguments.count == 2 {
 if arguments.first == WebFill.helperCommand {
     exit(WebFill.helperMain(Array(arguments.dropFirst())))
 }
+if arguments.first == Agent.command {
+    Agent.main()
+}
 if let first = arguments.first, cliCommands.contains(first) {
     exit(runCLI(arguments))
 }

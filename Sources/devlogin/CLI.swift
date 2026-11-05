@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 
-let cliCommands: Set<String> = ["list", "fill", "clear", "add", "remove", "help", "--help", "-h"]
+let cliCommands: Set<String> = ["list", "fill", "clear", "add", "remove", "secret", "exec", "unlock", "lock", "help", "--help", "-h"]
 
 private let usage = """
 usage:
@@ -54,6 +54,10 @@ private struct Args {
 func runCLI(_ raw: [String]) -> Int32 {
     do {
         let command = raw[0]
+        if ["secret", "exec", "unlock", "lock"].contains(command) {
+            try SecretCLI.run(raw)
+            return 0
+        }
         let args = try Args(Array(raw.dropFirst()), flags: ["json", "no-agent"])
         switch command {
         case "list": try list(json: args.flags.contains("json"))
@@ -65,7 +69,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
-        default: print(usage)
+        default: print(usage + "\n" + SecretCLI.usage)
         }
         return 0
     } catch {
