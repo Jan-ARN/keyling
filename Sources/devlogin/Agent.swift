@@ -93,6 +93,11 @@ enum Agent {
         _ = try? send(Request(op: "shutdown"), startIfNeeded: false)
     }
 
+    static func checkTouchID() throws {
+        let r = try send(Request(op: "check-touch-id"), startIfNeeded: true, timeout: 120)
+        if !r.ok { throw CLIError(r.error ?? "no prompt") }
+    }
+
     #if DEBUG
     static func debugPrompt() throws {
         let r = try send(Request(op: "debug-prompt"), startIfNeeded: true, timeout: 90)

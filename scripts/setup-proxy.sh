@@ -44,7 +44,7 @@ echo "       If it has more, make a new one and run: devlogin secret add gh --ex
 echo "     - ~/.local/bin/gh still runs: exec ~/Applications/DevLogin.app/Contents/MacOS/devlogin exec gh -- \"\$@\""
 echo "     - Required for merge, workflow dispatch and releases: the agent itself asks for Touch ID"
 echo "       for those. Check once that a windowless agent can show the prompt:"
-echo "         swift build && .build/debug/devlogin debug-prompt"
+echo "         devlogin check-touch-id"
 echo "       If no Touch ID prompt appears, those writes fail (everything else still works); tell Claude."
 echo "       If it appears, you can also let the agent unlock on the first request (fewer prompts):"
 echo "         touch \"$HOME/Library/Application Support/DevLogin/lazy-unlock\""

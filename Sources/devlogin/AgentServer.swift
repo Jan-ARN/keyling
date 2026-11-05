@@ -10,7 +10,7 @@ enum AgentServer {
     static let broker = PromptBroker()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
-    /// Jan confirms (`devlogin debug-prompt`) that a windowless agent can show the prompt; until
+    /// Jan confirms (`devlogin check-touch-id` on the installed app) that a windowless agent can show the prompt; until
     /// then the CLI unlocks before it execs.
     static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
 
@@ -135,6 +135,10 @@ enum AgentServer {
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
+        case "check-touch-id":
+            try broker.run("check:\(UUID().uuidString)") {
+                try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")
+            }
         #if DEBUG
         case "debug-prompt":
             try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")

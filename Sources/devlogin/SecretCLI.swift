@@ -6,9 +6,9 @@ import Foundation
 /// mode: it only ever holds a capability, and DevLogin's agent adds the real token per request.
 enum SecretCLI {
     #if DEBUG
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "debug-prompt"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "debug-prompt"]
     #else
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id"]
     #endif
 
     static let usage = """
@@ -29,6 +29,8 @@ enum SecretCLI {
           DEVLOGIN_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       devlogin unlock <id> | lock
           Open the window now, or close every window.
+      devlogin check-touch-id
+          Shows one Touch ID prompt from the background agent (nothing is unlocked).
     """
 
     private static var noPrompt: Bool { ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] == "1" }
@@ -53,6 +55,11 @@ enum SecretCLI {
             let id = args.count == 3 ? args[1] : "gh"
             let policy = try SecretOps.allow(id, rule: args.last!)
             print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
+        case "check-touch-id":
+            // The installed agent (bundled, windowless) raises the prompt, so this proves what
+            // lazy unlock and step-up rely on. Decrypts nothing.
+            try Agent.checkTouchID()
+            print("ok: the agent can show Touch ID. Turn on lazy unlock with: touch \"\(Support.path("lazy-unlock"))\"")
         #if DEBUG
         case "debug-prompt":
             try Agent.debugPrompt()
