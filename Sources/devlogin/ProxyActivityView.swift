@@ -8,10 +8,12 @@ struct ProxyActivity: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { _ in
             let lines = ProxyLog.tail(12).reversed().map { $0 }
+            // Asked again on every tick, so the row follows unlocks, locks and idle timeouts.
+            let open = Agent.unlockedWindows()[secret.id] != nil
             FormSection("Recent requests",
                         footer: "gh only holds a stand-in token; Dev Login adds the real one per request. Full log: \(ProxyLog.path)") {
                 FormRow("Window") {
-                    Text(secret.unlocked ? "Open: requests go through" : "Closed: the next request asks for Touch ID")
+                    Text(open ? "Open: requests go through" : "Closed: the next request asks for Touch ID")
                         .foregroundStyle(.secondary)
                 }
                 if lines.isEmpty {
