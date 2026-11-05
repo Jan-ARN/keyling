@@ -1,0 +1,168 @@
+# DevLogin security model
+
+DevLogin keeps test-account passwords and terminal tokens away from the programs and agents
+that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as Jan from
+*using* what Jan has unlocked. It tries hard to stop that malware from *taking* it.
+
+## How gh works now
+
+- The GitHub token is sealed to a Secure Enclave key that needs Jan's fingerprint
+  (`.biometryCurrentSet`). The policy is the AES-GCM associated data: the program, its cdhash,
+  the mode, expiry, renew link and extra rules. Changing any of it without Touch ID breaks
+  decryption.
+- `gh` (the `~/.local/bin/gh` wrapper) runs `devlogin exec gh -- …`. In proxy mode gh never gets
+  the token. It gets a random 32-byte capability in `GH_TOKEN`, and its config
+  (`~/Library/Application Support/DevLogin/gh/config.yml`) sends every API request as plain HTTP
+  over `gh.sock` (gh's `http_unix_socket` setting).
+- The DevLogin agent answers on `gh.sock`. For every connection it checks:
+  1. the kernel's audit token: pid and pidversion;
+  2. a live session for that pid, opened by `devlogin exec` just before it exec'd gh, with
+     exactly one exec since (kqueue `NOTE_EXEC`/`NOTE_EXIT`);
+  3. the running code's cdhash, which must match the gh binary Jan trusted;
+  4. `CS_VALID` set and `CS_DEBUGGED` clear;
+  5. the capability, compared in constant time.
+- The agent then parses the request strictly (see `HTTPHead.swift`) and applies the policy.
+  Only then does it check the unlock window and, if needed, ask for Touch ID. It sends the request
+  to GitHub over TLS with the system trust store and adds `Authorization: token <real>`. Redirects
+  are not followed, and `Set-Cookie` is stripped from responses.
+- One line per request goes to `proxy.log` (0600): time, pid, caller class, method, path without
+  the query, status, rule. Headers, query values and bodies are never logged.
+
+### Policy (`GitHubPolicy.swift`)
+
+- **Reads** (GET/HEAD on api.github.com) pass.
+- **Writes** pass only on an allowlist: issues, comments, labels, assignees, PRs, reviews,
+  requested reviewers, update-branch, reactions, repo labels, and Actions rerun and cancel.
+  Anything else returns `403 blocked by DevLogin: write <METHOD> <path> not allowed`.
+- **Step-up** (one Touch ID for that request): merging a PR, workflow dispatch, and creating,
+  editing or uploading a release. Claude Code may not create, edit or upload releases at all.
+- **GraphQL**: the body must be one JSON object. It is re-encoded before it is forwarded, so no
+  duplicate keys or parser tricks get through. Every operation is lexed and parsed: aliases are
+  resolved, and named and inline fragments are expanded. Subscriptions are refused. A mutation
+  field passes only if gh 2.97 itself sends it for those commands. The list was read from the
+  gh binary: `createIssue`, `updateIssue`, `closeIssue`, `reopenIssue`, `addComment`,
+  `updateIssueComment`, `deleteIssueComment`, `createPullRequest`, `updatePullRequest`,
+  `closePullRequest`, `reopenPullRequest`, `markPullRequestReadyForReview`,
+  `convertPullRequestToDraft`, `addPullRequestReview`, `requestReviews`,
+  `requestReviewsByLogin`, `addLabelsToLabelable`, `removeLabelsFromLabelable`,
+  `replaceActorsForAssignable`, `updatePullRequestBranch` and `disablePullRequestAutoMerge`.
+  `mergePullRequest` and `enablePullRequestAutoMerge` need step-up. Anything the scanner cannot
+  read is refused.
+- **Hard-deny**: never reachable, not even through an extra rule.
+  - Any method: OAuth authorizations and applications, `admin`, `enterprises`, Actions runners
+    and their registration tokens, webhooks, and deploy keys.
+  - Writes:
+    - user keys and emails;
+    - creating repos (user, org, fork, template);
+    - repo settings, visibility and deletion;
+    - transfer;
+    - contents, git refs and objects, merges and branches;
+    - rulesets and `repository_dispatch`;
+    - Actions permissions, secrets and variables;
+    - environments, collaborators, org members and invitations;
+    - gists, Pages, Codespaces and imports.
+- **Other hosts**: `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and
+  `codeload.github.com` are GET/HEAD only and get no token. Every other host gets `421`.
+- `devlogin policy allow '<METHOD /path/with/*>'` adds one write rule to the sealed policy.
+  It needs Touch ID.
+
+### Unlock window and prompts
+
+- One Touch ID opens a window per secret. Each request extends it. It closes after 15 idle
+  minutes (configurable), after 8 hours in any case, on screen lock, sleep, logout, or
+  `devlogin lock`.
+- The agent's prompt broker is the only place prompts are allowed from.
+  - Parallel callers share one prompt.
+  - Prompts are at least 10 s apart.
+  - After 3 denials in a row it stops asking: 30 s at first, doubling up to 5 min. An approval
+    resets this.
+  - Prompt text is stripped of control, line-break and bidi characters and capped at
+    200 characters. Claude Code is named by its code signature, not by its process name.
+- `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
+  `… is locked; run devlogin unlock gh`.
+- `gh --version`, `help`, `completion` and `-h` run with no session and never prompt.
+- Until Jan has confirmed that the windowless agent can show Touch ID (`devlogin debug-prompt` in
+  a DEBUG build, then `touch …/DevLogin/lazy-unlock`), the CLI asks for Touch ID before it
+  execs gh, through the same broker. With lazy unlock on, the agent asks on the first request
+  that needs the token.
+
+### Changes need Touch ID
+
+All of these need Touch ID:
+
+- `secret remove`;
+- `secret add` over an existing id;
+- `secret expires`;
+- `secret renew-url`;
+- `secret window`;
+- `repin`;
+- `policy allow`.
+
+The renew link must be `https://github.com/…`. It is only ever printed, never opened. Each record
+is identified by a digest of all its bytes, and the agent caches plaintext per (id, digest).
+Lookups are pinned to the login keychain, so a keychain prepended to the search list cannot
+shadow a record.
+
+## What this stops
+
+- **Reading the token out of gh**: `ps -E`, `KERN_PROCARGS2`, a core dump of gh, `--jq '$ENV…'`,
+  `auth token`, `auth status --show-token`, aliases and extensions. gh only ever holds the
+  capability.
+- **Using a stolen capability.** Another process, curl, or gh started outside `devlogin exec`
+  has no session for its pid. It is refused.
+- **Swapping the gh binary** (Homebrew's folders are writable by Jan). This covers before exec,
+  during the Touch ID wait, and after exec. The kernel reports the cdhash of the code that is
+  actually running, on every connection.
+- **Code planted through the environment or config** (`GH_CONFIG_DIR`, `GIT_CONFIG_*`, pager,
+  editor, browser, fake git on PATH, aliases). It can run, but it only sees the capability, and
+  its own pid has no session.
+- **Worm writes**: creating repos, pushing contents or refs, workflow files, runners, gists,
+  collaborators, visibility changes.
+- **Prompt fatigue and spoofing**: coalesced, spaced and backed-off prompts, and sanitized
+  text.
+- **Swapping in an attacker token, deleting secrets quietly, phishing renew links.**
+- **Fill paths**:
+  - `xcrun` and `adb` run from fixed paths with only `PATH=/usr/bin:/bin` and `HOME`. A remote
+    adb (`--device host:port`) is refused.
+  - Web fill types only into a Firefox signed by Mozilla, only on the login's server, and checks
+    focus, field and host again right before typing.
+  - The iOS pasteboard is cleared after 30 s.
+- **Posing as the agent.** agent.sock accepts only this exact build: Jan's signature *and* the
+  build's own cdhash. `build.sh` relocks the signing keychain when it exits.
+
+## What this does not stop
+
+- **Use while unlocked.** Any process running as Jan can run `devlogin exec gh -- api …` while
+  the window is open. It can read every repo the token can read and make the allowed writes.
+  The per-unlock notification and `proxy.log` are how Jan would notice.
+- **The caller class is a guardrail, not a wall.** Malware started outside Claude Code's process
+  tree counts as "human".
+- **Broad reads.** A classic `repo` token reads all of Jan's private repos. A fine-grained token
+  per owner is the later fix.
+- **Same-user denial of service.** Malware can delete keychain items, sockets or the config
+  folder. That breaks gh but leaks nothing.
+- **Restarting the agent resets the backoff.** A notification makes this visible, not
+  impossible.
+- **A repin Jan approves for a swapped gh** gives that binary what `gh api` already allows.
+  The trust prompt shows the version and install time.
+- **Agent memory.** While a window is open the agent holds the token. The hardened runtime (no
+  `get-task-allow`) and Developer Mode staying off protect it. Root or a kernel exploit
+  defeats it.
+- **Paths outside the proxy fail closed.** These include `gh auth git-credential`, https git
+  through gh, attestation verification and Codespaces. `gh pr merge --delete-branch` merges,
+  after Touch ID, but cannot delete the branch, because refs writes are hard-denied. git over ssh
+  is unchanged.
+- **Env-mode secrets** (anything not proxied) are still readable from that program's
+  environment.
+- **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
+  check per connection still holds, so only the trusted gh binary is ever served.
+
+## Testing
+
+- `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real
+  fork and exec), peer identity, argv and env rules.
+- `Tests/integration/proxy.sh` runs the DEBUG build with a fake token, a fake upstream and the
+  real gh 2.97.
+- The DEBUG-only seams (`DEVLOGIN_DEBUG_*`) are compiled out of release builds. Check with
+  `strings .build/release/devlogin | grep DEVLOGIN_DEBUG_`, which should print nothing. TLS to
+  the real api.github.com is not exercised by the tests.
