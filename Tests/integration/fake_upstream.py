@@ -16,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
         with open(LOG, "a") as f:
             f.write(json.dumps({"method": self.command, "path": self.path, "headers": dict(self.headers.items()), "body": body}) + "\n")
-        if self.path.startswith("/slow"):
+        if self.path.startswith("/slow") or self.path.startswith("/api/slow"):
             time.sleep(2)
         payload = json.dumps({"login": "tester"} if self.path == "/user" else {"data": {}}).encode()
         self.send_response(200)

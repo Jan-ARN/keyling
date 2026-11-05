@@ -185,6 +185,52 @@ expect "discord: unknown event refused" "$(dc POST /hook/nope)" '^403$'
 if grep -q "$HOOKTOKEN" "$S/proxy.log"; then fail "webhook token absent from proxy.log"; else pass "webhook token absent from proxy.log"; fi
 if grep -q "$HOOKTOKEN" "$S"/records/*.json 2>/dev/null; then fail "webhook token sealed in the record"; else pass "webhook token sealed in the record"; fi
 
+# myapi over a loopback TCP port: curl stands in for the myapi CLI, with MYAPI_BASE_URL and MYAPI_API_KEY.
+APIKEY=REALFAKEmyapikey0000
+echo "$APIKEY" | "$BIN" secret add myapi-prod --profile myapi --exec /usr/bin/curl --upstream api.example.com >/dev/null || fail "myapi secret add"
+api() { # method, path, [extra curl args…]
+    local method=$1 path=$2
+    shift 2
+    "$BIN" exec myapi-prod -- -s -o /dev/null -w '%{http_code}' -X "$method" --variable %MYAPI_BASE_URL --variable %MYAPI_API_KEY \
+        --expand-url "{{MYAPI_BASE_URL}}$path" --expand-header 'Authorization: Bearer {{MYAPI_API_KEY}}' "$@" 2>&1
+}
+expect "myapi: read through the TCP port" "$(api GET /api/me)" '^200$'
+expect "…upstream got the real key as Bearer" "$(tail -1 "$T/upstream.log")" "\"Authorization\": \"Bearer $APIKEY\""
+expect "…at the record's host" "$(tail -1 "$T/upstream.log")" '"Host": "api.example.com"'
+expect "myapi: the API spec" "$(api GET /openapi.json)" '^200$'
+expect "myapi prod: write" "$(api PUT /api/orders/1)" '^200$'
+expect "myapi prod: settings write refused" "$(api POST /api/settings -H 'Content-Type: application/json' --data '{}')" '^403$'
+expect "myapi: OAuth refused" "$(api POST /oauth/token)" '^403$'
+expect "myapi prod: delete asks for Touch ID" "$(api DELETE /api/orders/abc)" '^200$'
+expect "…and is refused in the background" "$(DEVLOGIN_NO_PROMPT=1 api DELETE /api/orders/abc)" '^403$'
+expect "myapi: a Host that is not loopback refused" "$(api GET /api/me -H 'Host: api.example.com')" '^400$'
+out=$("$BIN" exec myapi-prod -- --env dev 2>&1)
+expect "myapi: --env refused before the program starts" "$out" 'off under Keyling'
+# One curl, two requests: the first prints (unbuffered, on stderr) what its environment holds, the second keeps the session open.
+"$BIN" exec myapi-prod -- -s --variable %MYAPI_BASE_URL --variable %MYAPI_API_KEY --expand-header 'Authorization: Bearer {{MYAPI_API_KEY}}' \
+    --expand-write-out '%{stderr}{{MYAPI_API_KEY}} {{MYAPI_BASE_URL}}\n' -o /dev/null --expand-url "{{MYAPI_BASE_URL}}/api/me" \
+    -o /dev/null --expand-url "{{MYAPI_BASE_URL}}/api/slow" >/dev/null 2>"$T/myapi-env" &
+SLOW=$!
+sleep 0.8
+read -r APICAP APIURL < <(grep dlcap_ "$T/myapi-env")
+expect "myapi: the program holds only a capability and the loopback URL" "$APICAP $APIURL" '^dlcap_[0-9a-f]{64} http://127\.0\.0\.1:4[0-8][0-9]{3}$'
+out=$(/usr/bin/curl -s -H "Authorization: Bearer $APICAP" "$APIURL/api/me" 2>&1)
+expect "myapi: a stolen capability from another process is refused while the session runs" "$out" 'does not come from a myapi session'
+wait "$SLOW"
+if grep -q "$APIKEY" "$S/proxy.log"; then fail "myapi key absent from proxy.log"; else pass "myapi key absent from proxy.log"; fi
+
+# The myapi wrapper picks the secret by profile, with a stub in place of keyling.
+printf '#!/bin/bash\necho "$*"\n' >"$T/bin/keyling-args" && chmod 755 "$T/bin/keyling-args"
+mkdir -p "$T/home/Library/Application Support/com.example.my-cli"
+echo '{"default_profile":"team","profiles":{}}' >"$T/home/Library/Application Support/com.example.my-cli/config.json"
+w() { HOME=$T/home KEYLING=$T/bin/keyling-args scripts/myapi-wrapper.sh "$@" 2>&1; }
+expect "wrapper: --profile picks the secret and is not passed on" "$(w --profile dev orders list)" '^exec myapi-dev -- orders list$'
+expect "wrapper: --profile=x too" "$(w orders --profile=dev list)" '^exec myapi-dev -- orders list$'
+expect "wrapper: then MYAPI_PROFILE" "$(MYAPI_PROFILE=alt w orders list)" '^exec myapi-alt -- orders list$'
+expect "wrapper: then the CLI's default" "$(w orders list)" '^exec myapi-team -- orders list$'
+expect "wrapper: auth login refused with a hint" "$(w auth login)" 'keyling secret add myapi-team --profile myapi'
+expect "wrapper: odd profile names refused" "$(w --profile '../x' orders list)" 'lowercase letters'
+
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 
