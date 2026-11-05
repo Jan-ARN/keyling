@@ -14,7 +14,8 @@ enum WebFill {
     // MARK: CLI side
 
     static func run(id: String, field: String, pid: String?) throws {
-        let status = FileManager.default.temporaryDirectory.appendingPathComponent("devlogin-\(UUID().uuidString)")
+        if let pid, Int32(pid) == nil { throw CLIError("--device for web is the Firefox pid (a number)") }
+        let status = try WebFillChecks.newStatusPath()
         defer { try? FileManager.default.removeItem(at: status) }
         let bundle = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
             .resolvingSymlinksInPath()
@@ -43,6 +44,7 @@ enum WebFill {
     static func helperMain(_ args: [String]) -> Int32 {
         guard args.count >= 3 else { return 2 }
         let (id, field, statusPath) = (args[0], args[1], args[2])
+        guard ["email", "password"].contains(field), WebFillChecks.isValidStatusPath(statusPath) else { return 2 }
         let result: String
         do {
             result = try type(id: id, field: field, pid: args.count > 3 ? Int32(args[3]) : nil)
@@ -64,10 +66,14 @@ enum WebFill {
                 + "Dev Login in System Settings > Privacy & Security > Accessibility, then try again.")
         }
 
+        guard let expected = expectedHost(account.meta.server) else {
+            throw CLIError("'\(id)' has no server, so Dev Login can't tell which site it belongs to. "
+                + "Ask the user to add the server to this login in the Dev Login app.")
+        }
         let pid = try explicitPid ?? automatedFirefox()
-        guard let app = NSRunningApplication(processIdentifier: pid),
-              app.bundleIdentifier?.hasPrefix("org.mozilla.") == true
-        else { throw CLIError("process \(pid) is not Firefox") }
+        guard WebFillChecks.isFirefox(pid: pid), let app = NSRunningApplication(processIdentifier: pid) else {
+            throw CLIError("process \(pid) is not Firefox signed by Mozilla")
+        }
 
         let appElement = AXUIElementCreateApplication(pid)
         // Firefox only builds its accessibility tree for web content once a client asks for it.
@@ -88,22 +94,17 @@ enum WebFill {
         }
         guard let focused else { throw lastError }
 
-        // If the login names its server, only type into pages on that host.
-        let pageURL = webAreaURL(from: focused)
-        if let expected = expectedHost(account.meta.server) {
-            guard let host = pageURL?.host?.lowercased() else {
-                throw CLIError("could not read the page URL to check it against this login's server")
-            }
-            guard host == expected || host.hasSuffix("." + expected) else {
-                throw CLIError("this login is for \(expected), but the page is on \(host)")
-            }
-        }
-
+        let host = try checkHost(of: focused, expected: expected)
         let value = field == "email" ? account.meta.email : try Keychain.password(id)
         app.activate()
         for _ in 0..<40 where !app.isActive { usleep(25_000) }
+        // The page may have changed while Firefox came forward: check everything again.
+        let now = try focusedElement(in: appElement)
+        guard CFEqual(now, focused) else { throw CLIError("the focus moved before typing; click the field again") }
+        try check(now, field: field)
+        guard try checkHost(of: now, expected: expected) == host else { throw CLIError("the page changed before typing") }
         typeText(value, pid: pid)
-        return "ok: typed \(field) of \(id) into Firefox\(pageURL?.host.map { " (\($0))" } ?? "")"
+        return "ok: typed \(field) of \(id) into Firefox (\(host))"
     }
 
     private static func check(_ element: AXUIElement, field: String) throws {
@@ -164,6 +165,17 @@ enum WebFill {
             current = attribute(el, kAXParentAttribute).map { $0 as! AXUIElement }
         }
         return nil
+    }
+
+    /// Only pages on the login's server (or its subdomains).
+    private static func checkHost(of element: AXUIElement, expected: String) throws -> String {
+        guard let host = webAreaURL(from: element)?.host?.lowercased() else {
+            throw CLIError("could not read the page URL to check it against this login's server")
+        }
+        guard host == expected || host.hasSuffix("." + expected) else {
+            throw CLIError("this login is for \(expected), but the page is on \(host)")
+        }
+        return host
     }
 
     private static func expectedHost(_ server: String) -> String? {

@@ -9,6 +9,9 @@ if arguments.first == "__render-icon", arguments.count == 2 {
     do { try IconRenderer.writeIconset(to: URL(fileURLWithPath: arguments[1])) } catch { print(error); exit(1) }
     exit(0)
 }
+if arguments.first == FillTools.clearLaterCommand {
+    exit(FillTools.clearLaterMain(Array(arguments.dropFirst())))
+}
 if arguments.first == WebFill.helperCommand {
     exit(WebFill.helperMain(Array(arguments.dropFirst())))
 }

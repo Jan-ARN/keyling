@@ -11,9 +11,10 @@ usage:
   devlogin fill <id> <email|password> --target ios|android|web [--device <udid|serial|pid>]
       android: types the value into the focused field.
       web:     types into the focused field of the Firefox started by the Firefox MCP. Refuses unless
-               that field is a password field (for password) and the page matches the login's server.
-      ios:     puts the value on the simulator pasteboard. Tap the focused field again, tap Paste,
-               then run `devlogin clear`.
+               the login has a server, the page is on it, and the field is the right kind (checked
+               again right before typing).
+      ios:     puts the value on the simulator pasteboard, cleared after 30 s. Tap the focused field
+               again, tap Paste, then run `devlogin clear`.
   devlogin clear [--device <udid>]
       Wipe the simulator pasteboard (and the Mac clipboard if it still holds the value).
   devlogin add <id> --email <email> [--name N] [--env dev|staging|prod|other] [--role R]
@@ -125,8 +126,12 @@ private func fill(_ args: Args) throws {
         // The app bundle reads the secret itself; it never passes through this process.
         return try WebFill.run(id: id, field: field, pid: args.options["device"])
     }
-    let value = field == "email" ? account.meta.email : try Keychain.password(id)
     let device = args.options["device"]
+    if let device, !(target == "android" ? FillTools.isAndroidDevice(device) : FillTools.isSimulator(device)) {
+        throw CLIError(target == "android" ? "--device must be emulator-N, a USB serial, or 127.0.0.1:<port>"
+                                           : "--device must be a simulator UDID or booted")
+    }
+    let value = field == "email" ? account.meta.email : try Keychain.password(id)
 
     switch target {
     case "android":
@@ -135,12 +140,15 @@ private func fill(_ args: Args) throws {
         // stdin to the device shell, never into this machine's argv.
         let escaped = value.replacingOccurrences(of: " ", with: "%s").replacingOccurrences(of: "'", with: "'\\''")
         let adbArgs = (device.map { ["-s", $0] } ?? []) + ["shell"]
-        try run("adb", adbArgs, stdin: "input text '\(escaped)'\nexit\n", secret: value)
+        try FillTools.run(FillTools.adb(), adbArgs, stdin: "input text '\(escaped)'\nexit\n", secret: value, expectSilence: true)
         print("ok: typed \(field) of \(id) into the focused field")
     default:
-        try run("xcrun", ["simctl", "pbcopy", device ?? "booted"], stdin: value, secret: value)
-        if field == "password" { try rememberPasteboard(value) }
-        print("ok: \(field) of \(id) is on the simulator pasteboard. Tap the focused field again, tap Paste, then run `devlogin clear`.")
+        try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: value, secret: value)
+        if field == "password" {
+            try rememberPasteboard(value)
+            FillTools.clearLater(device: device ?? "booted", value: value)
+        }
+        print("ok: \(field) of \(id) is on the simulator pasteboard (cleared in 30 s). Tap the focused field again, tap Paste, then run `devlogin clear`.")
     }
 }
 
@@ -179,9 +187,7 @@ private func add(_ args: Args) throws {
 private let pasteboardStateURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("devlogin/pasteboard-sha256")
 
-private func sha256(_ s: String) -> String {
-    SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
-}
+private func sha256(_ s: String) -> String { FillTools.sha256(s) }
 
 private func rememberPasteboard(_ value: String) throws {
     try FileManager.default.createDirectory(at: pasteboardStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -189,35 +195,12 @@ private func rememberPasteboard(_ value: String) throws {
 }
 
 private func clear(device: String?) throws {
-    try run("xcrun", ["simctl", "pbcopy", device ?? "booted"], stdin: "", secret: nil)
+    if let device, !FillTools.isSimulator(device) { throw CLIError("--device must be a simulator UDID or booted") }
+    try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: "", secret: nil)
     if let hash = try? String(contentsOf: pasteboardStateURL, encoding: .utf8),
        let current = NSPasteboard.general.string(forType: .string), sha256(current) == hash {
         NSPasteboard.general.clearContents()
     }
     try? FileManager.default.removeItem(at: pasteboardStateURL)
     print("ok: pasteboard cleared")
-}
-
-// MARK: - Subprocess
-
-/// Runs a tool from PATH, feeding `stdin`. Error output is scrubbed of `secret`.
-private func run(_ tool: String, _ args: [String], stdin input: String, secret: String?) throws {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    p.arguments = [tool] + args
-    let inPipe = Pipe(), outPipe = Pipe()
-    p.standardInput = inPipe
-    p.standardOutput = outPipe
-    p.standardError = outPipe
-    try p.run()
-    inPipe.fileHandleForWriting.write(Data(input.utf8))
-    try inPipe.fileHandleForWriting.close()
-    var output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    p.waitUntilExit()
-    if let secret, !secret.isEmpty { output = output.replacingOccurrences(of: secret, with: "•••") }
-    // adb shell exits 0 even when `input` fails, so treat any output as a failure there.
-    let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard p.terminationStatus == 0, tool != "adb" || trimmed.isEmpty else {
-        throw CLIError("\(tool) failed: \(trimmed.isEmpty ? "exit \(p.terminationStatus)" : trimmed)")
-    }
 }

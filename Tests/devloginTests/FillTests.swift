@@ -1,0 +1,54 @@
+import Security
+import XCTest
+@testable import devlogin
+
+final class FillTests: XCTestCase {
+    func testAndroidDeviceTable() {
+        for ok in ["emulator-5554", "R58M123ABC", "0123456789ABCDEF", "127.0.0.1:5555"] {
+            XCTAssertTrue(FillTools.isAndroidDevice(ok), ok)
+        }
+        for bad in ["10.0.0.5:5555", "evil.example.com:5555", "localhost:5555", "127.0.0.1", "-s x", "a b", "", "127.0.0.1:5555 x",
+                    "emulator-5554;id", "127.0.0.2:5555"] {
+            XCTAssertFalse(FillTools.isAndroidDevice(bad), bad)
+        }
+    }
+
+    func testSimulatorTable() {
+        XCTAssertTrue(FillTools.isSimulator("booted"))
+        XCTAssertTrue(FillTools.isSimulator("8C7A1F5E-0B2D-4C31-9D6E-1234567890AB"))
+        XCTAssertFalse(FillTools.isSimulator("--set"))
+        XCTAssertFalse(FillTools.isSimulator("8C7A1F5E"))
+    }
+
+    func testEnvironmentIsMinimal() {
+        XCTAssertEqual(FillTools.environment(home: "/Users/x"), ["PATH": "/usr/bin:/bin", "HOME": "/Users/x"])
+        XCTAssertTrue(FillTools.xcrun.hasPrefix("/"))
+        XCTAssertTrue(FillTools.adbCandidates.allSatisfy { $0.hasPrefix("/") })
+    }
+
+    func testStatusPathMustBeAFreshFileInDevLoginsTempFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let good = folder.appendingPathComponent("devlogin-\(UUID().uuidString)").path
+        XCTAssertTrue(WebFillChecks.isValidStatusPath(good, folder: folder))
+        let bad = [
+            folder.appendingPathComponent("../devlogin-\(UUID().uuidString)").path,
+            folder.deletingLastPathComponent().appendingPathComponent("devlogin-\(UUID().uuidString)").path,
+            folder.appendingPathComponent("evil").path,
+            "/Users/me/.zshrc",
+            folder.path + "/sub/devlogin-\(UUID().uuidString)",
+        ]
+        for path in bad { XCTAssertFalse(WebFillChecks.isValidStatusPath(path, folder: folder), path) }
+        let link = folder.appendingPathComponent("devlogin-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/tmp/x")
+        XCTAssertFalse(WebFillChecks.isValidStatusPath(link.path, folder: folder))
+    }
+
+    func testRequirementsCompile() {
+        for text in [WebFillChecks.firefoxRequirement, Callers.claudeRequirement, CodeHash.requirement(cdhash: String(repeating: "ab", count: 20) + "," + String(repeating: "cd", count: 20))] {
+            var req: SecRequirement?
+            XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &req), errSecSuccess, text)
+        }
+    }
+}
