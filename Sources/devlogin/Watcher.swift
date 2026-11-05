@@ -172,7 +172,7 @@ final class Watcher {
                                   title: "\(owner.process.name) is asking for a password",
                                   detail: "\(owner.reason ?? "It is not an app that should ask"). Probably fake. Don't type your password.",
                                   process: owner.process,
-                                  suggestedRule: WatchRule(detector: .passwordPrompts, program: owner.process.path, note: "app I trust")))
+                                  suggestedRule: owner.suggestedRule))
             }
         }
         forkWatch?.watch(processScanner.runnerPids)
@@ -189,7 +189,13 @@ final class Watcher {
             guard let self else { return }
             burstPending = false
             lastBurst = Date()
+            let before = processScanner.runnerPids
             let findings = settings.isOn(.keychain) || settings.isOn(.scanners) ? processScanner.scan(enabled: settings.isOn) : []
+            // A new shell (Claude Code's `zsh -c …`) is watched from now on; look once more right away,
+            // since its own child may already be running.
+            if !processScanner.runnerPids.subtracting(before).isEmpty {
+                queue.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.followUp() }
+            }
             for f in findings where !WatchAllowlist.allows(rules, f.subject) {
                 record(WatchEvent(date: Date(), detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
                                   process: f.process, suggestedRule: f.suggested))
@@ -197,6 +203,16 @@ final class Watcher {
             forkWatch?.watch(processScanner.runnerPids)
             if !findings.isEmpty { push() }
         }
+    }
+
+    private func followUp() {
+        let findings = processScanner.scan(enabled: settings.isOn)
+        for f in findings where !WatchAllowlist.allows(rules, f.subject) {
+            record(WatchEvent(date: Date(), detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
+                              process: f.process, suggestedRule: f.suggested))
+        }
+        forkWatch?.watch(processScanner.runnerPids)
+        if !findings.isEmpty { push() }
     }
 
     private func pollStartupFiles() {

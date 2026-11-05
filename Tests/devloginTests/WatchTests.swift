@@ -368,6 +368,64 @@ final class WatchScannerTests: XCTestCase {
     }
 }
 
+final class WatchSuggestionTests: XCTestCase {
+    func testWindowRuleForOsascriptNamesTheCommand() {
+        let rule = WatchWindowScanner.rule(path: "/usr/bin/osascript", name: "osascript", bundleID: nil,
+                                           arguments: ["osascript", "/Users/me/bin/vpn-login.scpt"])!
+        XCTAssertTrue(WatchAllowlist.matches(rule, WatchSubject(detector: .passwordPrompts, program: "/usr/bin/osascript",
+                                                                arguments: ["osascript", "/Users/me/bin/vpn-login.scpt"])))
+        XCTAssertFalse(WatchAllowlist.matches(rule, WatchSubject(detector: .passwordPrompts, program: "/usr/bin/osascript",
+                                                                 arguments: ["osascript", "-e", "display dialog \"password\" with hidden answer"])))
+        XCTAssertNil(WatchWindowScanner.rule(path: "/usr/bin/osascript", name: "osascript", bundleID: nil, arguments: ["osascript"]),
+                     "a script on stdin can't be named, so nothing is allowed")
+        XCTAssertNil(WatchWindowScanner.rule(path: "/usr/bin/python3", name: "python3", bundleID: nil, arguments: []))
+        XCTAssertNil(WatchWindowScanner.rule(path: "/x/Thing.app/Contents/MacOS/Thing", name: "Thing", bundleID: "x", arguments: [])?.argumentsContain)
+    }
+
+    private func scan(_ add: (FakeProcesses) -> Void) -> [WatchProcessScanner.Finding] {
+        let f = FakeProcesses()
+        f.add(100, parent: 1, "/Applications/Ghostty.app/Contents/MacOS/ghostty", ["ghostty"])
+        f.add(102, parent: 100, "/bin/zsh", ["-zsh"])
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        _ = scanner.scan(enabled: { _ in true })
+        add(f)
+        return scanner.scan(enabled: { _ in true })
+    }
+
+    func testTypedKeychainReadSuggestsNothing() {
+        let findings = scan { $0.add(200, parent: 102, "/usr/bin/security", ["security", "find-generic-password", "-s", "Chrome Safe Storage", "-w"]) }
+        XCTAssertEqual(findings.first?.severity, .info)
+        XCTAssertNil(findings.first?.suggested)
+    }
+
+    func testKeychainRuleFromNodeDoesNotCoverPython() {
+        let node = scan {
+            $0.add(200, parent: 102, "/opt/homebrew/bin/node", ["node", "/Users/me/tool.js"])
+            $0.add(201, parent: 200, "/usr/bin/security", ["security", "find-generic-password", "-s", "X", "-w"])
+        }
+        let rule = node.first!.suggested!
+        XCTAssertTrue(WatchAllowlist.matches(rule, node.first!.subject))
+        let python = scan {
+            $0.add(300, parent: 102, "/usr/bin/python3", ["python3", "/Users/me/tool.py"])
+            $0.add(301, parent: 300, "/usr/bin/security", ["security", "find-generic-password", "-s", "X", "-w"])
+        }
+        XCTAssertFalse(WatchAllowlist.matches(rule, python.first!.subject))
+        let dump = scan {
+            $0.add(200, parent: 102, "/opt/homebrew/bin/node", ["node", "/Users/me/tool.js"])
+            $0.add(201, parent: 200, "/usr/bin/security", ["security", "dump-keychain", "-d"])
+        }
+        XCTAssertFalse(WatchAllowlist.matches(rule, dump.first!.subject), "another command from the same script")
+    }
+
+    func testScannerRuleRunThroughPythonNamesTheScript() {
+        let findings = scan { $0.add(200, parent: 102, "/usr/bin/python3", ["python3", "/Users/me/.local/bin/detect-secrets", "scan"]) }
+        let rule = findings.first!.suggested!
+        let other = WatchSubject(detector: .scanners, program: "/usr/bin/python3", arguments: ["python3", "/tmp/x/trufflehog.py"])
+        XCTAssertFalse(WatchAllowlist.matches(rule, other))
+        XCTAssertTrue(WatchAllowlist.matches(rule, findings.first!.subject))
+    }
+}
+
 final class ActivityLogTests: XCTestCase {
     func testParsesBothLogs() {
         let s = ActivityLog.parseSecretsLine("2026-11-05T20:36:00Z  gh  gh pr view  by: Claude Code ← zsh", index: 0)

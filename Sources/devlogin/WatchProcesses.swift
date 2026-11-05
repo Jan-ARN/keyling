@@ -185,7 +185,8 @@ final class WatchProcessScanner {
             if known[e.key] != nil { continue }
             var k = Known(entry: e, path: source.path(e.pid) ?? e.comm, arguments: source.arguments(e.pid) ?? [e.comm])
             let name = WatchRules.base(k.path)
-            k.isRunner = WatchRules.isScriptRunner(WatchProc(name: name)) || WatchRules.shells.contains(name)
+            // `claude` too, so the shells Claude Code starts are seen right after they fork.
+            k.isRunner = WatchRules.isScriptRunner(WatchProc(name: name)) || WatchRules.shells.contains(name) || name == "claude"
             known[e.key] = k
             fresh.append(k)
         }
@@ -219,7 +220,7 @@ final class WatchProcessScanner {
                                        process: proc,
                                        subject: WatchSubject(detector: .passwordPrompts, program: k.path, arguments: proc.arguments),
                                        suggested: WatchRule(detector: .passwordPrompts, program: k.path,
-                                                            argumentsContain: [String(proc.arguments.dropFirst().joined(separator: " ").prefix(200))],
+                                                            argumentsContain: [Self.argumentText(proc.arguments)],
                                                             note: "password box I expected")))
                 }
             }
@@ -229,7 +230,8 @@ final class WatchProcessScanner {
             let chain = self.chain(of: k.entry, byPid: byPid)
             if let f = WatchRules.classifySecurity(k.arguments, chain: chain) {
                 let proc = record(k, chain: chain)
-                let subject = WatchSubject(detector: .keychain, program: k.path, arguments: k.arguments, verb: f.verb,
+                let runner = chain.first(where: WatchRules.isScriptRunner)
+                let subject = WatchSubject(detector: .keychain, program: k.path, arguments: proc.arguments, verb: f.verb,
                                            service: f.service, ancestors: chain.map { .init(name: $0.name, script: $0.script) })
                 let what = f.verb == "dump-keychain" ? "copy your whole keychain"
                     : f.verb == "export" ? "export keys from your keychain"
@@ -239,11 +241,14 @@ final class WatchProcessScanner {
                 let detail = f.runner != nil
                     ? "A program started by \(f.runner!) used the security tool to \(what). If you didn't start this, it may be a password stealer."
                     : "Someone used the security tool to \(what) from a terminal. If that was you, all is well."
+                // Info events (typed in a terminal) never notify, so they suggest nothing: a rule
+                // without a runner would also cover a stealer reading the same item.
+                let rule = f.severity == .info ? nil
+                    : WatchRule(detector: .keychain, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                                verbs: [f.verb], services: f.service.map { [$0] },
+                                ancestorName: runner?.name, ancestorScriptPrefix: runner?.script, note: "keychain read I expected")
                 out.append(Finding(detector: .keychain, severity: f.severity, title: title, detail: detail, process: proc, subject: subject,
-                                   suggested: WatchRule(detector: .keychain, verbs: [f.verb], services: f.service.map { [$0] },
-                                                        ancestorName: chain.first(where: WatchRules.isScriptRunner)?.name,
-                                                        ancestorScriptPrefix: chain.first(where: WatchRules.isScriptRunner)?.script,
-                                                        note: "keychain read I expected")))
+                                   suggested: rule))
             }
         }
 
@@ -258,7 +263,8 @@ final class WatchProcessScanner {
                                        + "Secret scanners find tokens in your files. Worms like Shai-Hulud use them to steal keys.",
                                    process: proc,
                                    subject: WatchSubject(detector: .scanners, program: k.path, arguments: proc.arguments),
-                                   suggested: WatchRule(detector: .scanners, program: k.path, note: "scanner I run myself")))
+                                   suggested: WatchRule(detector: .scanners, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                                                        note: "scanner I run myself")))
             } else if !firstScan, ["find", "grep", "egrep", "rg", "ag", "ggrep"].contains(name) {
                 let chain = self.chain(of: k.entry, byPid: byPid)
                 if let severity = WatchRules.classifyTokenSearch(me, chain: chain) {
@@ -270,7 +276,7 @@ final class WatchProcessScanner {
                                        process: proc,
                                        subject: WatchSubject(detector: .scanners, program: k.path, arguments: proc.arguments),
                                        suggested: WatchRule(detector: .scanners, program: k.path,
-                                                            argumentsContain: [String(proc.arguments.dropFirst().joined(separator: " ").prefix(200))],
+                                                            argumentsContain: [Self.argumentText(proc.arguments)],
                                                             note: "search I ran")))
                 }
             }
@@ -311,6 +317,9 @@ final class WatchProcessScanner {
                      arguments: WatchRedact.arguments(k.arguments), signer: source.signer(k.entry.pid).label,
                      chain: chain.prefix(6).map { $0.isClaudeCode ? "Claude Code" : $0.name })
     }
+
+    /// The arguments after argv[0], as one string, for a rule that matches only this command.
+    static func argumentText(_ args: [String]) -> String { String(args.dropFirst().joined(separator: " ").prefix(300)) }
 
     static func readSmallText(_ path: String) -> String? {
         var info = stat()

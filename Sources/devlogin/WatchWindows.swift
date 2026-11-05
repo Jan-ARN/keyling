@@ -66,6 +66,8 @@ final class WatchWindowScanner {
         var reason: String?
         var process: WatchProcess
         var subject: WatchSubject
+        /// What "That was me" allows: the app by path, or for a script host the exact command.
+        var suggestedRule: WatchRule?
     }
 
     private let windows: WatchWindowSource
@@ -105,6 +107,17 @@ final class WatchWindowScanner {
         return hits
     }
 
+    /// osascript, System Events and interpreters are shared by every script, so a rule for them names
+    /// the exact command; with no arguments to name (a script on stdin) there is no rule at all.
+    static func rule(path: String, name: String, bundleID: String?, arguments: [String]) -> WatchRule? {
+        let shared = WatchRules.scriptHosts.contains(name) || bundleID.map(WatchRules.scriptHostBundles.contains) == true
+            || WatchRules.isInterpreter(name)
+        guard shared else { return WatchRule(detector: .passwordPrompts, program: path, note: "app I trust") }
+        let text = WatchProcessScanner.argumentText(arguments)
+        guard !text.isEmpty else { return nil }
+        return WatchRule(detector: .passwordPrompts, program: path, argumentsContain: [text], note: "password box I expected")
+    }
+
     private func judge(_ entry: WatchProcEntry, chainOf: (WatchProcEntry) -> [WatchProc]) -> Owner {
         if let known = owners[entry.key] { return known }
         let path = processes.path(entry.pid) ?? entry.comm
@@ -119,7 +132,8 @@ final class WatchWindowScanner {
         let owner = Owner(reason: reason,
                           process: WatchProcess(pid: entry.pid, started: entry.started, path: path, arguments: args,
                                                 signer: signer.label, chain: chain.prefix(6).map { $0.isClaudeCode ? "Claude Code" : $0.name }),
-                          subject: WatchSubject(detector: .passwordPrompts, program: path, arguments: args))
+                          subject: WatchSubject(detector: .passwordPrompts, program: path, arguments: args),
+                          suggestedRule: Self.rule(path: path, name: me.name, bundleID: bundle, arguments: args))
         owners[entry.key] = owner
         return owner
     }
