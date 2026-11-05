@@ -1,0 +1,97 @@
+import Foundation
+
+/// The one place that decides when Touch ID may be asked. Parallel requests share one prompt,
+/// prompts are at least 10 s apart, and after 3 denials in a row it stops asking for a while
+/// (30 s, doubling, at most 5 min). An approval resets that.
+final class PromptBroker {
+    enum Admission: Equatable {
+        /// Ask now; call `end` with the answer.
+        case go
+        /// Someone else is asking, or the last prompt was too recent. Check again after this.
+        case wait(until: Date)
+        case refuse(String)
+    }
+
+    static let spacing: TimeInterval = 10
+    static let deniesBeforeBackoff = 3
+    static let maxBackoff: TimeInterval = 300
+    /// A prompt whose asker vanished without answering counts as over after this long.
+    static let pendingTimeout: TimeInterval = 75
+
+    private let lock = NSLock()
+    private var pending: [String: Date] = [:]
+    private var lastPromptEnd: Date?
+    private var denials = 0
+    private(set) var cooldownUntil: Date?
+    private let now: () -> Date
+
+    init(now: @escaping () -> Date = Date.init) { self.now = now }
+
+    func begin(_ key: String) -> Admission {
+        lock.withLock {
+            let t = now()
+            pending = pending.filter { t.timeIntervalSince($0.value) < Self.pendingTimeout }
+            if let until = cooldownUntil, until > t {
+                return .refuse("Touch ID was denied \(denials) times in a row; not asking again for "
+                    + "\(Int(until.timeIntervalSince(t).rounded(.up))) s")
+            }
+            if !pending.isEmpty { return .wait(until: t.addingTimeInterval(0.25)) }
+            if let last = lastPromptEnd, t.timeIntervalSince(last) < Self.spacing {
+                return .wait(until: last.addingTimeInterval(Self.spacing))
+            }
+            pending[key] = t
+            return .go
+        }
+    }
+
+    func end(_ key: String, approved: Bool) {
+        lock.withLock {
+            guard pending.removeValue(forKey: key) != nil else { return }
+            let t = now()
+            lastPromptEnd = t
+            if approved {
+                denials = 0
+                cooldownUntil = nil
+            } else {
+                denials += 1
+                if denials >= Self.deniesBeforeBackoff {
+                    let backoff = 30 * pow(2, Double(denials - Self.deniesBeforeBackoff))
+                    cooldownUntil = t.addingTimeInterval(min(backoff, Self.maxBackoff))
+                }
+            }
+        }
+    }
+
+    var isBusy: Bool {
+        lock.withLock {
+            let t = now()
+            return pending.contains { t.timeIntervalSince($0.value) < Self.pendingTimeout } || (cooldownUntil.map { $0 > t } ?? false)
+        }
+    }
+
+    /// Runs `prompt` unless `satisfied` becomes true while waiting (another caller's prompt
+    /// opened the window). Returns whether access is granted.
+    func run(_ key: String, satisfied: () -> Bool = { false }, sleep: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) },
+             prompt: () throws -> Void) throws {
+        let deadline = now().addingTimeInterval(Self.pendingTimeout + Self.spacing)
+        while now() < deadline {
+            if satisfied() { return }
+            switch begin(key) {
+            case .go:
+                do {
+                    try prompt()
+                    end(key, approved: true)
+                    return
+                } catch {
+                    end(key, approved: false)
+                    throw error
+                }
+            case .wait(let until):
+                sleep(min(max(until.timeIntervalSince(now()), 0.05), 0.25))
+            case .refuse(let message):
+                throw CLIError(message)
+            }
+        }
+        throw CLIError("timed out waiting for another Touch ID prompt")
+    }
+}

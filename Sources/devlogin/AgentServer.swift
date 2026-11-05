@@ -1,0 +1,226 @@
+import AppKit
+import Foundation
+import UserNotifications
+
+/// The agent process: unlock windows, proxy sessions, the prompt broker, and the proxy
+/// listener. It stays alive while any session, window, prompt or cooldown exists.
+enum AgentServer {
+    static let windows = WindowStore()
+    static let sessions = SessionTable()
+    static let broker = PromptBroker()
+    private static let started = Date()
+    /// The agent raises Touch ID itself on the first request that needs the window. Off until
+    /// Jan confirms (`devlogin debug-prompt`) that a windowless agent can show the prompt; until
+    /// then the CLI unlocks before it execs.
+    static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
+
+    static func main() -> Never {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        do { try Support.ensureFolder() } catch { exit(1) }
+        let existing = UnixSocket.connect(Agent.socketPath)
+        if existing >= 0 { close(existing); exit(0) }
+        guard let server = try? UnixSocket.listen(Agent.socketPath) else { exit(1) }
+        serve(server, label: "agent", handler: handle)
+        do {
+            try Proxy.start(profile: .github)
+        } catch {
+            AgentNotify.log("proxy did not start: \(error)")
+        }
+        warnIfRestartedDuringCooldown()
+
+        let sweep = DispatchSource.makeTimerSource(queue: .global())
+        sweep.schedule(deadline: .now() + 5, repeating: 5)
+        sweep.setEventHandler {
+            windows.sweep()
+            sessions.drain()
+            persistCooldown()
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy { stop() }
+        }
+        sweep.resume()
+
+        windows.closeOn(center: NSWorkspace.shared.notificationCenter)
+        windows.closeOn(center: DistributedNotificationCenter.default())
+        AgentNotify.requestPermission()
+        RunLoop.main.run()
+        exit(0)
+    }
+
+    static func stop() -> Never {
+        unlink(Agent.socketPath)
+        unlink(Support.path(ProxyProfile.github.socketName))
+        exit(0)
+    }
+
+    /// Accepts on `server` and handles each connection on its own queue, so a slow request
+    /// (a Touch ID prompt, an upstream call) never blocks the others.
+    static func serve(_ server: Int32, label: String, handler: @escaping (Int32) -> Void) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: server, queue: DispatchQueue(label: "devlogin.accept.\(label)"))
+        source.setEventHandler {
+            let client = accept(server, nil, nil)
+            guard client >= 0 else { return }
+            UnixSocket.noSigPipe(client)
+            DispatchQueue.global().async {
+                handler(client)
+                close(client)
+            }
+        }
+        source.resume()
+        acceptSources.append(source)
+    }
+
+    private static var acceptSources: [DispatchSourceRead] = []
+
+    // MARK: agent.sock
+
+    private static func handle(_ fd: Int32) {
+        guard PeerCheck.isDevLogin(socket: fd), let peer = PeerIdentity.of(socket: fd),
+              let line = UnixSocket.readLine(fd), let request = try? JSONDecoder().decode(Agent.Request.self, from: line)
+        else { return }
+        var response: Agent.Response
+        do {
+            response = try respond(to: request, peer: peer)
+        } catch {
+            response = Agent.Response(ok: false, error: "\(error)")
+        }
+        if let data = try? JSONEncoder().encode(response) { try? UnixSocket.writeLine(fd, data) }
+        if request.op == "shutdown" { stop() }
+    }
+
+    /// Loads the record itself and checks it is the one the caller saw, so the cache can only
+    /// ever serve the exact record Jan unlocked.
+    private static func record(_ request: Agent.Request) throws -> (String, SecretRecord, SecretPolicy) {
+        guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
+        let record = try Secrets.load(id)
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again") }
+        return (id, record, try record.decodedPolicy())
+    }
+
+    private static func respond(to request: Agent.Request, peer: PeerIdentity) throws -> Agent.Response {
+        var response = Agent.Response(ok: true)
+        switch request.op {
+        case "get":
+            let (id, record, policy) = try record(request)
+            if !policy.isProxy { response.value = windows.use(.init(id: id, digest: record.digest)) }
+        case "put":
+            let (id, record, policy) = try record(request)
+            guard let value = request.value else { throw CLIError("bad put") }
+            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy))
+            broker.end(id, approved: true)
+            AgentNotify.post("\(id) unlocked", body: request.note ?? "")
+        case "status":
+            let (id, record, _) = try record(request)
+            response.windowOpen = windows.isOpen(.init(id: id, digest: record.digest))
+        case "session-open":
+            response.windowOpen = try openSession(request, peer: peer)
+        case "prompt-begin":
+            guard let id = request.id else { throw CLIError("missing id") }
+            switch broker.begin(id) {
+            case .go: response.admission = "go"
+            case .wait(let until):
+                response.admission = "wait"
+                response.waitSeconds = max(until.timeIntervalSinceNow, 0.05)
+            case .refuse(let message):
+                response.admission = "refuse"
+                response.error = message
+            }
+        case "prompt-end":
+            if let id = request.id { broker.end(id, approved: request.approved ?? false) }
+        case "list":
+            let open = windows.openWindows()
+            response.ids = open.keys.sorted()
+            response.until = open.mapValues(\.timeIntervalSince1970)
+        case "lock":
+            response.ids = windows.closeAll()
+        case "shutdown":
+            break
+        #if DEBUG
+        case "debug-prompt":
+            try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")
+        #endif
+        default:
+            throw CLIError("unknown op")
+        }
+        return response
+    }
+
+    /// Proxy windows last at least a minute: gh makes several requests per command.
+    static func idleSeconds(_ policy: SecretPolicy) -> TimeInterval {
+        TimeInterval(policy.isProxy ? max(policy.windowSeconds, 60) : policy.windowSeconds)
+    }
+
+    private static func openSession(_ request: Agent.Request, peer: PeerIdentity) throws -> Bool {
+        let (id, record, policy) = try record(request)
+        guard policy.isProxy, let profile = policy.profile, ProxyProfile.named(profile) != nil, policy.cdhash != nil else {
+            throw CLIError("\(id) is not a proxy secret")
+        }
+        guard let capability = request.capability, capability.hasPrefix("dlcap_"), capability.count == 70 else {
+            throw CLIError("bad capability")
+        }
+        let caller = Callers.describe(pid: peer.pid)
+        try sessions.open(.init(pid: peer.pid, id: id, digest: record.digest, capability: capability,
+                                noPrompt: request.noPrompt ?? false, caller: caller, policy: policy, record: record))
+        return windows.isOpen(.init(id: id, digest: record.digest))
+    }
+
+    // MARK: Cooldown across restarts
+
+    private static var cooldownFile: String { Support.path("cooldown-until") }
+
+    private static func persistCooldown() {
+        if let until = broker.cooldownUntil, until > Date() {
+            try? String(until.timeIntervalSince1970).write(toFile: cooldownFile, atomically: true, encoding: .utf8)
+        } else {
+            unlink(cooldownFile)
+        }
+    }
+
+    /// Killing the agent resets the backoff; this makes that visible instead of silent.
+    private static func warnIfRestartedDuringCooldown() {
+        guard let text = try? String(contentsOfFile: cooldownFile, encoding: .utf8), let t = Double(text),
+              Date(timeIntervalSince1970: t) > Date() else { return }
+        AgentNotify.post("DevLogin restarted during a Touch ID cooldown",
+                         body: "Something stopped the agent after repeated denials. If that wasn't you, check ~/Library/Logs/DevLogin.")
+        unlink(cooldownFile)
+    }
+}
+
+/// Notifications from the agent. A non-bundled DEBUG binary can't use UserNotifications, so
+/// there (and in the harness) they go to notifications.log instead.
+enum AgentNotify {
+    private static var useLog: Bool { DebugSeams.harness || Bundle.main.bundleIdentifier == nil }
+
+    static func requestPermission() {
+        guard !useLog else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    static func post(_ title: String, body: String) {
+        let title = PromptText.clean(title, cap: 80)
+        let body = PromptText.clean(body)
+        guard !useLog else { return log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    static func log(_ line: String) {
+        AppendLog.write("\(ISO8601DateFormatter().string(from: Date()))  \(PromptText.clean(line))\n",
+                        to: Support.path("notifications.log"))
+    }
+}
+
+/// Appends to a 0600 log file.
+enum AppendLog {
+    private static let lock = NSLock()
+
+    static func write(_ line: String, to path: String) {
+        lock.withLock {
+            let fd = Darwin.open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            fchmod(fd, 0o600)
+            _ = line.utf8CString.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count - 1) }
+        }
+    }
+}
