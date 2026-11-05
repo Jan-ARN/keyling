@@ -140,7 +140,8 @@ private func fill(_ args: Args) throws {
         // stdin to the device shell, never into this machine's argv.
         let escaped = value.replacingOccurrences(of: " ", with: "%s").replacingOccurrences(of: "'", with: "'\\''")
         let adbArgs = (device.map { ["-s", $0] } ?? []) + ["shell"]
-        try FillTools.run(FillTools.adb(), adbArgs, stdin: "input text '\(escaped)'\nexit\n", secret: value, expectSilence: true)
+        try FillTools.run(FillTools.adb(), adbArgs, stdin: "input text '\(escaped)'\nexit\n", secret: value, expectSilence: true,
+                          requirement: FillTools.adbRequirement)
         print("ok: typed \(field) of \(id) into the focused field")
     default:
         try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: value, secret: value)

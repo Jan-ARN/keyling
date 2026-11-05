@@ -13,6 +13,10 @@ enum FillTools {
         [Home.path + "/Library/Android/sdk/platform-tools/adb", "/opt/homebrew/bin/adb"]
     }
 
+    /// adb as Google ships it (Android SDK and the Homebrew cask): Developer ID of Google's team.
+    /// Both install folders are writable by Jan, so the running adb is checked before it gets a password.
+    static let adbRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"EQHXZ8M8AV\""
+
     static func adb() throws -> String {
         guard let path = adbCandidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw CLIError("adb not found in \(adbCandidates.joined(separator: " or "))")
@@ -42,7 +46,8 @@ enum FillTools {
 
     /// Runs `tool` with `args`, feeding `stdin`. Error output is scrubbed of `secret`.
     @discardableResult
-    static func run(_ tool: String, _ args: [String], stdin input: String, secret: String?, expectSilence: Bool = false) throws -> String {
+    static func run(_ tool: String, _ args: [String], stdin input: String, secret: String?, expectSilence: Bool = false,
+                    requirement: String? = nil) throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -52,6 +57,13 @@ enum FillTools {
         p.standardOutput = outPipe
         p.standardError = outPipe
         try p.run()
+        // The kernel's view of the code now running in that pid, so a swapped file can't slip in
+        // between a check of the path and the exec.
+        if let requirement, !Callers.satisfies(pid: p.processIdentifier, requirement) {
+            p.terminate()
+            p.waitUntilExit()
+            throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
+        }
         inPipe.fileHandleForWriting.write(Data(input.utf8))
         try inPipe.fileHandleForWriting.close()
         var output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)

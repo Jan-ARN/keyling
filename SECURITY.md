@@ -142,7 +142,9 @@ shadow a record.
 - **Swapping in an attacker token, deleting secrets quietly, phishing renew links.**
 - **Fill paths**:
   - `xcrun` and `adb` run from fixed paths with only `PATH=/usr/bin:/bin` and `HOME`. A remote
-    adb (`--device host:port`) is refused.
+    adb (`--device host:port`) is refused. The running adb must be signed by Google (Developer
+    ID, team EQHXZ8M8AV), checked by pid before it gets the password, so a swapped adb file
+    gets nothing.
   - Web fill types only into a Firefox signed by Mozilla, only on the login's server, and checks
     focus, field and host again right before typing.
   - The iOS pasteboard is cleared after 30 s.
@@ -178,6 +180,15 @@ shadow a record.
   bots in repos that react to them.
 - **The step-up prompt shows a PR node id** (`PR_kw…`) for GraphQL merges, not the repo and
   number.
+- **Fill paths leak to same-user code by design.** They keep passwords out of an agent's
+  transcript, not away from a process that goes looking:
+  - an iOS fill puts the password on the simulator pasteboard, which any process can read
+    (`xcrun simctl pbpaste`) until it is cleared after 30 s;
+  - an Android fill goes through the adb server on localhost:5037; a process that kills the
+    server and listens there itself receives the typed text;
+  - after a web fill, the page (or an agent driving Firefox) can read the field's value.
+  Asking Touch ID per password fill would close the first two for agents, but every agent login
+  would need Jan's finger; that is Jan's call.
 - **Env-mode secrets** (anything not proxied) are still readable from that program's
   environment.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
