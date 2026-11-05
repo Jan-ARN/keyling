@@ -106,6 +106,24 @@ enum Sprites {
         ], palette: gold)
     }
 
+    /// Padlock for secrets, drawn in the mascot's gold. Open: the shackle lifts and the keyhole glows.
+    /// Both states are the same size, so swapping them doesn't shift the layout.
+    static func lock(open: Bool) -> PixelSprite {
+        let hole = open ? "E" : "S"
+        let shackle = open
+            ? ["....KKKK....", "...KDDDDK...", "..KDKKKKDK..", "..KDK..KDK..", "..KDK..KKK..", "..KDK......."]
+            : ["............", "....KKKK....", "...KDDDDK...", "..KDKKKKDK..", "..KDK..KDK..", "..KDK..KDK.."]
+        return PixelSprite(art: shackle + [
+            ".KKKKKKKKKK.",
+            ".KLLLLLLLYK.",
+            ".KLYY\(hole)\(hole)YYDK.",
+            ".KLYY\(hole)\(hole)YYDK.",
+            ".KLYYYYYYDK.",
+            ".KDDDDDDDDK.",
+            ".KKKKKKKKKK.",
+        ], palette: gold)
+    }
+
     /// Deterministic "space invader" avatar for an account id: mirrored random body, shaded, with an outline.
     static func avatar(seed: String) -> PixelSprite {
         var rng = SplitMix64(seed: fnv1a(seed))

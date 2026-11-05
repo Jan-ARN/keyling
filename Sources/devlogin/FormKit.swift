@@ -210,3 +210,137 @@ struct CommandRow: View {
         .padding(.vertical, 11)
     }
 }
+
+// MARK: - Page scaffolding shared by every detail view
+
+/// The scrolling column every detail view sits in: same width, padding and spacing for logins and secrets.
+struct DetailPage<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.sectionSpacing) { content }
+                .padding(.horizontal, Theme.pagePadding)
+                .padding(.top, 24)
+                .padding(.bottom, 40)
+                .frame(maxWidth: Theme.pageWidth)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+    }
+}
+
+/// Big pixel tile, a title, one line of detail and a row of chips.
+struct DetailHeader<Tile: View, Title: View, Chips: View>: View {
+    let detail: String
+    @ViewBuilder let tile: Tile
+    @ViewBuilder let title: Title
+    @ViewBuilder let chips: Chips
+
+    var body: some View {
+        HStack(spacing: 18) {
+            tile
+            VStack(alignment: .leading, spacing: 5) {
+                title.font(Theme.titleFont)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack(spacing: 6) { chips }
+                    .padding(.top, 2)
+            }
+        }
+    }
+}
+
+/// Small capsule for a fact about the item, optionally led by a colored dot or a symbol.
+struct Chip: View {
+    let text: String
+    var dot: Color?
+    var symbol: String?
+    var tint: Color?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
+            if let symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(text).lineLimit(1)
+        }
+        .chipStyle(tint: tint)
+    }
+}
+
+extension View {
+    func chipStyle(tint: Color?) -> some View {
+        font(.caption.weight(.medium))
+            .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background((tint ?? .secondary).opacity(0.12), in: Capsule())
+    }
+}
+
+/// A notice that stands on its own between sections, e.g. an expiring token.
+struct Banner: View {
+    let text: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .font(.callout)
+            .foregroundStyle(color)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(color.opacity(0.1), in: .rect(cornerRadius: Theme.cardRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                    .strokeBorder(color.opacity(0.3), lineWidth: 0.5)
+            }
+    }
+}
+
+/// The floating glass bar with a page's buttons, and the reason it can't save yet (shakes on a failed try).
+struct ActionBar<Buttons: View>: View {
+    let message: String?
+    let shake: Int
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let message {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 8)
+                    .modifier(Shake(animatableData: CGFloat(shake)))
+                    .transition(.opacity)
+            }
+            buttons
+        }
+        .controlSize(.large)
+        .padding(8)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, Theme.pagePadding)
+        .padding(.bottom, 18)
+        .frame(maxWidth: Theme.pageWidth, alignment: .trailing) // lines up with the page's right edge
+        .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.2), value: message)
+    }
+}
+
+/// The last thing on a page: removing the item, set a little apart from the sections.
+struct DeleteButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, role: .destructive, action: action)
+            .buttonStyle(.bordered)
+            .padding(.top, 6)
+    }
+}

@@ -1,35 +1,6 @@
 import SwiftUI
 
-// MARK: - Empty state, toast, effects
-
-struct EmptyStateView: View {
-    let hasAccounts: Bool
-    let onCreate: () -> Void
-    @State private var reveal = 0.0
-
-    var body: some View {
-        VStack(spacing: 14) {
-            PixelSpriteView(sprite: Sprites.robotKey, reveal: reveal, shadow: true)
-                .frame(width: 200)
-                .phaseAnimator([false, true]) { content, up in
-                    content.offset(y: up ? -5 : 3)
-                } animation: { _ in .easeInOut(duration: 2.4) }
-                .padding(.bottom, 12)
-            Text(hasAccounts ? "Select a login" : "No logins yet")
-                .font(Theme.titleFont)
-            Text("Store test accounts once. Agents fill them into the\nsimulator for you and never see the password.")
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            Button(hasAccounts ? "New Login" : "Add a Login", action: onCreate)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .padding(.top, 8)
-        }
-        .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { withAnimation(.easeOut(duration: 1)) { reveal = 1 } }
-    }
-}
+// MARK: - Toast and effects
 
 struct ToastView: View {
     let text: String

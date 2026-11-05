@@ -31,33 +31,24 @@ struct AccountDetail: View {
     private var isDirty: Bool { original == nil || draft != original || (!password.isEmpty && password != loadedPassword) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                header
-                FormSection("Login") { loginRows }
-                FormSection("What agents see",
-                            footer: "Everything here except the password shows up in `devlogin list`.") { contextRows }
-                FormSection("Agent access") { agentRows }
-                if let original, original == draft {
-                    FormSection("Terminal") {
-                        CommandRow(command: "devlogin fill \(original.id) email --target ios")
-                        RowDivider()
-                        CommandRow(command: "devlogin fill \(original.id) password --target android")
-                    }
-                    .transition(.opacity)
+        DetailPage {
+            header
+            FormSection("Login") { loginRows }
+            FormSection("What agents see",
+                        footer: "Everything here except the password shows up in `devlogin list`.") { contextRows }
+            FormSection("Agent access") { agentRows }
+            if let original, original == draft {
+                FormSection("Terminal") {
+                    CommandRow(command: "devlogin fill \(original.id) email --target ios")
+                    RowDivider()
+                    CommandRow(command: "devlogin fill \(original.id) password --target android")
                 }
-                if original != nil {
-                    Button("Delete Login…", role: .destructive) { confirmDelete = true }
-                        .buttonStyle(.bordered)
-                }
+                .transition(.opacity)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 90)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
+            if original != nil {
+                DeleteButton(title: "Delete Login…") { confirmDelete = true }
+            }
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
         .safeAreaInset(edge: .bottom) {
             // Save/Revert only appear once there is something to save.
             if original == nil || isDirty {
@@ -81,34 +72,21 @@ struct AccountDetail: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 16) {
-            AvatarTile(seed: draft.id, size: 72)
-            VStack(alignment: .leading, spacing: 3) {
-                TextField("Login name", text: $draft.name, prompt: Text("Name this login").foregroundStyle(.tertiary))
-                    .textFieldStyle(.plain)
-                    .font(Theme.titleFont)
-                    .onChange(of: draft.name) { _, name in
-                        if !idEdited { draft.id = slugify(name) }
-                    }
-                HStack(spacing: 6) {
-                    EnvironmentDot(environment: env)
-                    Text(env.label)
-                    if !draft.meta.role.isEmpty {
-                        Text("·")
-                        Text(draft.meta.role)
-                    }
-                    if draft.meta.platform != .both {
-                        Text("·")
-                        Text(draft.meta.platform.label)
-                    }
-                    if !draft.meta.email.isEmpty {
-                        Text("·")
-                        Text(draft.meta.email).lineLimit(1)
-                    }
+        DetailHeader(detail: draft.meta.email) {
+            AvatarTile(seed: draft.id, size: Theme.headerTile)
+        } title: {
+            TextField("Login name", text: $draft.name, prompt: Text("Name this login").foregroundStyle(.tertiary))
+                .textFieldStyle(.plain)
+                .onChange(of: draft.name) { _, name in
+                    if !idEdited { draft.id = slugify(name) }
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
+        } chips: {
+            Chip(text: env.label, dot: env.tint)
+            if !draft.meta.role.isEmpty { Chip(text: draft.meta.role) }
+            if draft.meta.platform != .both { Chip(text: draft.meta.platform.label, symbol: draft.meta.platform.symbol) }
+            Chip(text: draft.meta.agentAllowed ? "Agents can fill" : "Agents locked out",
+                 symbol: draft.meta.agentAllowed ? "sparkles" : "lock.fill",
+                 tint: draft.meta.agentAllowed ? Theme.accent : nil)
         }
     }
 
@@ -212,15 +190,7 @@ struct AccountDetail: View {
     // MARK: Actions
 
     private var actionBar: some View {
-        HStack(spacing: 10) {
-            if let validationError, original == nil || draft != original {
-                Text(validationError)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 8)
-                    .modifier(Shake(animatableData: CGFloat(shake)))
-                    .transition(.opacity)
-            }
+        ActionBar(message: original == nil || draft != original ? validationError : nil, shake: shake) {
             if original == nil {
                 Button("Cancel") { onDone(nil) }
             } else {
@@ -231,14 +201,6 @@ struct AccountDetail: View {
                 .keyboardShortcut(.defaultAction)
                 .overlay { PixelBurst(progress: saveBurst).allowsHitTesting(false) }
         }
-        .controlSize(.large)
-        .padding(8)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, 32)
-        .padding(.bottom, 18)
-        .frame(maxWidth: 744, alignment: .trailing)
-        .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.2), value: validationError)
     }
 
     private var validationError: String? {

@@ -47,6 +47,10 @@ enum Theme {
     static let cardRadius: CGFloat = 14
     static let labelWidth: CGFloat = 112
     static let titleFont = Font.system(size: 24, weight: .bold, design: .rounded)
+    static let pageWidth: CGFloat = 680
+    static let pagePadding: CGFloat = 32
+    static let sectionSpacing: CGFloat = 26
+    static let headerTile: CGFloat = 72
 }
 
 extension AccountEnvironment {
@@ -80,11 +84,23 @@ struct ContentView: View {
     @State private var toast: String?
 
     private var filtered: [Account] {
-        guard !search.isEmpty else { return store.accounts }
-        return store.accounts.filter {
-            [$0.name, $0.id, $0.meta.email, $0.meta.role, $0.meta.environment.rawValue]
-                .contains { $0.localizedCaseInsensitiveContains(search) }
+        store.accounts.filter {
+            matches([$0.name, $0.id, $0.meta.email, $0.meta.role, $0.meta.environment.rawValue])
         }
+    }
+
+    private var filteredSecrets: [SecretOps.Info] {
+        store.secrets.filter { matches([$0.id, $0.policy.envVar, $0.policy.requestedPath]) }
+    }
+
+    private func matches(_ fields: [String]) -> Bool {
+        search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var backdropTint: Color? {
+        if creating || creatingSecret { return nil }
+        if let selectedSecret { return selectedSecret.unlocked ? .green : nil }
+        return selected?.meta.environment.tint
     }
 
     private var selected: Account? { store.accounts.first { $0.id == selection } }
@@ -95,7 +111,7 @@ struct ContentView: View {
             sidebar
         } detail: {
             detail
-                .background { Backdrop(tint: creating ? nil : selected?.meta.environment.tint) }
+                .background { Backdrop(tint: backdropTint) }
         }
         .toolbar(removing: .title)
         .onChange(of: selection) { _, new in
@@ -126,30 +142,53 @@ struct ContentView: View {
 
     private var sidebar: some View {
         List(selection: $selection) {
-            Section("Logins") {
-                ForEach(filtered) { account in
-                    AccountRow(account: account).tag(account.id)
+            if search.isEmpty || !filtered.isEmpty {
+                Section {
+                    ForEach(filtered) { account in
+                        AccountRow(account: account).tag(account.id)
+                    }
+                    if store.accounts.isEmpty {
+                        SidebarEmptyRow(sprite: Sprites.avatar(seed: "new"), text: "Add a login…", action: startCreating)
+                    }
+                } header: {
+                    SidebarHeader(title: "Logins", count: store.accounts.count)
                 }
             }
-            Section("Secrets") {
-                ForEach(store.secrets) { secret in
-                    SecretRow(secret: secret).tag("secret:\(secret.id)")
-                }
-                if store.secrets.isEmpty {
-                    Button("Add a token…", action: startCreatingSecret)
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+            if search.isEmpty || !filteredSecrets.isEmpty {
+                Section {
+                    ForEach(filteredSecrets) { secret in
+                        SecretRow(secret: secret).tag("secret:\(secret.id)")
+                    }
+                    if store.secrets.isEmpty {
+                        SidebarEmptyRow(sprite: Sprites.lock(open: false), text: "Add a token…", action: startCreatingSecret)
+                    }
+                } header: {
+                    SidebarHeader(title: "Secrets", count: store.secrets.count)
                 }
             }
         }
-        .searchable(text: $search, placement: .sidebar, prompt: "Search")
+        .overlay {
+            if !search.isEmpty && filtered.isEmpty && filteredSecrets.isEmpty {
+                ContentUnavailableView.search(text: search)
+            }
+        }
+        .searchable(text: $search, placement: .sidebar, prompt: "Search logins and secrets")
         .navigationSplitViewColumnWidth(min: 240, ideal: 270)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filtered.map(\.id))
-        .safeAreaInset(edge: .bottom) { sidebarFooter }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filteredSecrets.map(\.id))
+        .safeAreaInset(edge: .bottom) {
+            StatusStrip(logins: store.accounts, secrets: store.secrets) {
+                Task.detached {
+                    _ = Agent.lock()
+                    await MainActor.run { store.reload() }
+                }
+                showToast("Locked")
+            }
+        }
         .toolbar {
             ToolbarItem {
                 Button(action: startCreating) {
-                    Label("New Login", systemImage: "plus")
+                    Label("New Login", systemImage: "person.badge.plus")
                 }
                 .keyboardShortcut("n")
                 .help("New login (⌘N)")
@@ -158,24 +197,10 @@ struct ContentView: View {
                 Button(action: startCreatingSecret) {
                     Label("New Secret", systemImage: "key")
                 }
-                .help("New secret: a token for a terminal program, behind Touch ID")
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .help("New secret: a token for a terminal program, behind Touch ID (⇧⌘N)")
             }
         }
-    }
-
-    private var sidebarFooter: some View {
-        let agentCount = store.accounts.filter(\.meta.agentAllowed).count
-        return HStack(spacing: 7) {
-            PixelSpriteView(sprite: Sprites.robot(awake: agentCount > 0)).frame(height: 13)
-            Text("\(store.accounts.count) logins, \(agentCount) for agents")
-                .contentTransition(.numericText())
-            Spacer()
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .animation(.default, value: store.accounts.count)
     }
 
     @ViewBuilder
@@ -204,7 +229,8 @@ struct ContentView: View {
                 .id(account.id)
                 .transition(.opacity)
         } else {
-            EmptyStateView(hasAccounts: !store.accounts.isEmpty, onCreate: startCreating)
+            EmptyStateView(isEmpty: store.accounts.isEmpty && store.secrets.isEmpty,
+                           onNewLogin: startCreating, onNewSecret: startCreatingSecret)
         }
     }
 

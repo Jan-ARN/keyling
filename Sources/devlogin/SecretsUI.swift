@@ -1,40 +1,6 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Sidebar row
-
-struct SecretRow: View {
-    let secret: SecretOps.Info
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Theme.accent.opacity(0.18))
-                Image(systemName: "touchid").foregroundStyle(Theme.accent)
-            }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(secret.id).fontWeight(.medium).lineLimit(1)
-                Text(URL(fileURLWithPath: secret.policy.requestedPath).lastPathComponent + " · " + secret.policy.envVar)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let expires = secret.expires, Expiry.daysLeft(expires) <= Expiry.warnDays {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .help("Expires \(Expiry.describe(expires))")
-            }
-            Image(systemName: secret.unlocked ? "lock.open.fill" : "lock.fill")
-                .font(.caption2)
-                .foregroundStyle(secret.unlocked ? AnyShapeStyle(.green) : AnyShapeStyle(.tertiary))
-                .help(secret.unlocked ? "Unlocked right now" : "Locked")
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 // MARK: - Existing secret
 
 struct SecretDetail: View {
@@ -59,78 +25,79 @@ struct SecretDetail: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                SecretHeader(title: secret.id, subtitle: secret.unlocked ? "Unlocked right now" : "Locked · Touch ID only",
-                             unlocked: secret.unlocked)
-                if let expires = secret.expires, let note = expiryNote(expires) {
-                    RowNote(text: note, systemImage: "exclamationmark.triangle", color: .orange)
-                }
-                FormSection("Who gets it",
-                            footer: "Only this program receives the token, in this variable. If the program changes (an update), Dev Login refuses until you trust the new one.") {
-                    FormRow("Program") { Text(secret.policy.requestedPath).font(.body.monospaced()).textSelection(.enabled) }
-                    RowDivider()
-                    FormRow("Variable") { Text(secret.policy.envVar).font(.body.monospaced()) }
-                    RowDivider()
-                    FormRow("Fingerprint") { Text(String(secret.policy.binarySHA256.prefix(16)) + "…").font(.body.monospaced()).foregroundStyle(.secondary) }
-                }
-                FormSection("Unlocking",
-                            footer: "One fingerprint keeps it usable for this long. Sleep, screen lock and Lock Now end it early. Changing it asks for Touch ID.") {
-                    FormRow("Stays open") {
-                        HStack {
-                            Stepper(value: $windowMinutes, in: 0...240, step: 5) {
-                                Text(windowMinutes == 0 ? "Ask every time" : "\(windowMinutes) min")
-                            }
-                            Spacer()
-                            if windowMinutes != secret.policy.windowSeconds / 60 {
-                                Button("Apply…") { run("Window changed") { _ = try SecretOps.setWindow(secret.id, minutes: windowMinutes) } }
-                                    .disabled(busy)
-                            }
-                        }
-                    }
-                    RowDivider()
-                    FormRow("Right now") {
-                        HStack {
-                            Text(secret.unlocked ? "Unlocked" : "Locked").foregroundStyle(.secondary)
-                            Spacer()
-                            if secret.unlocked {
-                                Button("Lock Now") { run("Locked") { _ = Agent.lock() } }
-                            }
-                        }
-                    }
-                }
-                FormSection("Expiry", footer: "Dev Login reminds you from 7 days before and refuses once it has expired.") {
-                    FormRow("Expires") {
-                        HStack {
-                            Toggle("Expires", isOn: $hasExpiry).labelsHidden().toggleStyle(.switch)
-                            if hasExpiry {
-                                DatePicker("", selection: $expiry, displayedComponents: .date).labelsHidden()
-                            }
-                            Spacer()
-                            if expiryChanged {
-                                Button("Save") { run("Expiry saved") { try SecretOps.setExpiry(secret.id, hasExpiry ? expiry : nil) } }
-                            }
-                        }
-                    }
-                    if let url = secret.renewURL.flatMap(URL.init(string:)) {
-                        RowDivider()
-                        FormRow("Renew at") { Link(url.absoluteString, destination: url) }
-                    }
-                }
-                FormSection("Terminal") {
-                    CommandRow(command: "devlogin exec \(secret.id) -- …")
-                    RowDivider()
-                    CommandRow(command: "devlogin unlock \(secret.id)")
-                }
-                Button("Delete Secret…", role: .destructive) { confirmDelete = true }
-                    .buttonStyle(.bordered)
+        DetailPage {
+            DetailHeader(detail: "\(secret.policy.requestedPath) → \(secret.policy.envVar)") {
+                SecretTile(seed: secret.id, unlocked: secret.unlocked, size: Theme.headerTile)
+            } title: {
+                Text(secret.id)
+            } chips: {
+                LockChip(unlocked: secret.unlocked, until: secret.unlockedUntil)
+                Chip(text: WindowText.describe(secret.policy.windowSeconds / 60), symbol: "touchid")
+                if let expires = secret.expires { ExpiryChip(date: expires) }
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
+            if let expires = secret.expires, let note = expiryNote(expires) {
+                Banner(text: note, systemImage: "exclamationmark.triangle", color: Expiry.daysLeft(expires) < 0 ? .red : .orange)
+            }
+            FormSection("Who gets it",
+                        footer: "Only this program receives the token, in this variable. If the program changes (an update), Dev Login refuses until you trust the new one.") {
+                FormRow("Program") { Text(secret.policy.requestedPath).font(.body.monospaced()).textSelection(.enabled) }
+                RowDivider()
+                FormRow("Variable") { Text(secret.policy.envVar).font(.body.monospaced()) }
+                RowDivider()
+                FormRow("Fingerprint") { Text(String(secret.policy.binarySHA256.prefix(16)) + "…").font(.body.monospaced()).foregroundStyle(.secondary) }
+            }
+            FormSection("Unlocking",
+                        footer: "One fingerprint keeps it usable for this long. Sleep, screen lock and Lock Now end it early. Changing it asks for Touch ID.") {
+                FormRow("Stays open") {
+                    HStack {
+                        WindowStepper(minutes: $windowMinutes)
+                        Spacer()
+                        if windowMinutes != secret.policy.windowSeconds / 60 {
+                            Button("Apply…") { run("Window changed") { _ = try SecretOps.setWindow(secret.id, minutes: windowMinutes) } }
+                                .disabled(busy)
+                        }
+                    }
+                }
+                RowDivider()
+                FormRow("Right now") {
+                    HStack(spacing: 6) {
+                        if secret.unlocked {
+                            Text("Unlocked, closes in")
+                            UnlockCountdown(until: secret.unlockedUntil).monospacedDigit()
+                        } else {
+                            Text("Locked")
+                        }
+                        Spacer()
+                        if secret.unlocked {
+                            Button("Lock Now") { run("Locked") { _ = Agent.lock() } }
+                        }
+                    }
+                    .foregroundStyle(secret.unlocked ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                }
+            }
+            FormSection("Expiry", footer: "Dev Login reminds you from 7 days before and refuses once it has expired.") {
+                FormRow("Expires") {
+                    HStack {
+                        ExpiryPicker(hasExpiry: $hasExpiry, date: $expiry)
+                        Spacer()
+                        if expiryChanged {
+                            Button("Save") { run("Expiry saved") { try SecretOps.setExpiry(secret.id, hasExpiry ? expiry : nil) } }
+                        }
+                    }
+                }
+                if let url = secret.renewURL.flatMap(URL.init(string:)) {
+                    RowDivider()
+                    FormRow("Renew at") { Link(url.absoluteString, destination: url) }
+                }
+            }
+            FormSection("Terminal") {
+                CommandRow(command: "devlogin exec \(secret.id) -- …")
+                RowDivider()
+                CommandRow(command: "devlogin unlock \(secret.id)")
+            }
+            DeleteButton(title: "Delete Secret…") { confirmDelete = true }
         }
+        .animation(.easeInOut(duration: 0.25), value: secret.unlocked)
         .confirmationDialog("Delete \(secret.id)?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) {
                 run("Deleted \(secret.id)") { try SecretOps.remove(secret.id) }
@@ -182,65 +149,63 @@ struct NewSecretView: View {
     @State private var windowMinutes = 15
     @State private var hasExpiry = true
     @State private var expiry = Calendar.current.date(byAdding: .day, value: 90, to: Date())!
+    @State private var shake = 0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                SecretHeader(title: id.isEmpty ? "New secret" : id, subtitle: "A token for a terminal program, behind Touch ID",
-                             unlocked: false)
-                FormSection("Token", footer: "Paste it once. It is sealed with this Mac's Secure Enclave and can't be shown again, so keep a copy in 1Password.") {
-                    FormRow("Token") { SecureField("Token", text: $token, prompt: Text("Paste the token").foregroundStyle(.tertiary)) }
-                }
-                FormSection("Who gets it") {
-                    FormRow("ID") { TextField("ID", text: $id).font(.body.monospaced()) }
-                    RowDivider()
-                    FormRow("Program") {
-                        HStack {
-                            TextField("Program", text: $program).font(.body.monospaced())
-                            Button("Choose…", action: choose)
-                        }
+        DetailPage {
+            DetailHeader(detail: "A token for a terminal program, behind Touch ID") {
+                SecretTile(seed: id, unlocked: false, size: Theme.headerTile)
+            } title: {
+                Text(id.isEmpty ? "New secret" : id)
+            } chips: {
+                Chip(text: WindowText.describe(windowMinutes), symbol: "touchid")
+                Chip(text: "Secure Enclave", symbol: "cpu")
+            }
+            FormSection("Token", footer: "Paste it once. It is sealed with this Mac's Secure Enclave and can't be shown again, so keep a copy in 1Password.") {
+                FormRow("Token") { SecureField("Token", text: $token, prompt: Text("Paste the token").foregroundStyle(.tertiary)) }
+            }
+            FormSection("Who gets it") {
+                FormRow("ID") { TextField("ID", text: $id).font(.body.monospaced()) }
+                RowDivider()
+                FormRow("Program") {
+                    HStack {
+                        TextField("Program", text: $program).font(.body.monospaced())
+                        Button("Choose…", action: choose)
                     }
-                    RowDivider()
-                    FormRow("Variable") { TextField("Variable", text: $envVar).font(.body.monospaced()) }
                 }
-                FormSection("Unlocking") {
-                    FormRow("Stays open") {
-                        Stepper(value: $windowMinutes, in: 0...240, step: 5) {
-                            Text(windowMinutes == 0 ? "Ask every time" : "\(windowMinutes) min")
-                        }
-                    }
-                    RowDivider()
-                    FormRow("Expires") {
-                        HStack {
-                            Toggle("Expires", isOn: $hasExpiry).labelsHidden().toggleStyle(.switch)
-                            if hasExpiry { DatePicker("", selection: $expiry, displayedComponents: .date).labelsHidden() }
-                            Spacer()
-                        }
+                RowDivider()
+                FormRow("Variable") { TextField("Variable", text: $envVar).font(.body.monospaced()) }
+            }
+            FormSection("Unlocking") {
+                FormRow("Stays open") { WindowStepper(minutes: $windowMinutes) }
+                RowDivider()
+                FormRow("Expires") {
+                    HStack {
+                        ExpiryPicker(hasExpiry: $hasExpiry, date: $expiry)
+                        Spacer()
                     }
                 }
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 90)
-            .frame(maxWidth: 680)
-            .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
+            ActionBar(message: validationError, shake: shake) {
                 Button("Cancel") { onDone(nil) }
                 Button("Add Secret", action: add)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(token.isEmpty || id.isEmpty)
             }
-            .controlSize(.large)
-            .padding(8)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, 32)
-            .padding(.bottom, 18)
-            .frame(maxWidth: 744, alignment: .trailing)
-            .frame(maxWidth: .infinity)
         }
+    }
+
+    /// The same checks `SecretOps.add` makes, said before the click instead of as an alert after it.
+    private var validationError: String? {
+        if token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Paste the token" }
+        if id.isEmpty { return "Add an ID" }
+        if id != slugify(id) { return "IDs use lowercase letters, digits and dashes" }
+        if store.secrets.contains(where: { $0.id == id }) { return "That ID is taken" }
+        if !program.hasPrefix("/") { return "Give the program's full path" }
+        if envVar.range(of: "^[A-Z_][A-Z0-9_]*$", options: .regularExpression) == nil { return "The variable needs a name like GH_TOKEN" }
+        return nil
     }
 
     private func choose() {
@@ -252,6 +217,10 @@ struct NewSecretView: View {
     }
 
     private func add() {
+        if validationError != nil {
+            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            return
+        }
         let ok = store.perform {
             _ = try SecretOps.add(id: id, program: program, envVar: envVar, windowMinutes: windowMinutes,
                                   expires: hasExpiry ? Calendar.current.startOfDay(for: expiry) : nil,
@@ -265,27 +234,66 @@ struct NewSecretView: View {
     }
 }
 
-struct SecretHeader: View {
-    let title: String
-    let subtitle: String
-    let unlocked: Bool
+// MARK: - Pieces
+
+enum WindowText {
+    static func describe(_ minutes: Int) -> String {
+        minutes == 0 ? "Asks every time" : "\(minutes) min window"
+    }
+}
+
+struct WindowStepper: View {
+    @Binding var minutes: Int
 
     var body: some View {
-        HStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.accent.opacity(0.25)],
-                                         startPoint: .top, endPoint: .bottom))
-                Image(systemName: unlocked ? "lock.open.fill" : "touchid")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: 72, height: 72)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.titleFont)
-                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+        Stepper(value: $minutes, in: 0...240, step: 5) {
+            Text(minutes == 0 ? "Ask every time" : "\(minutes) min")
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.default, value: minutes)
+        }
+    }
+}
+
+struct ExpiryPicker: View {
+    @Binding var hasExpiry: Bool
+    @Binding var date: Date
+
+    var body: some View {
+        Toggle("Expires", isOn: $hasExpiry).labelsHidden().toggleStyle(.switch)
+        if hasExpiry {
+            DatePicker("", selection: $date, displayedComponents: .date).labelsHidden()
+        }
+    }
+}
+
+/// "Locked", or "Unlocked 12:40" in green while the window is open.
+struct LockChip: View {
+    let unlocked: Bool
+    let until: Date?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: unlocked ? "lock.open.fill" : "lock.fill")
+                .imageScale(.small)
+                .contentTransition(.symbolEffect(.replace))
+            if unlocked {
+                Text("Unlocked")
+                UnlockCountdown(until: until).monospacedDigit()
+            } else {
+                Text("Locked")
             }
         }
+        .chipStyle(tint: unlocked ? .green : nil)
+    }
+}
+
+struct ExpiryChip: View {
+    let date: Date
+
+    var body: some View {
+        let days = Expiry.daysLeft(date)
+        let text = days < 0 ? "Expired" : days == 0 ? "Expires today" : "Expires in \(days) d"
+        Chip(text: text, symbol: "calendar", tint: days < 0 ? .red : days <= Expiry.warnDays ? .orange : nil)
     }
 }
