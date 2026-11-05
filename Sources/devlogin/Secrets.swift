@@ -378,8 +378,12 @@ enum SecretOps {
         try edit(&policy)
         let value = try presence.open(record, PromptText.reason(reason(policy)))
         let resealed = try Secrets.seal(value, policy: policy)
+        let wasOpen = Agent.isOpen(id, digest: record.digest)
         try Secrets.save(resealed, id: id)
         _ = Agent.lock()
+        // The change was just confirmed with Touch ID: a window that was open stays open, now for
+        // the new record, so the next gh call doesn't ask again. A closed one stays closed.
+        if wasOpen { try? Agent.remember(id, digest: resealed.digest, value: value, note: "kept open after a confirmed change") }
         return (policy, resealed, value)
     }
 
