@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 
-let cliCommands: Set<String> = ["list", "fill", "clear", "add", "remove", "secret", "exec", "unlock", "lock", "help", "--help", "-h"]
+let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "help", "--help", "-h"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -54,7 +54,7 @@ private struct Args {
 func runCLI(_ raw: [String]) -> Int32 {
     do {
         let command = raw[0]
-        if ["secret", "exec", "unlock", "lock"].contains(command) {
+        if SecretCLI.commands.contains(command) {
             try SecretCLI.run(raw)
             return 0
         }

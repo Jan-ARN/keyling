@@ -1,40 +1,63 @@
 import Darwin
 import Foundation
 
-/// `devlogin secret …`, `exec`, `unlock` and `lock`: tokens for terminal tools (gh and the like)
-/// that only reach the one program they are pinned to, after a fingerprint.
+/// `devlogin secret …`, `exec`, `unlock`, `lock`, `repin` and `policy`: tokens for terminal tools
+/// that only reach the one program they are pinned to, after a fingerprint. gh runs in proxy
+/// mode: it only ever holds a capability, and DevLogin's agent adds the real token per request.
 enum SecretCLI {
+    #if DEBUG
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "debug-prompt"]
+    #else
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy"]
+    #endif
+
     static let usage = """
-      devlogin secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>]
-          Stores a token (read from stdin, not echoed) behind Touch ID. It is only ever handed to
-          that program, in that environment variable. --window: minutes one fingerprint lasts
-          (default 15, 0 = every time).
-          --expires <YYYY-MM-DD|90d>: remind from 7 days before, refuse after. --renew-url: where to
-          make a new one (default for gh: the GitHub token page).
-      devlogin secret expires <id> <YYYY-MM-DD|90d|none>
-      devlogin secret list | remove <id>
-      devlogin secret repin <id> [--exec <path>]    after the program was updated (Touch ID)
-      devlogin secret window <id> <minutes>         change the unlock window (Touch ID)
+      devlogin secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>] [--renew-url <url>]
+          Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through DevLogin's
+          proxy and never sees the token; other programs get it in <VAR>. --window: idle minutes one
+          fingerprint lasts (default 15; at most 8 h in a row). Replacing an existing id asks for Touch ID.
+      devlogin secret setup-gh [--user <github login>]
+          Writes gh's config for the proxy (ssh for git, no aliases, no token).
+      devlogin secret list | remove <id>                 remove asks for Touch ID
+      devlogin secret expires <id> <YYYY-MM-DD|90d|none>   (Touch ID)
+      devlogin secret renew-url <id> <https://github.com/…|none>   (Touch ID)
+      devlogin secret window <id> <minutes>              (Touch ID)
+      devlogin repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
+      devlogin policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
       devlogin exec <id> -- <args…>
-          Runs the pinned program with the token in its environment. Asks for Touch ID unless the
-          window is open. DEVLOGIN_NO_PROMPT=1 fails instead of asking.
+          Runs the pinned program. Asks for Touch ID unless the window is open.
+          DEVLOGIN_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       devlogin unlock <id> | lock
           Open the window now, or close every window.
     """
+
+    private static var noPrompt: Bool { ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] == "1" }
 
     static func run(_ raw: [String]) throws {
         switch raw[0] {
         case "exec": try exec(Array(raw.dropFirst()))
         case "unlock":
             guard raw.count == 2 else { throw CLIError("usage: devlogin unlock <id>") }
-            let (record, policy) = try loadChecked(raw[1])
-            let reminder = try Expiry.check(record, id: raw[1])
-            if let reminder { FileHandle.standardError.write(Data("devlogin: \(reminder)\n".utf8)) }
-            _ = try value(raw[1], record: record, policy: policy, action: "unlock", interactive: true, reminder: reminder)
-            print("ok: \(raw[1]) is unlocked for \(policy.windowSeconds / 60) min")
+            try unlockCommand(raw[1])
         case "lock":
             let closed = Agent.lock()
             print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
+        case "repin":
+            let args = try ArgList(Array(raw.dropFirst()))
+            guard let id = args.positional.first else { throw CLIError("usage: devlogin repin <id> [--exec <path>]") }
+            let policy = try repinAndUnlock(id, program: args.options["exec"])
+            print("ok: \(id) now trusts \(policy.binary) and is unlocked")
+        case "policy":
+            let args = Array(raw.dropFirst())
+            guard args.first == "allow", (2...3).contains(args.count) else { throw CLIError("usage: devlogin policy allow [<id>] '<METHOD /path>'") }
+            let id = args.count == 3 ? args[1] : "gh"
+            let policy = try SecretOps.allow(id, rule: args.last!)
+            print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
+        #if DEBUG
+        case "debug-prompt":
+            try Agent.debugPrompt()
+            print("ok: the agent showed Touch ID. Turn on lazy unlock with: touch \"\(Support.path("lazy-unlock"))\"")
+        #endif
         default: try secret(Array(raw.dropFirst()))
         }
     }
@@ -48,7 +71,8 @@ enum SecretCLI {
         case "list":
             for s in try SecretOps.all() {
                 let expiry = s.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
-                print("\(s.id)  \(s.policy.envVar) → \(s.policy.requestedPath)  window \(s.policy.windowSeconds / 60) min\(expiry)  [\(s.unlocked ? "unlocked" : "locked")]")
+                let mode = s.policy.isProxy ? "proxy" : s.policy.envVar
+                print("\(s.id)  \(mode) → \(s.policy.requestedPath)  window \(s.policy.windowSeconds / 60) min\(expiry)")
             }
         case "add":
             guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
@@ -56,16 +80,26 @@ enum SecretCLI {
             }
             let expires = try args.options["expires"].flatMap(Expiry.parse)
             let window = try minutes(args.options["window"] ?? "15")
-            _ = try Secrets.resolvedPath(exec) // fail before asking for the token
+            _ = try Secrets.resolvedPath(exec)
+            _ = try RenewURL.validated(args.options["renew-url"])
             let policy = try SecretOps.add(id: id, program: exec, envVar: envVar, windowMinutes: window, expires: expires,
                                            renewURL: args.options["renew-url"], value: try readSecretInput())
-            print("added \(id): only \(policy.binary) gets it, as \(envVar), after Touch ID"
+            let how = policy.isProxy ? "through DevLogin's proxy (it never sees the token)" : "as \(envVar)"
+            print("added \(id): only \(policy.binary) can use it, \(how), after Touch ID"
                 + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `devlogin secret expires`)"))
+        case "setup-gh":
+            try GhSetup.write(user: args.options["user"])
+            print("ok: wrote \(GhSetup.configDir)/config.yml" + (args.options["user"] == nil ? "" : " and hosts.yml"))
         case "expires":
             guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret expires <id> <YYYY-MM-DD|90d|none>") }
             let date = try Expiry.parse(args.positional[1])
             try SecretOps.setExpiry(args.positional[0], date)
             print("ok: \(args.positional[0]) " + (date.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
+        case "renew-url":
+            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret renew-url <id> <url|none>") }
+            let url = args.positional[1] == "none" ? nil : args.positional[1]
+            try SecretOps.setRenewURL(args.positional[0], url)
+            print("ok")
         case "remove":
             guard let id = args.positional.first else { throw CLIError("usage: devlogin secret remove <id>") }
             try SecretOps.remove(id)
@@ -73,11 +107,11 @@ enum SecretCLI {
         case "window":
             guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret window <id> <minutes>") }
             let policy = try SecretOps.setWindow(args.positional[0], minutes: try minutes(args.positional[1]))
-            print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) min after Touch ID")
+            print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) idle min after Touch ID")
         case "repin":
             guard let id = args.positional.first else { throw CLIError(usage) }
-            let policy = try SecretOps.repin(id, program: args.options["exec"])
-            print("ok: \(id) now trusts \(policy.binary)")
+            let policy = try repinAndUnlock(id, program: args.options["exec"])
+            print("ok: \(id) now trusts \(policy.binary) and is unlocked")
         default:
             throw CLIError(usage)
         }
@@ -89,78 +123,185 @@ enum SecretCLI {
         guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: devlogin exec <id> -- <args…>") }
         let id = raw[0]
         let programArgs = Array(raw.dropFirst(2))
-        let (record, policy) = try loadChecked(id)
-        try refuseLeakyArgs(binary: policy.binary, programArgs)
-        let reminder = try Expiry.check(record, id: id)
-        if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
-        let summary = ([URL(fileURLWithPath: policy.binary).lastPathComponent] + programArgs.prefix(2)).joined(separator: " ")
-        let value = try value(id, record: record, policy: policy, action: summary,
-                              interactive: ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] != "1",
-                              reminder: reminder)
-        UsageLog.write(id: id, action: summary)
-
-        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
-        env[policy.envVar] = value
-        let argv = [policy.binary] + programArgs
-        let cArgs = argv.map { strdup($0) } + [nil]
-        let cEnv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        execve(policy.binary, cArgs, cEnv)
-        throw CLIError("could not start \(policy.binary): \(String(cString: strerror(errno)))")
-    }
-
-    /// The record, after checking that the pinned program is still the one Jan approved.
-    private static func loadChecked(_ id: String) throws -> (SecretRecord, SecretPolicy) {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
-        let current = try? Secrets.resolvedPath(policy.requestedPath)
-        guard current == policy.binary, (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256 else {
-            throw CLIError("\(policy.requestedPath) changed since it was approved (an update, or tampering). "
-                + "If you updated it, run `devlogin secret repin \(id)` in a terminal yourself.")
+        if policy.isProxy {
+            try execProxy(id, record: record, policy: policy, args: programArgs)
+        } else {
+            try execWithEnv(id, record: record, policy: policy, args: programArgs)
         }
-        return (record, policy)
     }
 
-    /// From the open window, or with one fingerprint. Prompts never overlap: concurrent callers
-    /// wait for the first one's answer and then reuse its window.
-    private static func value(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String,
-                              interactive: Bool, reminder: String? = nil) throws -> String {
-        if let cached = Agent.cached(id) { return cached }
-        guard interactive else { throw CLIError("\(id) is locked; run `devlogin unlock \(id)` (Touch ID)") }
+    private static func execProxy(_ id: String, record: SecretRecord, policy: SecretPolicy, args: [String]) throws {
+        guard let profile = policy.profile.flatMap(ProxyProfile.named) else { throw CLIError("\(id) has an unknown proxy profile") }
+        let base = ProcessInfo.processInfo.environment
+        switch GhArgs.check(args, allowedHosts: profile.injectHosts.union(profile.passHosts)) {
+        case .refuse(let why):
+            throw CLIError(why)
+        case .noSession:
+            replace(with: policy.binary, args: args, env: ExecEnv.gh(base, capability: nil, stdinIsTTY: isatty(0) == 1))
+        case .session:
+            break
+        }
+        var (record, policy) = (record, policy)
+        if !pinHolds(policy) { (record, policy) = try repinOrRefuse(id) }
+        let reminder = try Expiry.check(record, id: id)
+        if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
 
-        let lock = try PromptLock(id: id)
-        defer { lock.release() }
-        if let cached = Agent.cached(id) { return cached }
-        if action != "unlock", let until = lock.deniedUntil, until > Date() {
-            throw CLIError("\(id): Touch ID was just denied; not asking again for \(Int(until.timeIntervalSinceNow)) s. "
-                + "Run `devlogin unlock \(id)` to ask now.")
+        let capability = Capability.make()
+        let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt)
+        if !open {
+            if noPrompt { throw CLIError("\(id) is locked; run `devlogin unlock \(id)`") }
+            if !lazyUnlock {
+                _ = try unlock(id, record: record, policy: policy, action: summary(policy, args)) {
+                    Agent.isOpen(id, digest: record.digest)
+                }
+            }
+        }
+        UsageLog.write(id: id, action: summary(policy, args))
+        replace(with: policy.binary, args: args, env: ExecEnv.gh(base, capability: capability, stdinIsTTY: isatty(0) == 1))
+    }
+
+    private static func execWithEnv(_ id: String, record: SecretRecord, policy: SecretPolicy, args: [String]) throws {
+        guard pinHolds(policy) else {
+            throw CLIError("\(policy.requestedPath) changed since it was approved (an update, or tampering). "
+                + "If you updated it, run `devlogin repin \(id)` in a terminal yourself.")
+        }
+        let reminder = try Expiry.check(record, id: id)
+        if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
+        let action = summary(policy, args)
+        var value = Agent.cached(id, digest: record.digest)
+        if value == nil {
+            if noPrompt { throw CLIError("\(id) is locked; run `devlogin unlock \(id)`") }
+            value = try unlock(id, record: record, policy: policy, action: action) { false }
+                ?? Agent.cached(id, digest: record.digest)
+        }
+        guard let value else { throw CLIError("\(id) is locked") }
+        UsageLog.write(id: id, action: action)
+        replace(with: policy.binary, args: args, env: ExecEnv.plain(ProcessInfo.processInfo.environment, envVar: policy.envVar, value: value))
+    }
+
+    private static func replace(with binary: String, args: [String], env: [String: String]) -> Never {
+        let cArgs = ([binary] + args).map { strdup($0) } + [nil]
+        let cEnv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        execve(binary, cArgs, cEnv)
+        FileHandle.standardError.write(Data("devlogin: could not start \(binary): \(String(cString: strerror(errno)))\n".utf8))
+        exit(1)
+    }
+
+    private static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
+
+    private static func summary(_ policy: SecretPolicy, _ args: [String]) -> String {
+        PromptText.clean(([URL(fileURLWithPath: policy.binary).lastPathComponent] + args.prefix(2)).joined(separator: " "), cap: 60)
+    }
+
+    // MARK: Pinning
+
+    /// The program at the pinned path is still the one Jan trusted: same path, and for proxy mode
+    /// the same cdhash (the agent checks the running code again on every connection).
+    private static func pinHolds(_ policy: SecretPolicy) -> Bool {
+        #if DEBUG
+        if DebugSeams.skipStaticPin { return true }
+        #endif
+        guard (try? Secrets.resolvedPath(policy.requestedPath)) == policy.binary else { return false }
+        if policy.isProxy { return CodeHash.ofFile(policy.binary) == policy.cdhash }
+        return (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256
+    }
+
+    /// After a gh upgrade: background callers fail quietly; interactive ones get one combined
+    /// "trust and unlock" prompt that names the new version.
+    private static func repinOrRefuse(_ id: String) throws -> (SecretRecord, SecretPolicy) {
+        if noPrompt { throw CLIError("\(id) changed, run `devlogin repin \(id)`") }
+        _ = try repinAndUnlock(id, program: nil)
+        let record = try Secrets.load(id)
+        return (record, try record.decodedPolicy())
+    }
+
+    private static func repinAndUnlock(_ id: String, program: String?) throws -> SecretPolicy {
+        let before = try Secrets.load(id).decodedPolicy()
+        let path = try Secrets.resolvedPath(program ?? before.requestedPath)
+        let installed = BrewReceipt.describe(path)
+        try admitPrompt(id)
+        let result: (SecretPolicy, SecretRecord, String)
+        do {
+            result = try SecretOps.repin(id, program: program, reason: { p in
+                "trust \(installed ?? p.binary) (was \(BrewReceipt.describe(before.binary) ?? before.binary)) and unlock \(id). "
+                    + "Asked by: \(Callers.chain())"
+            })
+        } catch {
+            Agent.promptEnd(id, approved: false)
+            throw error
+        }
+        let (policy, record, value) = result
+        try Agent.remember(id, digest: record.digest, value: value, note: "Trusted \(installed ?? policy.binary). Asked by: \(Callers.chain())")
+        return policy
+    }
+
+    // MARK: Unlocking
+
+    private static func unlockCommand(_ id: String) throws {
+        let record = try Secrets.load(id)
+        let policy = try record.decodedPolicy()
+        guard pinHolds(policy) else { throw CLIError("\(policy.requestedPath) changed; run `devlogin repin \(id)`") }
+        if let reminder = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("devlogin: \(reminder)\n".utf8)) }
+        _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
+        print("ok: \(id) is unlocked for \(policy.windowSeconds / 60) idle min")
+    }
+
+    /// Waits for the broker's go (one prompt at a time, spaced, with backoff after denials),
+    /// unless `satisfied` turns true meanwhile because another caller's prompt opened the window.
+    private static func admitPrompt(_ id: String, satisfied: () -> Bool = { false }) throws {
+        let deadline = Date().addingTimeInterval(PromptBroker.pendingTimeout + PromptBroker.spacing)
+        var told = false
+        while Date() < deadline {
+            switch try Agent.promptBegin(id) {
+            case .go: return
+            case .wait(let until):
+                if satisfied() { throw AlreadyOpen() }
+                if !told, isatty(2) == 1 {
+                    FileHandle.standardError.write(Data("devlogin: waiting for Touch ID…\n".utf8))
+                    told = true
+                }
+                usleep(UInt32(min(max(until.timeIntervalSinceNow, 0.05), 0.25) * 1_000_000))
+            case .refuse(let message):
+                throw CLIError("\(id): \(message). Run `devlogin unlock \(id)` later.")
+            }
+        }
+        throw CLIError("\(id): timed out waiting for another Touch ID prompt")
+    }
+
+    private struct AlreadyOpen: Error {}
+
+    /// One Touch ID in this process, then the window is kept in the agent. Returns the value,
+    /// or nil when another caller's prompt opened the window first.
+    private static func unlock(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String,
+                               satisfied: () -> Bool) throws -> String? {
+        if satisfied() { return nil }
+        do { try admitPrompt(id, satisfied: satisfied) } catch is AlreadyOpen { return nil }
+        if satisfied() {
+            Agent.promptEnd(id, approved: true)
+            return nil
         }
         let callers = Callers.chain()
-        let window = policy.windowSeconds > 0 ? " and keep it open for \(policy.windowSeconds / 60) min" : ""
-        let reason = "use \(id) for “\(action)”\(window). Asked by: \(callers)"
+        let window = policy.windowSeconds > 0 ? " and keep it open for \(policy.windowSeconds / 60) idle min" : ""
+        let reason = PromptText.reason("use \(id) for \(PromptText.quoted(action))\(window). Asked by: \(callers)")
         let value: String
         do {
             value = try Secrets.open(record, reason: reason)
         } catch {
-            if action != "unlock" { lock.markDenied(for: 60) }
+            Agent.promptEnd(id, approved: false)
             throw error
         }
-        lock.markDenied(for: 0)
-        if policy.windowSeconds > 0 {
-            do { try Agent.remember(id, value: value, seconds: policy.windowSeconds, note: ([reminder.map { "Note: \($0)" }, "Asked by: \(callers)"].compactMap { $0 }).joined(separator: "\n")) }
-            catch { FileHandle.standardError.write(Data("devlogin: window not kept (\(error))\n".utf8)) }
+        do {
+            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers)")
+        } catch {
+            Agent.promptEnd(id, approved: true)
+            FileHandle.standardError.write(Data("devlogin: window not kept (\(error))\n".utf8))
         }
         return value
     }
 
-    /// Commands that would print the token. Not a sandbox (anything the program runs inherits the
-    /// variable), but it keeps the token out of agent transcripts.
-    private static func refuseLeakyArgs(binary: String, _ args: [String]) throws {
-        guard URL(fileURLWithPath: binary).lastPathComponent == "gh" else { return }
-        let words = args.filter { !$0.hasPrefix("-") }
-        if words.starts(with: ["auth", "token"]) || (words.first == "auth" && args.contains { $0 == "--show-token" || $0 == "-t" }) {
-            throw CLIError("refusing to print the token")
-        }
-    }
+    // MARK: Input
 
     private static func minutes(_ s: String) throws -> Int {
         guard let m = Int(s), (0...24 * 60).contains(m) else { throw CLIError("minutes must be 0…1440") }
@@ -185,6 +326,32 @@ enum SecretCLI {
     }
 }
 
+/// The dummy credential gh holds in proxy mode: random, single-session, useless without the
+/// exact process the agent bound it to.
+enum Capability {
+    static func make() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { fatalError("no randomness") }
+        return "dlcap_" + bytes.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// "gh 2.98.0, installed 2026-11-05 09:12" from Homebrew's Cellar path and receipt. Shown in the
+/// trust prompt for information only; the pin is the cdhash.
+enum BrewReceipt {
+    static func describe(_ binary: String) -> String? {
+        let parts = binary.split(separator: "/").map(String.init)
+        guard let cellar = parts.firstIndex(of: "Cellar"), cellar + 2 < parts.count else { return nil }
+        let (name, version) = (parts[cellar + 1], parts[cellar + 2])
+        let receipt = "/" + parts[...(cellar + 2)].joined(separator: "/") + "/INSTALL_RECEIPT.json"
+        let installed = (try? FileManager.default.attributesOfItem(atPath: receipt)[.modificationDate] as? Date)
+            ?? (try? FileManager.default.attributesOfItem(atPath: binary)[.modificationDate] as? Date)
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return PromptText.clean("\(name) \(version)" + (installed.map { ", installed \(f.string(from: $0))" } ?? ""), cap: 60)
+    }
+}
+
 /// `--key value` options and positional words, for the secret subcommands.
 private struct ArgList {
     var positional: [String] = []
@@ -203,70 +370,13 @@ private struct ArgList {
     }
 }
 
-/// One Touch ID prompt per secret at a time, and a short pause after a denial so a looping
-/// background job can't keep raising prompts until one gets approved by reflex.
-private final class PromptLock {
-    private let fd: Int32
-    private let deniedPath: String
-
-    init(id: String) throws {
-        try FileManager.default.createDirectory(at: Agent.folder, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let base = Agent.folder.appendingPathComponent("prompt-\(id)").path
-        deniedPath = base + ".denied"
-        fd = open(base + ".lock", O_CREAT | O_RDWR, 0o600)
-        guard fd >= 0, flock(fd, LOCK_EX) == 0 else { throw CLIError("could not take the prompt lock") }
-    }
-
-    var deniedUntil: Date? {
-        (try? String(contentsOfFile: deniedPath, encoding: .utf8)).flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-    }
-
-    func markDenied(for seconds: TimeInterval) {
-        if seconds <= 0 { unlink(deniedPath); return }
-        try? String(Date().addingTimeInterval(seconds).timeIntervalSince1970).write(toFile: deniedPath, atomically: true, encoding: .utf8)
-    }
-
-    func release() {
-        flock(fd, LOCK_UN)
-        close(fd)
-    }
-}
-
-/// Names of the processes that led to this call, nearest first, e.g. "zsh ← claude ← Terminal".
-enum Callers {
-    static func chain(limit: Int = 5) -> String {
-        var names: [String] = []
-        var pid = getppid()
-        for _ in 0..<limit where pid > 1 {
-            var info = kinfo_proc()
-            var size = MemoryLayout<kinfo_proc>.size
-            var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-            guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { break }
-            var path = [CChar](repeating: 0, count: 4096)
-            let name = proc_pidpath(pid, &path, UInt32(path.count)) > 0
-                ? URL(fileURLWithPath: String(cString: path)).lastPathComponent
-                : withUnsafeBytes(of: info.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            names.append(name)
-            pid = info.kp_eproc.e_ppid
-        }
-        return names.isEmpty ? "unknown" : names.joined(separator: " ← ")
-    }
-}
-
 /// One line per use in ~/Library/Logs/DevLogin/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
-        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DevLogin")
+        let folder = DebugSeams.harness ? Support.folder
+            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DevLogin")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let line = "\(ISO8601DateFormatter().string(from: Date()))  \(id)  \(action)  by: \(Callers.chain())\n"
-        let url = folder.appendingPathComponent("secrets.log")
-        if let handle = try? FileHandle(forWritingTo: url) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            try? Data(line.utf8).write(to: url)
-        }
+        let line = "\(ISO8601DateFormatter().string(from: Date()))  \(id)  \(PromptText.clean(action))  by: \(Callers.chain())\n"
+        AppendLog.write(line, to: folder.appendingPathComponent("secrets.log").path)
     }
 }
