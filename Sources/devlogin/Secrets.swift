@@ -7,6 +7,8 @@ import Security
 /// editing any field (a longer window, another binary) without Touch ID breaks decryption.
 struct SecretPolicy: Codable, Equatable {
     var id: String
+    /// The path as given, e.g. /opt/homebrew/bin/gh. Re-resolved by `repin` after an update.
+    var requestedPath: String
     /// Absolute, symlink-resolved path of the only program that may receive the secret.
     var binary: String
     /// SHA-256 of that program. A replaced binary is refused until `devlogin secret repin`.

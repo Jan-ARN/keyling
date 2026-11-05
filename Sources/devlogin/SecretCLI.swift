@@ -45,7 +45,7 @@ enum SecretCLI {
             for id in try Secrets.ids() {
                 let policy = try Secrets.load(id).decodedPolicy()
                 let state = open.contains(id) ? "unlocked" : "locked"
-                print("\(id)  \(policy.envVar) → \(policy.binary)  window \(policy.windowSeconds / 60) min  [\(state)]")
+                print("\(id)  \(policy.envVar) → \(policy.requestedPath)  window \(policy.windowSeconds / 60) min  [\(state)]")
             }
         case "add":
             guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
@@ -57,7 +57,7 @@ enum SecretCLI {
             }
             guard (try? Secrets.load(id)) == nil else { throw CLIError("'\(id)' exists; remove it first") }
             let binary = try Secrets.resolvedPath(exec)
-            let policy = SecretPolicy(id: id, binary: binary, binarySHA256: try Secrets.sha256(ofFile: binary),
+            let policy = SecretPolicy(id: id, requestedPath: exec, binary: binary, binarySHA256: try Secrets.sha256(ofFile: binary),
                                       envVar: envVar, windowSeconds: try minutes(args.options["window"] ?? "15") * 60)
             let value = try readSecretInput()
             try Secrets.save(try Secrets.seal(value, policy: policy), id: id)
@@ -77,7 +77,8 @@ enum SecretCLI {
                 guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret window <id> <minutes>") }
                 policy.windowSeconds = try minutes(args.positional[1]) * 60
             } else {
-                policy.binary = try Secrets.resolvedPath(args.options["exec"] ?? old.binary)
+                policy.requestedPath = args.options["exec"] ?? old.requestedPath
+                policy.binary = try Secrets.resolvedPath(policy.requestedPath)
                 policy.binarySHA256 = try Secrets.sha256(ofFile: policy.binary)
             }
             let reason = sub == "window"
@@ -118,8 +119,9 @@ enum SecretCLI {
     private static func loadChecked(_ id: String) throws -> (SecretRecord, SecretPolicy) {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
-        guard (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256 else {
-            throw CLIError("\(policy.binary) changed since it was approved (an update, or tampering). "
+        let current = try? Secrets.resolvedPath(policy.requestedPath)
+        guard current == policy.binary, (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256 else {
+            throw CLIError("\(policy.requestedPath) changed since it was approved (an update, or tampering). "
                 + "If you updated it, run `devlogin secret repin \(id)` in a terminal yourself.")
         }
         return (record, policy)
