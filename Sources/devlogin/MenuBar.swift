@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 
 /// The app keeps running after its window closes, as a lock in the menu bar: closed while
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = MenuBarLock()
+        WatchCenter.shared.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let closing = note.object as? NSWindow
             DispatchQueue.main.async { AppDelegate.dockIconFollowsWindows(closing: closing) }
@@ -52,6 +54,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var windows: [String: Date?] = [:]
     private var timer: Timer?
+    private var watchSink: AnyCancellable?
 
     override init() {
         super.init()
@@ -61,6 +64,8 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         show()
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
+        // The icon turns red as soon as Watch raises an alert, not at the next poll.
+        watchSink = WatchCenter.shared.$needsAttention.receive(on: RunLoop.main).sink { [weak self] _ in self?.show() }
     }
 
     /// Asks the agent off the main thread; no agent means nothing is unlocked.
@@ -76,8 +81,9 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     private func show() {
         let locked = windows.isEmpty
-        let image = MenuBarLock.icon(awake: !locked)
-        image.accessibilityDescription = locked ? "Keyling: locked" : "Keyling: unlocked"
+        let alarm = WatchCenter.shared.needsAttention
+        let image = MenuBarLock.icon(awake: !locked, alert: alarm)
+        image.accessibilityDescription = (locked ? "Keyling: locked" : "Keyling: unlocked") + (alarm ? ", Watch has warnings" : "")
         item.button?.image = image
         item.button?.imagePosition = .imageLeading
         let closes = windows.values.compactMap { $0 }.max()
@@ -85,11 +91,12 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     }
 
     /// The little Keyling as a template image: eyes shut while locked, open while unlocked.
-    static func icon(awake: Bool) -> NSImage {
+    /// With `alert` it is drawn in system red instead (not a template), until Jan opens Watch.
+    static func icon(awake: Bool, alert: Bool = false) -> NSImage {
         let art = Sprites.menuBarArt(awake: awake).map(Array.init)
         let px: CGFloat = 1.125, width = CGFloat(art[0].count) * px, height = CGFloat(art.count) * px
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: true) { _ in
-            NSColor.black.setFill()
+            (alert ? NSColor.systemRed : NSColor.black).setFill()
             let top = (18 - height) / 2
             for (y, row) in art.enumerated() {
                 for (x, c) in row.enumerated() where c == "K" {
@@ -98,7 +105,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = !alert
         return image
     }
 
@@ -114,6 +121,14 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             }
             menu.addItem(action("Lock Now", #selector(lockNow)))
         }
+        menu.addItem(.separator())
+        let watch = WatchCenter.shared
+        menu.addItem(disabled("Watch · \(watch.summary)"))
+        for detector in WatchDetector.allCases where !watch.snapshot.settings.isOn(detector) {
+            menu.addItem(disabled("Watch: \(detector.title) is off"))
+        }
+        menu.addItem(action("Open Watch…", #selector(openWatch)))
+        if watch.snapshot.unseenAlerts > 0 { menu.addItem(action("Mark All Seen", #selector(markAllSeen))) }
         menu.addItem(.separator())
         menu.addItem(action("Open Keyling", #selector(openWindow)))
         let login = action("Start at Login", #selector(toggleLogin))
@@ -147,6 +162,16 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    @objc private func openWatch() {
+        WatchCenter.shared.open()
+        show()
+    }
+
+    @objc private func markAllSeen() {
+        WatchCenter.shared.markAllSeen()
+        show()
     }
 
     @objc private func toggleLogin() {

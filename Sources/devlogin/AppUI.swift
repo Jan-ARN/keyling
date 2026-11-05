@@ -75,6 +75,7 @@ struct ContentView: View {
     @State private var creatingSecret = false
     @State private var search = ""
     @State private var toast: String?
+    @ObservedObject private var watch = WatchCenter.shared
 
     private var filtered: [Account] {
         guard !search.isEmpty else { return store.accounts }
@@ -98,7 +99,11 @@ struct ContentView: View {
         .onChange(of: selection) { _, new in
             if new != nil { creating = false; creatingSecret = false }
         }
-        .onAppear { store.reload() }
+        .onAppear {
+            store.reload()
+            openSecurityIfAsked()
+        }
+        .onChange(of: watch.openRequests) { openSecurityIfAsked() }
         .task {
             // Keeps the locked/unlocked state of secrets current.
             while !Task.isCancelled {
@@ -127,6 +132,9 @@ struct ContentView: View {
                 ForEach(filtered) { account in
                     AccountRow(account: account).tag(account.id)
                 }
+            }
+            Section("Watch") {
+                SecurityRow().tag(Self.security)
             }
             Section("Secrets") {
                 ForEach(store.secrets) { secret in
@@ -175,9 +183,25 @@ struct ContentView: View {
         .animation(.default, value: store.accounts.count)
     }
 
+    static let security = "security"
+
+    /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
+    /// created after the request, so this also runs on appear.
+    private func openSecurityIfAsked() {
+        guard watch.openRequests > 0 else { return }
+        watch.openRequests = 0
+        creating = false
+        creatingSecret = false
+        selection = Self.security
+    }
+
     @ViewBuilder
     private var detail: some View {
-        if creatingSecret {
+        if selection == Self.security {
+            SecurityView(toast: showToast)
+                .id(Self.security)
+                .transition(.opacity)
+        } else if creatingSecret {
             NewSecretView(toast: showToast) { id in
                 creatingSecret = false
                 store.reload()

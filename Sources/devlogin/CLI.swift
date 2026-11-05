@@ -122,6 +122,8 @@ private func fill(_ args: Args) throws {
     guard account.meta.platform.allows(target: target) else {
         throw CLIError("'\(id)' is a \(account.meta.platform.label.lowercased()) login, so it can't be used with --target \(target). Pick another login.")
     }
+    // One line per fill in secrets.log (id, field and target; never the value), for the Security screen.
+    UsageLog.write(id: id, action: "fill \(field) → \(target)")
     if target == "web" {
         // The app bundle reads the secret itself; it never passes through this process.
         return try WebFill.run(id: id, field: field, pid: args.options["device"])

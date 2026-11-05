@@ -1,0 +1,265 @@
+import Foundation
+
+// MARK: - Events
+
+/// The five things Watch looks for. Each can be switched off on its own.
+enum WatchDetector: String, Codable, CaseIterable, Identifiable {
+    case passwordPrompts, keychain, autostart, switches, scanners
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .passwordPrompts: "Fake password windows"
+        case .keychain: "Keychain grabbing"
+        case .autostart: "New autostart entries"
+        case .switches: "Safety switches"
+        case .scanners: "Secret scanners"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .passwordPrompts:
+            "Password boxes from scripts or unsigned programs. Stealers fake the macOS password dialog to get your login password."
+        case .keychain:
+            "Scripts that read passwords out of your keychain with the security tool, which is how stealers empty it."
+        case .autostart:
+            "New login programs and changed shell startup files, which let malware run again at every login or terminal."
+        case .switches:
+            "macOS protections such as SIP, Gatekeeper and FileVault. Malware or a bad guide may turn them off."
+        case .scanners:
+            "Tools like trufflehog that search your files for tokens. Worms such as Shai-Hulud download one and scan your home folder."
+        }
+    }
+}
+
+enum WatchSeverity: String, Codable { case alert, info }
+
+/// A process as Watch saw it. Arguments are redacted before they are stored.
+struct WatchProcess: Codable, Equatable, Hashable {
+    var pid: Int32
+    /// Kernel start time (seconds since 1970, with microseconds), so a reused pid is not mistaken for this one.
+    var started: Double
+    var path: String
+    var arguments: [String]
+    var signer: String
+    /// Nearest first, e.g. ["node", "zsh", "ghostty"].
+    var chain: [String]
+
+    var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    var chainText: String { chain.isEmpty ? "unknown" : chain.joined(separator: " ← ") }
+}
+
+struct WatchEvent: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var date: Date
+    var lastDate: Date? = nil
+    var count: Int = 1
+    var detector: WatchDetector
+    var severity: WatchSeverity
+    var title: String
+    var detail: String
+    var process: WatchProcess? = nil
+    /// A file the event is about (an autostart plist, a shell startup file).
+    var file: String? = nil
+    var seen: Bool = false
+    /// What "That was me" would allow. Nil when there is nothing precise to allow.
+    var suggestedRule: WatchRule? = nil
+
+    /// Two events are the same when they say the same thing about the same program or file.
+    var coalesceKey: String {
+        [detector.rawValue, severity.rawValue, title, detail, process?.path ?? "", file ?? ""].joined(separator: "\u{1f}")
+    }
+}
+
+// MARK: - Event log: capped, coalesced, rate-limited
+
+struct WatchEventLog: Codable, Equatable {
+    static let cap = 500
+    /// Identical events this close together become one with a count.
+    static let coalesceWindow: TimeInterval = 600
+
+    /// Oldest first.
+    private(set) var events: [WatchEvent] = []
+    /// pid+start+detector keys that already alerted once.
+    private(set) var alerted: Set<String> = []
+
+    /// Adds an event. Returns true when it is new (worth a notification), false when it was coalesced
+    /// into an earlier one or the same process already alerted for this detector.
+    @discardableResult
+    mutating func add(_ event: WatchEvent) -> Bool {
+        if let process = event.process {
+            let key = "\(process.pid)/\(process.started)/\(event.detector.rawValue)/\(event.severity.rawValue)"
+            if alerted.contains(key) { return false }
+            alerted.insert(key)
+            if alerted.count > 4 * Self.cap { alerted = [key] }
+        }
+        if let index = events.lastIndex(where: { $0.coalesceKey == event.coalesceKey }),
+           event.date.timeIntervalSince(events[index].lastDate ?? events[index].date) < Self.coalesceWindow {
+            events[index].count += 1
+            events[index].lastDate = event.date
+            if event.severity == .alert { events[index].seen = false }
+            return false
+        }
+        events.append(event)
+        if events.count > Self.cap { events.removeFirst(events.count - Self.cap) }
+        return true
+    }
+
+    mutating func markSeen(_ id: UUID? = nil) {
+        for i in events.indices where id == nil || events[i].id == id { events[i].seen = true }
+    }
+
+    mutating func remove(_ id: UUID) { events.removeAll { $0.id == id } }
+
+    var unseenAlerts: Int { events.filter { $0.severity == .alert && !$0.seen }.count }
+}
+
+// MARK: - Allowlist ("That was me")
+
+/// One precise exception. Every field that is set must match. Kept as data in
+/// watch-allowlist.json so Jan (or a support answer) can read and edit it.
+struct WatchRule: Codable, Equatable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var detector: WatchDetector
+    /// Exact path of the flagged program (or a plist/rc file for autostart).
+    var program: String? = nil
+    /// Each of these must appear in the program's joined arguments.
+    var argumentsContain: [String]? = nil
+    /// For keychain reads: the security subcommand, e.g. find-generic-password.
+    var verbs: [String]? = nil
+    /// For keychain reads: allowed `-s` service names. A trailing * matches a prefix.
+    var services: [String]? = nil
+    /// An ancestor must be this program (by name) running a script under `ancestorScriptPrefix`.
+    var ancestorName: String? = nil
+    var ancestorScriptPrefix: String? = nil
+    /// For autostart: the SHA-256 of the file content that was accepted.
+    var fileHash: String? = nil
+    var note: String = ""
+
+    var summary: String {
+        var parts: [String] = []
+        if let program { parts.append(program) }
+        if let verbs { parts.append(verbs.joined(separator: ", ")) }
+        if let services { parts.append("services " + services.joined(separator: ", ")) }
+        if let argumentsContain { parts.append("arguments with " + argumentsContain.map { "“\($0)”" }.joined(separator: " ")) }
+        if let ancestorName { parts.append("under \(ancestorName) \(ancestorScriptPrefix ?? "")") }
+        if fileHash != nil { parts.append("this exact content") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// What the rules are matched against. `ancestors` carry their resolved script path, if any.
+struct WatchSubject {
+    struct Ancestor { var name: String; var script: String? }
+    var detector: WatchDetector
+    var program: String?
+    var arguments: [String] = []
+    var verb: String? = nil
+    var service: String? = nil
+    var ancestors: [Ancestor] = []
+    var fileHash: String? = nil
+}
+
+enum WatchAllowlist {
+    /// Built in, and also written into the file on first run so it can be edited:
+    /// my-bot reads its own PostHog and Discord keys from the keychain.
+    static func defaults(home: String = Home.path) -> [WatchRule] {
+        [WatchRule(detector: .keychain, verbs: ["find-generic-password"],
+                   services: ["my-bot-posthog", "my-bot-discord-*"],
+                   ancestorName: "node", ancestorScriptPrefix: home + "/workspace/my-bot/",
+                   note: "my-bot reads its own keys")]
+    }
+
+    static func matches(_ rule: WatchRule, _ s: WatchSubject) -> Bool {
+        guard rule.detector == s.detector else { return false }
+        if let program = rule.program, program != s.program { return false }
+        if let needles = rule.argumentsContain {
+            let joined = s.arguments.joined(separator: " ")
+            if !needles.allSatisfy({ joined.contains($0) }) { return false }
+        }
+        if let verbs = rule.verbs, !verbs.contains(s.verb ?? "") { return false }
+        if let services = rule.services {
+            guard let service = s.service, services.contains(where: { glob($0, service) }) else { return false }
+        }
+        if let name = rule.ancestorName {
+            let prefix = rule.ancestorScriptPrefix
+            let found = s.ancestors.contains { a in
+                a.name == name && (prefix == nil || (a.script.map { $0.hasPrefix(prefix!) } ?? false))
+            }
+            if !found { return false }
+        }
+        if let hash = rule.fileHash, hash != s.fileHash { return false }
+        return true
+    }
+
+    static func allows(_ rules: [WatchRule], _ s: WatchSubject) -> Bool { rules.contains { matches($0, s) } }
+
+    static func glob(_ pattern: String, _ value: String) -> Bool {
+        pattern.hasSuffix("*") ? value.hasPrefix(String(pattern.dropLast())) : pattern == value
+    }
+}
+
+// MARK: - Redaction
+
+/// Keeps tokens and passwords out of everything Watch stores or shows.
+enum WatchRedact {
+    private static let tokenPattern = try! NSRegularExpression(
+        pattern: #"(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|npm_|xox[abposr]-|sk-|AKIA|ASIA)[A-Za-z0-9_\-]{6,}"#)
+    private static let assignment = try! NSRegularExpression(
+        pattern: #"(?i)\b([A-Z0-9_]*(TOKEN|SECRET|KEY|PASS|PASSWORD|AUTH|CREDENTIAL)[A-Z0-9_]*)\s*=\s*("[^"]*"|'[^']*'|\S+)"#)
+
+    static func text(_ s: String) -> String {
+        var out = s
+        out = tokenPattern.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "$1•••")
+        out = assignment.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "$1=•••")
+        return out
+    }
+
+    /// Also hides the value after options that carry a password (`security add-generic-password -w x`).
+    static func arguments(_ args: [String]) -> [String] {
+        var out: [String] = []
+        var hideNext = false
+        for (i, a) in args.enumerated() {
+            if hideNext { out.append("•••"); hideNext = false; continue }
+            out.append(String(text(a).prefix(400)))
+            let isAdd = args.contains { $0.hasPrefix("add-") }
+            if isAdd, i > 0, a == "-w" || a == "-p" || a == "-P" { hideNext = true }
+        }
+        return out
+    }
+}
+
+// MARK: - Settings: per-detector switches
+
+struct WatchSettings: Codable, Equatable {
+    var off: Set<WatchDetector> = []
+    func isOn(_ d: WatchDetector) -> Bool { !off.contains(d) }
+}
+
+/// Small JSON files in the support folder, written 0600.
+enum WatchFiles {
+    static func load<T: Decodable>(_ type: T.Type, from path: String) -> T? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(type, from: data)
+    }
+
+    static func save<T: Encodable>(_ value: T, to path: String) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(value) else { return }
+        let dir = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let tmp = path + ".tmp"
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return }
+        fchmod(fd, 0o600)
+        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+        rename(tmp, path)
+    }
+}

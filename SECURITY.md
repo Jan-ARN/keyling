@@ -209,6 +209,59 @@ shadow a record.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
   check per connection still holds, so only the trusted gh binary is ever served.
 
+## Watch
+
+The app, which stays in the menu bar, also watches for what password stealers and worms
+typically do, and warns Jan. Alerts turn the menu bar icon red and send a notification. The
+Security screen in the app lists them, shows the activity log (gh requests, secret uses, fills),
+the safety switches, the protected secrets and the allowlist. Each check can be turned off; the
+menu bar menu says so.
+
+- **Fake password windows.** Every 2 s one `CGWindowList` call lists on-screen windows and their
+  owners. If the owner is `osascript`, Script Editor, System Events, a script interpreter, a
+  program started from a terminal outside an app bundle, or code that Apple did not sign or
+  check (unsigned, ad-hoc, development certificate), Keyling opens its windows with the
+  Accessibility API. A password field (`AXSecureTextField`) in one of them raises an alert.
+  The same scan reads the arguments of every new process. It flags `osascript` with
+  `hidden answer`, or `display dialog` together with "password", before the dialog appears.
+- **Keychain grabbing.** It flags `security find-generic-password` or `find-internet-password`
+  with `-w` or `-g`, and `dump-keychain`, `export` and `unlock-keychain`, when node, python,
+  ruby, perl, osascript, curl or Claude Code is among its parents. When Jan types the command in
+  a terminal, it is logged as info only. Keyling's own calls are ignored.
+- **New autostart entries.** FSEvents watches `~/Library/LaunchAgents`, `/Library/LaunchAgents`
+  and `/Library/LaunchDaemons`. Shell startup files (`.zshrc`, `.zprofile`, `.zshenv`,
+  `.bash_profile`, `.profile` and similar) are compared every 10 s. The crontab is compared
+  every 5 min. Alerts name the program a plist starts, or the lines that were added. The
+  baseline (`watch-baseline.json`) keeps only hashes of startup-file lines, never their text.
+  The first run records it silently.
+- **Safety switches.** At launch and every 10 min Keyling reads SIP, Gatekeeper, FileVault and
+  Developer Mode, by absolute path with no shell. It alerts when one moves to the unsafe side
+  (Developer Mode turned on counts). The firewall and XProtect updates are shown for
+  information only.
+- **Secret scanners.** It flags trufflehog, gitleaks, detect-secrets, ggshield, noseyparker and
+  kingfisher, by process name, path or script name, and says when one runs from a temporary
+  folder. It also flags a recursive `grep`, `find` or `rg` that looks for `ghp_`,
+  `github_pat_`, `AKIA`, `npm_` or `xox` and was started by node or python.
+
+"That was me" adds a precise entry to `watch-allowlist.json`: the program path plus its
+arguments, service names or file hash. That file is data and can be edited. It starts with one
+entry: my-bot, a node script under `~/workspace/my-bot`, may read its own `my-bot-posthog`
+and `my-bot-discord-*` items. The event log keeps the last 500 events in `watch-events.json`
+(0600). Arguments and added lines are redacted for token prefixes and `*TOKEN*=`-style values.
+
+**Limits.**
+
+- Watch warns; it never blocks.
+- Keyling has no Endpoint Security entitlement, so it sees processes by polling (every 2 s) and,
+  in short bursts, after a shell or script runner forks (kqueue `NOTE_FORK`). A command that
+  lives for a few milliseconds can still slip between scans.
+- A script that `osascript` reads from stdin or a compiled `.scpt` file shows no arguments; only
+  the window check catches it, once the window is drawn.
+- Names and parents are easy to fake. A determined attacker can rename a scanner, call the
+  Keychain API directly instead of `security`, draw a convincing window from a signed app, or
+  kill Keyling (it runs as Jan). Watch catches the common off-the-shelf stealers and worms, not a
+  targeted attack.
+
 ## Testing
 
 - `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real
