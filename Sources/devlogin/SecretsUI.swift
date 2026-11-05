@@ -176,9 +176,9 @@ struct NewSecretView: View {
     let toast: (String) -> Void
     let onDone: (String?) -> Void
 
-    @State private var id = "gh"
-    @State private var program = "/opt/homebrew/bin/gh"
-    @State private var envVar = "GH_TOKEN"
+    @State private var id = ""
+    @State private var program = ""
+    @State private var envVar = ""
     @State private var token = ""
     @State private var windowMinutes = 15
     @State private var hasExpiry = true
@@ -193,16 +193,16 @@ struct NewSecretView: View {
                     FormRow("Token") { SecureField("Token", text: $token, prompt: Text("Paste the token").foregroundStyle(.tertiary)) }
                 }
                 FormSection("Who gets it") {
-                    FormRow("ID") { TextField("ID", text: $id).font(.body.monospaced()) }
+                    FormRow("Name") { TextField("Name", text: $id, prompt: hint("e.g. myapi")).font(.body.monospaced()) }
                     RowDivider()
                     FormRow("Program") {
                         HStack {
-                            TextField("Program", text: $program).font(.body.monospaced())
+                            TextField("Program", text: $program, prompt: hint("e.g. /opt/homebrew/bin/myapi")).font(.body.monospaced())
                             Button("Choose…", action: choose)
                         }
                     }
                     RowDivider()
-                    FormRow("Variable") { TextField("Variable", text: $envVar).font(.body.monospaced()) }
+                    FormRow("Variable") { TextField("Variable", text: $envVar, prompt: hint("e.g. MYAPI_API_KEY")).font(.body.monospaced()) }
                 }
                 FormSection("Unlocking") {
                     FormRow("Stays open") {
@@ -232,7 +232,7 @@ struct NewSecretView: View {
                 Button("Add Secret", action: add)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(token.isEmpty || id.isEmpty)
+                    .disabled(token.isEmpty || id.isEmpty || program.isEmpty || envVar.isEmpty)
             }
             .controlSize(.large)
             .padding(8)
@@ -243,6 +243,8 @@ struct NewSecretView: View {
             .frame(maxWidth: .infinity)
         }
     }
+
+    private func hint(_ text: String) -> Text { Text(text).foregroundStyle(.tertiary) }
 
     private func choose() {
         let panel = NSOpenPanel()
