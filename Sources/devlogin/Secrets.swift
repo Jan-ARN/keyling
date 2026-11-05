@@ -226,14 +226,17 @@ enum SecretOps {
         var expires: Date?
         var renewURL: String?
         var unlocked: Bool
+        /// When the unlock window closes; nil when locked or when the agent doesn't say.
+        var unlockedUntil: Date? = nil
     }
 
     static func all() throws -> [Info] {
-        let open = Set(Agent.unlockedIDs())
+        let open = Agent.unlockedWindows()
         return try Secrets.ids().map { id in
             let record = try Secrets.load(id)
             return Info(id: id, policy: try record.decodedPolicy(), expires: record.expires,
-                        renewURL: record.renewURL, unlocked: open.contains(id))
+                        renewURL: record.renewURL, unlocked: open[id] != nil,
+                        unlockedUntil: open[id] ?? nil)
         }
     }
 

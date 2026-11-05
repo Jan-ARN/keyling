@@ -17,7 +17,11 @@ enum Agent {
     static let socketPath = folder.appendingPathComponent("agent.sock").path
 
     struct Request: Codable { var op: String; var id: String?; var value: String?; var seconds: Int?; var note: String? }
-    struct Response: Codable { var ok: Bool; var value: String?; var error: String?; var ids: [String]? }
+    struct Response: Codable {
+        var ok: Bool; var value: String?; var error: String?; var ids: [String]?
+        /// For `list`: when each window closes (seconds since 1970). Display only; older agents leave it out.
+        var until: [String: Double]?
+    }
 
     // MARK: Client (CLI side)
 
@@ -36,8 +40,15 @@ enum Agent {
         (try? send(Request(op: "lock"), startIfNeeded: false))?.ids ?? []
     }
 
-    static func unlockedIDs() -> [String] {
-        (try? send(Request(op: "list"), startIfNeeded: false))?.ids ?? []
+    /// Unlocked ids with the time each window closes, when the agent reports it (nil for an older agent).
+    static func unlockedWindows() -> [String: Date?] {
+        guard let response = try? send(Request(op: "list"), startIfNeeded: false) else { return [:] }
+        var windows: [String: Date?] = [:]
+        for id in response.ids ?? [] {
+            // updateValue, not subscript: assigning a nil Date? through the subscript would drop the id.
+            windows.updateValue(response.until?[id].map(Date.init(timeIntervalSince1970:)), forKey: id)
+        }
+        return windows
     }
 
     private static func send(_ request: Request, startIfNeeded: Bool) throws -> Response {
@@ -159,7 +170,9 @@ enum Agent {
             entries[id] = Entry(value: value, expires: Date().addingTimeInterval(TimeInterval(seconds)))
             notify("\(id) unlocked for \(seconds / 60) min", body: request.note ?? "")
         case "list":
-            response.ids = entries.filter { $0.value.expires > Date() }.keys.sorted()
+            let open = entries.filter { $0.value.expires > Date() }
+            response.ids = open.keys.sorted()
+            response.until = open.mapValues { $0.expires.timeIntervalSince1970 }
         case "lock":
             response.ids = entries.keys.sorted()
             entries.removeAll()
