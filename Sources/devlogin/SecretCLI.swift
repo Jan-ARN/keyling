@@ -16,6 +16,14 @@ enum SecretCLI {
           Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through Keyling's
           proxy and never sees the token; other programs get it in <VAR>. --window: idle minutes one
           fingerprint lasts (default 15; at most 8 h in a row). Replacing an existing id asks for Touch ID.
+      keyling secret add <id> --profile <posthog|discord|myapi|web-app> --exec <absolute path> [options]
+          A token used only through Keyling's proxy; the program holds a capability instead.
+            posthog   [--upstream eu.posthog.com] [--projects 1001,1002]   key phx_… on stdin
+            discord   webhooks on stdin as JSON {"prOpened": "https://discord.com/api/webhooks/…", …}
+            myapi     --upstream api.example.com|api.example.dev [--environment prod|dev] [--port <n>]
+            web-app  --upstream <api host> [--origin-port 3000] [--port <n>]   token "Bearer …" on stdin
+          --tier A|B|C: A = 15 min idle and closes on screen lock (gh, myapi prod), B = one Touch ID per
+          8 h (myapi dev, PostHog, web-app), C = no Touch ID, still sealed (Discord). The defaults are those.
       keyling secret setup-gh [--user <github login>]
           Writes gh's config for the proxy (ssh for git, no aliases, no token).
       keyling secret list | remove <id>                 remove asks for Touch ID
@@ -24,8 +32,10 @@ enum SecretCLI {
       keyling secret window <id> <minutes>              (Touch ID)
       keyling repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
       keyling policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
-      keyling exec <id> -- <args…>
-          Runs the pinned program. Asks for Touch ID unless the window is open.
+      keyling exec <id>[,<id>…] -- <args…>
+          Runs the pinned program. Asks for Touch ID unless the window is open. Several ids (proxy
+          profiles other than gh, all pinned to the same program) give it one session each, e.g.
+          keyling exec posthog,discord -- ~/workspace/my-bot/my-bot serve (the program is node).
           DEVLOGIN_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       keyling unlock <id> | lock
           Open the window now, or close every window.
@@ -77,11 +87,7 @@ enum SecretCLI {
         let args = try ArgList(Array(raw.dropFirst()))
         switch sub {
         case "list":
-            for s in try SecretOps.all() {
-                let expiry = s.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
-                let mode = s.policy.isProxy ? "proxy" : s.policy.envVar
-                print("\(s.id)  \(mode) → \(s.policy.requestedPath)  window \(s.policy.windowSeconds / 60) min\(expiry)")
-            }
+            for s in try SecretOps.all() { print(listLine(s)) }
         case "add":
             let options = try profileOptions(args)
             guard let id = args.positional.first, let exec = args.options["exec"], options != nil || args.options["env"] != nil else {
@@ -126,6 +132,31 @@ enum SecretCLI {
         default:
             throw CLIError(usage)
         }
+    }
+
+    /// One line per secret: never a value, only where it goes and how long one Touch ID lasts.
+    static func listLine(_ s: SecretOps.Info) -> String {
+        let p = s.policy
+        let expiry = s.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
+        guard p.isProxy, let profile = p.profile, profile != ProxyProfile.github.name else {
+            let mode = p.isProxy ? "proxy" : p.envVar
+            return "\(s.id)  \(mode) → \(p.requestedPath)  window \(p.windowSeconds / 60) min\(expiry)"
+        }
+        let tier = p.tierValue
+        let window = switch tier {
+        case .a: "tier A, \(p.windowSeconds / 60) min idle"
+        case .b: "tier B, 8 h"
+        case .c: "tier C, no prompt"
+        }
+        var parts = ["\(s.id)  \(profile) → \(p.upstream ?? "?")"]
+        if let environment = p.environment { parts.append(environment) }
+        if let port = p.port { parts.append("127.0.0.1:\(port)") }
+        if let origin = p.originPort { parts.append("for http://localhost:\(origin)") }
+        if let projects = p.projects { parts.append("projects \(projects.map(String.init).joined(separator: ","))") }
+        if let names = p.valueNames { parts.append("\(names.count) webhooks: \(names.joined(separator: ", "))") }
+        parts.append("program \(p.requestedPath)")
+        parts.append(window)
+        return parts.joined(separator: "  ") + expiry
     }
 
     // MARK: exec
@@ -173,8 +204,9 @@ enum SecretCLI {
         for item in items {
             let capability = Capability.make()
             let (open, port) = try Agent.openSessionWithPort(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
-            if !open {
-                if noPrompt { throw CLIError("\(item.id) is locked; run `keyling unlock \(item.id)`") }
+            // In the background a locked secret doesn't stop the program: its requests get a
+            // fast "403 locked" while the program's other secrets (tier C) keep working.
+            if !open, !noPrompt {
                 if !lazyUnlock {
                     _ = try unlock(item.id, record: item.record, policy: item.policy, action: summary(item.policy, args)) {
                         Agent.isOpen(item.id, digest: item.record.digest)

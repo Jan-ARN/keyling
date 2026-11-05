@@ -90,11 +90,75 @@ with its sockets, `~/Library/Logs/DevLogin`, and the `DEVLOGIN_*` variables.
 - `keyling policy allow '<METHOD /path/with/*>'` adds one write rule to the sealed policy.
   It needs Touch ID. A rule that a hard deny covers is refused before the prompt.
 
+## Other profiles: PostHog, Discord, myapi, web-app
+
+The same proxy serves four more profiles. Each one is a sealed record with `mode: proxy`, a
+profile name, a Touch ID tier and a fixed upstream host. The upstream comes from the sealed
+record (or is fixed by the profile, as for Discord), never from the request's `Host`. A
+request's `Host` must name this Mac literally (`localhost`, `127.0.0.1`, `[::1]`, any port);
+anything else is refused, which also stops DNS rebinding. Cookies, `Origin` and `Referer` from
+the client never go upstream. `keyling exec a,b -- …` gives one program a session per secret
+(at most one per profile, all pinned to the same program), each with its own capability.
+
+| profile | listens on | client sends | Keyling adds | tier |
+|---|---|---|---|---|
+| `posthog` | `posthog.sock` | `Bearer <capability>` (`KEYLING_POSTHOG`) | `Bearer <key>` | B |
+| `discord` | `discord.sock` | `Bearer <capability>` (`KEYLING_DISCORD`) | the webhook id and token in the path | C |
+| `myapi` | 127.0.0.1:<port> | `Bearer <capability>` (`MYAPI_API_KEY`) | `Bearer <key>` | A prod, B dev |
+| `web-app` | 127.0.0.1:<port> | `Bearer keyling` (a constant) | the stored `Bearer …` | B |
+
+### Tiers
+
+- **A**: the gh window: idle time (15 min), at most 8 h, closes on screen lock, sleep, logout.
+  myapi prod asks for Touch ID again for every DELETE. gh is unchanged: its deletes of comments,
+  labels and reactions stay plain writes.
+- **B**: one Touch ID per 8 h. Survives screen lock; closes on sleep, logout and `keyling lock`.
+- **C**: no Touch ID. The Secure Enclave key has no fingerprint rule, so what protects the value
+  is the keychain item (created by Keyling; other apps get a keychain prompt), this Mac's Secure
+  Enclave, and the session check: only a program started by `keyling exec` with the pinned
+  cdhash can use it, and it never sees the value. Changing or removing a tier C record still
+  asks for Touch ID.
+
+### PostHog (`PostHogPolicy.swift`)
+
+Upstream `eu.posthog.com` (or `us.posthog.com`). Only `GET`/`HEAD` under
+`/api/projects/<first project>/conversations/tickets/`, and `POST /api/projects/<listed>/query/`
+whose re-encoded body has `query.kind == "HogQLQuery"`. Everything else is refused. The default
+project is 1001; a second project can be queried too (`--projects 1001,1002`).
+
+### Discord (`DiscordPolicy.swift`)
+
+One record holds a webhook per event, read from stdin as JSON and kept as `id/token` only. The
+client POSTs `/hook/<event>`; Keyling sends it to `discord.com/api/webhooks/{id}/{token}`. Only
+POST, one JSON object up to 64 KB, `?wait=true` as the only query. GET, PATCH, DELETE and
+`/messages/…` are refused. `proxy.log` shows `/hook/<event>`, never the webhook path.
+
+### TCP listener and peer check (`TCPProxy.swift`)
+
+For clients that can't use a Unix socket (the myapi CLI, webpack's proxy). Each TCP record has a
+port on 127.0.0.1 only, sealed at add time (40000–48999, below macOS's ephemeral ports). The
+agent listens on it from the record's first session, before the program starts, so nothing else
+can take the port then. A connection is served only when, for one of that record's live
+sessions:
+
+1. `getpeername` gives a 127.0.0.1 peer and its port P;
+2. that session's own pid holds a TCP socket from 127.0.0.1:P to the listener's port
+   (`PROC_PIDLISTFDS`, `PROC_PIDFDSOCKETINFO`);
+3. the running code of that pid has the pinned cdhash, is valid and not debugged;
+4. its unique id and pidversion (`PROC_PIDUNIQIDENTIFIERINFO`) are the same before step 2 and
+   after step 3, and the pidversion matches the session's first connection;
+5. the session has seen exactly one exec.
+
+The capability alone is never enough: a process outside the session gets `403` even with it.
+The port is fixed per record, not per session, because the myapi CLI keys its API spec cache by
+base URL; a new port per run would download the spec (about 1 MB) and leave a cache file behind
+on every call.
+
 ### Unlock window and prompts
 
 - One Touch ID opens a window per secret. Each request extends it. It closes after 15 idle
   minutes (configurable), after 8 hours in any case, on screen lock, sleep, logout, or
-  `keyling lock`.
+  `keyling lock`. That is tier A; tiers B and C are above.
 - The agent's prompt broker is the only place prompts are allowed from.
   - Parallel callers share one prompt.
   - Prompts are at least 10 s apart.
@@ -206,6 +270,16 @@ shadow a record.
   would need Jan's finger; that is Jan's call.
 - **Env-mode secrets** (anything not proxied) are still readable from that program's
   environment.
+- **Pinning node vouches for any JavaScript that node runs.** The PostHog, Discord and web-app
+  records pin a node binary, so code loaded into that process (an npm dependency of my-bot or
+  of webpack) can use the session like the program can. NODE_OPTIONS and the other `NODE_*`
+  variables (not NODE_ENV) are dropped so nothing is loaded through the environment. An fnm
+  upgrade changes the node binary; `keyling repin <id> --exec <new node>` trusts the new one.
+  There is no automatic repin for node.
+- **web-app has no capability.** Any page the dev server serves to `http://localhost:<port>`
+  can use the API with the stored token while the dev server runs; that is the point of it.
+- **Tier C is not behind Touch ID.** Same-user code that can open a session for the pinned
+  program (run `keyling exec discord -- …`) can post to the webhooks, though it can't read them.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
   check per connection still holds, so only the trusted gh binary is ever served.
 
@@ -267,7 +341,9 @@ and `my-bot-discord-*` items. The event log keeps the last 500 events in `watch-
 - `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real
   fork and exec), peer identity, argv and env rules.
 - `Tests/integration/proxy.sh` runs the DEBUG build with a fake token, a fake upstream and the
-  real gh 2.97.
+  real gh 2.97, and `/usr/bin/curl` as the PostHog, Discord, myapi and web-app client (stolen
+  capabilities, a second process on the TCP port, foreign Hosts and origins), plus the myapi
+  wrapper's profile choice.
 - The DEBUG-only seams (`DEVLOGIN_DEBUG_*`) are compiled out of release builds. Check with
   `strings .build/release/keyling | grep DEVLOGIN_DEBUG_`, which should print nothing. TLS to
   the real api.github.com is not exercised by the tests.

@@ -128,3 +128,29 @@ final class MultiSessionTests: XCTestCase {
         XCTAssertTrue(table.isEmpty, "the second exec ends every session of the pid")
     }
 }
+
+final class SecretListTests: XCTestCase {
+    func testListShowsWhereEachProfileGoesNeverAValue() {
+        var p = SecretPolicy(id: "discord", requestedPath: "/opt/node", binary: "/opt/node", binarySHA256: "", envVar: "KEYLING_DISCORD", windowSeconds: 28800)
+        p.mode = "proxy"
+        p.profile = "discord"
+        p.tier = "C"
+        p.upstream = "discord.com"
+        p.valueNames = ["agentDone", "prOpened"]
+        let line = SecretCLI.listLine(.init(id: "discord", policy: p, unlocked: false))
+        XCTAssertEqual(line, "discord  discord → discord.com  2 webhooks: agentDone, prOpened  program /opt/node  tier C, no prompt")
+        var i = SecretPolicy(id: "myapi-dev", requestedPath: "/x/myapi-real", binary: "/x/myapi-real", binarySHA256: "", envVar: "MYAPI_API_KEY", windowSeconds: 28800)
+        i.mode = "proxy"
+        i.profile = "myapi"
+        i.tier = "B"
+        i.upstream = "api.example.dev"
+        i.environment = "dev"
+        i.port = 41234
+        XCTAssertEqual(SecretCLI.listLine(.init(id: "myapi-dev", policy: i, unlocked: false)),
+                       "myapi-dev  myapi → api.example.dev  dev  127.0.0.1:41234  program /x/myapi-real  tier B, 8 h")
+        var gh = SecretPolicy(id: "gh", requestedPath: "/opt/homebrew/bin/gh", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900)
+        gh.mode = "proxy"
+        gh.profile = "github"
+        XCTAssertEqual(SecretCLI.listLine(.init(id: "gh", policy: gh, unlocked: false)), "gh  proxy → /opt/homebrew/bin/gh  window 15 min")
+    }
+}

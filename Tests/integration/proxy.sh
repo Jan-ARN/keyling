@@ -162,6 +162,9 @@ expect "posthog: recordings refused" "$(ph GET /api/projects/1001/session_record
 expect "posthog: a Host that is not loopback refused" "$(ph GET /api/projects/1001/conversations/tickets/ '' us.posthog.com)" '^400$'
 out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer dlcap_x" http://localhost/api/projects/1001/conversations/tickets/ 2>&1)
 expect "posthog: curl outside a session refused" "$out" 'no posthog session'
+"$BIN" lock >/dev/null
+expect "posthog: locked in the background answers 403 locked, the program still starts" \
+    "$(DEVLOGIN_NO_PROMPT=1 ph GET /api/projects/1001/conversations/tickets/)" '^403$'
 if grep -q "$PHKEY" "$S/proxy.log"; then fail "posthog key absent from proxy.log"; else pass "posthog key absent from proxy.log"; fi
 
 # Discord: named webhooks in one record, tier C (no prompt), the secret only ever in the upstream path.
