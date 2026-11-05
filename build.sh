@@ -34,6 +34,15 @@ if [[ "${1:-}" == install ]]; then
     fi
     sleep 0.3
     pkill -f "DevLogin.app/Contents/MacOS/devlogin __agent" 2>/dev/null || true
+    # The new agent only talks to its own build, so a running old app would lose it. Quit the
+    # app and reopen the new one afterwards.
+    APP_WAS_RUNNING=0
+    if pgrep -qf "DevLogin.app/Contents/MacOS/devlogin$"; then
+        APP_WAS_RUNNING=1
+        osascript -e 'quit app id "io.github.jan-arn.keyling"' 2>/dev/null || true
+        for _ in $(seq 20); do pgrep -qf "DevLogin.app/Contents/MacOS/devlogin$" || break; sleep 0.2; done
+        pkill -f "DevLogin.app/Contents/MacOS/devlogin$" 2>/dev/null || true
+    fi
     mkdir -p ~/Applications ~/.local/bin
     rm -rf ~/Applications/DevLogin.app
     cp -R "$APP" ~/Applications/
@@ -41,4 +50,5 @@ if [[ "${1:-}" == install ]]; then
     # Leave one copy only, so Spotlight and Launchpad don't show a second Dev Login.
     rm -rf "$APP"
     echo "Installed ~/Applications/DevLogin.app and ~/.local/bin/devlogin"
+    if [[ $APP_WAS_RUNNING == 1 ]]; then open ~/Applications/DevLogin.app; fi
 fi
