@@ -46,70 +46,38 @@ enum SecretCLI {
         let args = try ArgList(Array(raw.dropFirst()))
         switch sub {
         case "list":
-            let open = Set(Agent.unlockedIDs())
-            for id in try Secrets.ids() {
-                let record = try Secrets.load(id)
-                let policy = try record.decodedPolicy()
-                let state = open.contains(id) ? "unlocked" : "locked"
-                let expiry = record.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
-                print("\(id)  \(policy.envVar) → \(policy.requestedPath)  window \(policy.windowSeconds / 60) min\(expiry)  [\(state)]")
+            for s in try SecretOps.all() {
+                let expiry = s.expires.map { "  expires \(Expiry.describe($0))" } ?? ""
+                print("\(s.id)  \(s.policy.envVar) → \(s.policy.requestedPath)  window \(s.policy.windowSeconds / 60) min\(expiry)  [\(s.unlocked ? "unlocked" : "locked")]")
             }
         case "add":
             guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
-                throw CLIError("usage: devlogin secret add <id> --exec <path> --env <VAR> [--window <minutes>]")
+                throw CLIError("usage: devlogin secret add <id> --exec <path> --env <VAR> [--window <minutes>] [--expires <date>]")
             }
-            guard id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
-            guard envVar.range(of: "^[A-Z_][A-Z0-9_]*$", options: .regularExpression) != nil else {
-                throw CLIError("--env must be an environment variable name like GH_TOKEN")
-            }
-            guard (try? Secrets.load(id)) == nil else { throw CLIError("'\(id)' exists; remove it first") }
-            let binary = try Secrets.resolvedPath(exec)
-            let policy = SecretPolicy(id: id, requestedPath: exec, binary: binary, binarySHA256: try Secrets.sha256(ofFile: binary),
-                                      envVar: envVar, windowSeconds: try minutes(args.options["window"] ?? "15") * 60)
             let expires = try args.options["expires"].flatMap(Expiry.parse)
-            let value = try readSecretInput()
-            var record = try Secrets.seal(value, policy: policy)
-            record.expires = expires
-            record.renewURL = args.options["renew-url"]
-                ?? (URL(fileURLWithPath: binary).lastPathComponent == "gh" ? "https://github.com/settings/tokens" : nil)
-            try Secrets.save(record, id: id)
-            print("added \(id): only \(binary) gets it, as \(envVar), after Touch ID"
+            let window = try minutes(args.options["window"] ?? "15")
+            _ = try Secrets.resolvedPath(exec) // fail before asking for the token
+            let policy = try SecretOps.add(id: id, program: exec, envVar: envVar, windowMinutes: window, expires: expires,
+                                           renewURL: args.options["renew-url"], value: try readSecretInput())
+            print("added \(id): only \(policy.binary) gets it, as \(envVar), after Touch ID"
                 + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `devlogin secret expires`)"))
-        case "remove":
-            guard let id = args.positional.first else { throw CLIError("usage: devlogin secret remove <id>") }
-            _ = try Secrets.load(id)
-            try Secrets.delete(id)
-            _ = Agent.lock()
-            print("removed \(id)")
         case "expires":
             guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret expires <id> <YYYY-MM-DD|90d|none>") }
-            var record = try Secrets.load(args.positional[0])
-            record.expires = try Expiry.parse(args.positional[1])
-            try Secrets.save(record, id: args.positional[0])
-            print("ok: \(args.positional[0]) " + (record.expires.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
-        case "repin", "window":
+            let date = try Expiry.parse(args.positional[1])
+            try SecretOps.setExpiry(args.positional[0], date)
+            print("ok: \(args.positional[0]) " + (date.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
+        case "remove":
+            guard let id = args.positional.first else { throw CLIError("usage: devlogin secret remove <id>") }
+            try SecretOps.remove(id)
+            print("removed \(id)")
+        case "window":
+            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret window <id> <minutes>") }
+            let policy = try SecretOps.setWindow(args.positional[0], minutes: try minutes(args.positional[1]))
+            print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) min after Touch ID")
+        case "repin":
             guard let id = args.positional.first else { throw CLIError(usage) }
-            let record = try Secrets.load(id)
-            var policy = try record.decodedPolicy()
-            let old = policy
-            if sub == "window" {
-                guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret window <id> <minutes>") }
-                policy.windowSeconds = try minutes(args.positional[1]) * 60
-            } else {
-                policy.requestedPath = args.options["exec"] ?? old.requestedPath
-                policy.binary = try Secrets.resolvedPath(policy.requestedPath)
-                policy.binarySHA256 = try Secrets.sha256(ofFile: policy.binary)
-            }
-            let reason = sub == "window"
-                ? "change the unlock window of \(id) to \(policy.windowSeconds / 60) min"
-                : "trust \(policy.binary) with \(id)"
-            let value = try Secrets.open(record, reason: reason)
-            var resealed = try Secrets.seal(value, policy: policy)
-            resealed.expires = record.expires
-            resealed.renewURL = record.renewURL
-            try Secrets.save(resealed, id: id)
-            _ = Agent.lock()
-            print("ok: \(reason)")
+            let policy = try SecretOps.repin(id, program: args.options["exec"])
+            print("ok: \(id) now trusts \(policy.binary)")
         default:
             throw CLIError(usage)
         }

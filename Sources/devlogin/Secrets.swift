@@ -217,3 +217,91 @@ enum Secrets {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 }
+
+/// What the CLI and the app both do with secrets, so they can't drift apart.
+enum SecretOps {
+    struct Info: Identifiable, Equatable {
+        var id: String
+        var policy: SecretPolicy
+        var expires: Date?
+        var renewURL: String?
+        var unlocked: Bool
+    }
+
+    static func all() throws -> [Info] {
+        let open = Set(Agent.unlockedIDs())
+        return try Secrets.ids().map { id in
+            let record = try Secrets.load(id)
+            return Info(id: id, policy: try record.decodedPolicy(), expires: record.expires,
+                        renewURL: record.renewURL, unlocked: open.contains(id))
+        }
+    }
+
+    static func defaultRenewURL(binary: String) -> String? {
+        URL(fileURLWithPath: binary).lastPathComponent == "gh" ? "https://github.com/settings/tokens" : nil
+    }
+
+    /// Validates, pins the program and seals the value. No prompt.
+    static func add(id: String, program: String, envVar: String, windowMinutes: Int, expires: Date?,
+                    renewURL: String?, value: String) throws -> SecretPolicy {
+        guard !id.isEmpty, id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
+        guard envVar.range(of: "^[A-Z_][A-Z0-9_]*$", options: .regularExpression) != nil else {
+            throw CLIError("the variable must be a name like GH_TOKEN")
+        }
+        guard (0...24 * 60).contains(windowMinutes) else { throw CLIError("minutes must be 0…1440") }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CLIError("no token given") }
+        guard (try? Secrets.load(id)) == nil else { throw CLIError("'\(id)' exists; remove it first") }
+        let binary = try Secrets.resolvedPath(program)
+        let policy = SecretPolicy(id: id, requestedPath: program, binary: binary,
+                                  binarySHA256: try Secrets.sha256(ofFile: binary),
+                                  envVar: envVar, windowSeconds: windowMinutes * 60)
+        var record = try Secrets.seal(trimmed, policy: policy)
+        record.expires = expires
+        record.renewURL = renewURL ?? defaultRenewURL(binary: binary)
+        try Secrets.save(record, id: id)
+        return policy
+    }
+
+    /// Re-seals under a changed policy. Asks for Touch ID, since it widens what the secret allows.
+    static func change(_ id: String, reason: (SecretPolicy) -> String, _ edit: (inout SecretPolicy) throws -> Void) throws -> SecretPolicy {
+        let record = try Secrets.load(id)
+        var policy = try record.decodedPolicy()
+        try edit(&policy)
+        let value = try Secrets.open(record, reason: reason(policy))
+        var resealed = try Secrets.seal(value, policy: policy)
+        resealed.expires = record.expires
+        resealed.renewURL = record.renewURL
+        try Secrets.save(resealed, id: id)
+        _ = Agent.lock()
+        return policy
+    }
+
+    static func setWindow(_ id: String, minutes: Int) throws -> SecretPolicy {
+        guard (0...24 * 60).contains(minutes) else { throw CLIError("minutes must be 0…1440") }
+        return try change(id, reason: { "change the unlock window of \(id) to \($0.windowSeconds / 60) min" }) {
+            $0.windowSeconds = minutes * 60
+        }
+    }
+
+    static func repin(_ id: String, program: String?) throws -> SecretPolicy {
+        try change(id, reason: { "trust \($0.binary) with \(id)" }) {
+            $0.requestedPath = program ?? $0.requestedPath
+            $0.binary = try Secrets.resolvedPath($0.requestedPath)
+            $0.binarySHA256 = try Secrets.sha256(ofFile: $0.binary)
+        }
+    }
+
+    /// Only drives reminders, so no prompt.
+    static func setExpiry(_ id: String, _ date: Date?) throws {
+        var record = try Secrets.load(id)
+        record.expires = date
+        try Secrets.save(record, id: id)
+    }
+
+    static func remove(_ id: String) throws {
+        _ = try Secrets.load(id)
+        try Secrets.delete(id)
+        _ = Agent.lock()
+    }
+}

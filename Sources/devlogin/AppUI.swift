@@ -17,10 +17,15 @@ struct DevLoginApp: App {
 @MainActor
 final class Store: ObservableObject {
     @Published var accounts: [Account] = []
+    @Published var secrets: [SecretOps.Info] = []
     @Published var error: String?
 
     func reload() {
-        do { accounts = try Keychain.list() } catch { self.error = "\(error)" }
+        do {
+            accounts = try Keychain.list()
+            // Refreshed every few seconds; a failed read must not raise an alert each time.
+            if let latest = try? SecretOps.all(), latest != secrets { secrets = latest }
+        } catch { self.error = "\(error)" }
     }
 
     func perform(_ action: () throws -> Void) -> Bool {
@@ -70,6 +75,7 @@ struct ContentView: View {
     @EnvironmentObject private var store: Store
     @State private var selection: String?
     @State private var creating = false
+    @State private var creatingSecret = false
     @State private var search = ""
     @State private var toast: String?
 
@@ -82,6 +88,7 @@ struct ContentView: View {
     }
 
     private var selected: Account? { store.accounts.first { $0.id == selection } }
+    private var selectedSecret: SecretOps.Info? { store.secrets.first { "secret:\($0.id)" == selection } }
 
     var body: some View {
         NavigationSplitView {
@@ -92,9 +99,16 @@ struct ContentView: View {
         }
         .toolbar(removing: .title)
         .onChange(of: selection) { _, new in
-            if new != nil { creating = false }
+            if new != nil { creating = false; creatingSecret = false }
         }
         .onAppear { store.reload() }
+        .task {
+            // Keeps the locked/unlocked state of secrets current.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                store.reload()
+            }
+        }
         .overlay(alignment: .top) {
             if let toast {
                 ToastView(text: toast)
@@ -117,6 +131,16 @@ struct ContentView: View {
                     AccountRow(account: account).tag(account.id)
                 }
             }
+            Section("Secrets") {
+                ForEach(store.secrets) { secret in
+                    SecretRow(secret: secret).tag("secret:\(secret.id)")
+                }
+                if store.secrets.isEmpty {
+                    Button("Add a token…", action: startCreatingSecret)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .searchable(text: $search, placement: .sidebar, prompt: "Search")
         .navigationSplitViewColumnWidth(min: 240, ideal: 270)
@@ -129,6 +153,12 @@ struct ContentView: View {
                 }
                 .keyboardShortcut("n")
                 .help("New login (⌘N)")
+            }
+            ToolbarItem {
+                Button(action: startCreatingSecret) {
+                    Label("New Secret", systemImage: "key")
+                }
+                .help("New secret: a token for a terminal program, behind Touch ID")
             }
         }
     }
@@ -150,7 +180,19 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if creating {
+        if creatingSecret {
+            NewSecretView(toast: showToast) { id in
+                creatingSecret = false
+                store.reload()
+                selection = id.map { "secret:\($0)" }
+            }
+            .id("new-secret")
+            .transition(.opacity)
+        } else if let secret = selectedSecret {
+            SecretDetail(secret: secret, toast: showToast) { selection = nil }
+                .id(secret.id)
+                .transition(.opacity)
+        } else if creating {
             AccountDetail(original: nil, toast: showToast) { id in
                 creating = false
                 selection = id
@@ -169,7 +211,16 @@ struct ContentView: View {
     private func startCreating() {
         withAnimation(.easeOut(duration: 0.2)) {
             selection = nil
+            creatingSecret = false
             creating = true
+        }
+    }
+
+    private func startCreatingSecret() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            selection = nil
+            creating = false
+            creatingSecret = true
         }
     }
 
