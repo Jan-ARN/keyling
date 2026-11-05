@@ -15,7 +15,8 @@ enum AgentServer {
     static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
 
     static func main() -> Never {
-        NSApplication.shared.setActivationPolicy(.prohibited)
+        // No NSApplication here: touching it registers this process with LaunchServices as the
+        // Dev Login app, and Launchpad or the Dock would then try to activate the windowless agent.
         do { try Support.ensureFolder() } catch { exit(1) }
         let existing = UnixSocket.connect(Agent.socketPath)
         if existing >= 0 { close(existing); exit(0) }
@@ -40,6 +41,7 @@ enum AgentServer {
 
         windows.closeOn(center: NSWorkspace.shared.notificationCenter)
         windows.closeOn(center: DistributedNotificationCenter.default())
+        SleepWatch.start { windows.closeAll() }
         AgentNotify.requestPermission()
         RunLoop.main.run()
         exit(0)

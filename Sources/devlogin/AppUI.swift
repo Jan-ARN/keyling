@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DevLoginApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store()
 
     var body: some Scene {

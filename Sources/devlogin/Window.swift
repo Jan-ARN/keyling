@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import IOKit.pwr_mgt
 
 /// Unlock windows: a decrypted secret kept in the agent's memory after one Touch ID. Keyed by
 /// (id, record digest), so a different record under the same id never reaches the value.
@@ -104,5 +105,30 @@ final class WindowStore {
             let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.closeAll() }
             observers.append((center, token))
         }
+    }
+}
+
+/// Sleep straight from IOKit: the agent has no NSApplication, and NSWorkspace's sleep
+/// notification is not something to rely on without one.
+enum SleepWatch {
+    private static var port: IONotificationPortRef?
+    private static var notifier: io_object_t = 0
+    private static var root: io_connect_t = 0
+    private static var onSleep: () -> Void = {}
+
+    static func start(_ handler: @escaping () -> Void) {
+        onSleep = handler
+        root = IORegisterForSystemPower(nil, &port, { _, _, messageType, argument in
+            switch messageType {
+            case 0xE000_0280: // kIOMessageSystemWillSleep (a C macro Swift does not import)
+                SleepWatch.onSleep()
+                IOAllowPowerChange(SleepWatch.root, Int(bitPattern: argument))
+            case 0xE000_0270: // kIOMessageCanSystemSleep
+                IOAllowPowerChange(SleepWatch.root, Int(bitPattern: argument))
+            default: break
+            }
+        }, &notifier)
+        guard root != 0, let port else { return }
+        IONotificationPortSetDispatchQueue(port, .main)
     }
 }
