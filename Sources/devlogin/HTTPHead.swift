@@ -134,8 +134,25 @@ enum HTTPHead {
             || (c.isASCII && (c.isLetter || c.isNumber))
     }
 
+    /// The only places a `/` may arrive encoded: the last segment of a branch ref or a label,
+    /// because branch and label names can contain `/` and gh sends them as one escaped segment.
+    /// Owner and repo stay literal, so an encoded slash can't move a request to another route.
+    private static let encodedSlashRoutes =
+        #"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(git/refs/heads|labels|issues/[0-9]+/labels)/[^/]+$"#
+
+    /// A name segment whose encoded slashes are allowed: decoded, none of its parts may be empty,
+    /// `.` or `..`, so it can't be read as a dot segment by anyone who decodes before routing.
+    private static func encodedSlashAllowed(_ path: String) -> Bool {
+        guard path.range(of: encodedSlashRoutes, options: .regularExpression) != nil,
+              let last = path.split(separator: "/").last,
+              let decoded = String(last).removingPercentEncoding
+        else { return false }
+        return decoded.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !["", ".", ".."].contains($0) }
+    }
+
     static func checkPath(_ path: String) throws {
         guard path.hasPrefix("/") else { throw HTTPReject("path must start with /") }
+        let slashOK = path.range(of: "%2f", options: .caseInsensitive) != nil && encodedSlashAllowed(path)
         for bad in ["//", "/./", "/../", "\\", "#"] where path.contains(bad) {
             throw HTTPReject("path contains \(bad)")
         }
@@ -147,7 +164,9 @@ enum HTTPHead {
                 guard i + 2 < bytes.count, let value = UInt8(String(decoding: bytes[i + 1...i + 2], as: UTF8.self), radix: 16) else {
                     throw HTTPReject("bad percent-encoding")
                 }
-                if forbiddenEncoded(value) { throw HTTPReject("path encodes a character that must be literal") }
+                if forbiddenEncoded(value), !(value == UInt8(ascii: "/") && slashOK) {
+                    throw HTTPReject("path encodes a character that must be literal")
+                }
                 i += 3
             } else {
                 i += 1

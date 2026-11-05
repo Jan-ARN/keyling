@@ -75,7 +75,9 @@ enum Proxy {
             throw ProxyRefusal(403, "body-unreadable", "blocked by DevLogin: a request body it cannot read")
         }
         let extra = (session.policy.extraAllow ?? []).compactMap { try? RoutePattern.parseExtra($0) }
-        let decision = profile.check(request, caller: session.caller.callerClass, extraAllow: extra)
+        let decision = profile.isFollowUp(request) && AgentServer.sessions.takeFollowUp(pid: peer.pid)
+            ? .allow(rule: "follow-up-of-merge")
+            : profile.check(request, caller: session.caller.callerClass, extraAllow: extra)
         switch decision {
         case .allow(let rule), .stepUp(let rule, _): log.rule = rule
         case .deny(let rule, let message): throw ProxyRefusal(403, rule, message)
@@ -100,6 +102,9 @@ enum Proxy {
         let authorization = secret.map(profile.authorization)
         try upstream.send(HTTPHead.upstreamHead(head, authorization: authorization, bodyLength: request.body.count) + Data(request.body))
         try splice(from: { try upstream.receive() }, to: { try UnixSocket.writeAll(fd, $0) }, status: &log.status)
+        if case .stepUp(let rule, _) = decision, profile.grantsFollowUp.contains(rule), (200..<300).contains(log.status) {
+            AgentServer.sessions.grantFollowUp(pid: peer.pid)
+        }
     }
 
     /// The secret if the window is open (extending it), or after the lazy prompt. Background

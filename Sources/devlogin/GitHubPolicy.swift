@@ -126,6 +126,18 @@ enum GitHubPolicy {
         return writeDenied
     }
 
+    // MARK: Branch delete after a merge
+
+    /// `gh pr merge --delete-branch` deletes the head branch right after the merge. Deleting refs is
+    /// hard-denied, so this one delete is allowed only as the follow-up of a merge Jan confirmed
+    /// with Touch ID in the same gh process: no extra prompt, and nothing for a process that hasn't
+    /// just merged.
+    static let branchDelete = RoutePattern("DELETE /repos/*/*/git/refs/heads/*")
+
+    static func isBranchDeleteAfterMerge(_ r: ProxyRequest) -> Bool {
+        r.host == "api.github.com" && branchDelete.matches(method: r.method, segments: segments(r.path))
+    }
+
     // MARK: Approvals
 
     /// An approval can satisfy branch protection for someone else's PR, so it needs Touch ID like
@@ -236,5 +248,7 @@ extension ProxyProfile {
         authFormat: "token %s",
         decide: GitHubPolicy.decide,
         bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },
-        canonicalBody: GitHubPolicy.canonicalBody)
+        canonicalBody: GitHubPolicy.canonicalBody,
+        grantsFollowUp: ["pr-merge", "graphql:mergePullRequest"],
+        isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge)
 }

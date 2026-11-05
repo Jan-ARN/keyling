@@ -17,7 +17,13 @@ final class SessionTable {
         let record: SecretRecord
         var execs = 0
         var runningPidversion: UInt32?
+        /// Set by a confirmed merge: the one follow-up request it pays for (gh pr merge
+        /// --delete-branch deletes the head branch right after merging), until this time.
+        var followUpUntil: Date?
     }
+
+    /// How long after a confirmed merge its follow-up may come.
+    static let followUpWindow: TimeInterval = 120
 
     private static let noteExec = UInt32(truncatingIfNeeded: NOTE_EXEC)
     private static let noteExit = UInt32(truncatingIfNeeded: NOTE_EXIT)
@@ -75,6 +81,19 @@ final class SessionTable {
     }
 
     func session(pid: pid_t) -> Session? { lock.withLock { sessions[pid] } }
+
+    func grantFollowUp(pid: pid_t, now: Date = Date()) {
+        lock.withLock { sessions[pid]?.followUpUntil = now.addingTimeInterval(Self.followUpWindow) }
+    }
+
+    /// Uses up the follow-up a confirmed merge granted, if it is still fresh.
+    func takeFollowUp(pid: pid_t, now: Date = Date()) -> Bool {
+        lock.withLock {
+            guard let until = sessions[pid]?.followUpUntil else { return false }
+            sessions[pid]?.followUpUntil = nil
+            return until > now
+        }
+    }
 
     var isEmpty: Bool { lock.withLock { sessions.isEmpty } }
 }

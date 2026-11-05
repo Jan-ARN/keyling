@@ -159,3 +159,21 @@ final class CapabilityTests: XCTestCase {
         XCTAssertFalse(Proxy.constantTimeEqual("token \(a)", "token \(a)x"))
     }
 }
+
+final class FollowUpTests: XCTestCase {
+    func testAMergeGrantsOneFreshFollowUp() throws {
+        let table = SessionTable()
+        let me = getpid()
+        try table.open(.init(pid: me, id: "gh", digest: "d", capability: "c", noPrompt: false,
+                             caller: CallerInfo(callerClass: .human, label: "t"),
+                             policy: SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900),
+                             record: SecretRecord(policy: Data(), enclaveKey: Data(), ephemeralPublicKey: Data(), sealed: Data())))
+        let t = Date()
+        XCTAssertFalse(table.takeFollowUp(pid: me, now: t))
+        table.grantFollowUp(pid: me, now: t)
+        XCTAssertTrue(table.takeFollowUp(pid: me, now: t.addingTimeInterval(5)))
+        XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(6)), "used up")
+        table.grantFollowUp(pid: me, now: t)
+        XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(SessionTable.followUpWindow + 1)), "stale")
+    }
+}

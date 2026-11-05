@@ -90,6 +90,10 @@ struct ProxyProfile {
     let bodyCap: (_ host: String, _ path: String) -> Int
     /// The exact body to check and forward (e.g. re-encoded JSON). Throws to refuse.
     let canonicalBody: (ProxyRequest) throws -> [UInt8]
+    /// Step-up rules whose confirmation also pays for one follow-up request in the same session,
+    /// and the requests that count as that follow-up (checked before the policy).
+    var grantsFollowUp: Set<String> = []
+    var isFollowUp: (ProxyRequest) -> Bool = { _ in false }
 
     func authorization(_ secret: String) -> String { authFormat.replacingOccurrences(of: "%s", with: secret) }
 

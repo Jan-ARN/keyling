@@ -87,6 +87,19 @@ final class HTTPHeadTests: XCTestCase {
         XCTAssertNoThrow(try HTTPHead.checkPath("/repos/a/b/labels/good%20first%20issue"))
     }
 
+    func testEncodedSlashOnlyInBranchAndLabelNames() {
+        for p in ["/repos/a/b/git/refs/heads/feature%2Fx", "/repos/a/b/git/refs/heads/jan%2Fv1.2%2Ffix",
+                  "/repos/a/b/labels/area%2Fui", "/repos/acme/web-app/issues/12/labels/area%2fui"] {
+            XCTAssertNoThrow(try HTTPHead.checkPath(p), p)
+        }
+        for p in ["/repos/a/b/git/refs/heads/x%2F..%2F..%2Fcontents", "/repos/a/b/git/refs/heads/%2F", "/repos/a/b/git/refs/heads/a%2F%2Fb",
+                  "/repos/a/b/git/refs/heads/a%2F.", "/repos/a%2Fb/c/labels/x", "/repos/a/b%2Fc/labels/x",
+                  "/repos/a/b/git/refs/tags/v%2F1", "/repos/a/b/contents/x%2Fy", "/repos/a/b/labels/x%2Fy/z",
+                  "/repos/a/b/issues/x/labels/a%2Fb", "/repos/a/b/git/refs/heads/a%2Fb%2E"] {
+            XCTAssertThrowsError(try HTTPHead.checkPath(p), p)
+        }
+    }
+
     func testRewriteHasExactlyOneAuthorization() throws {
         let h = try parse(["POST /repos/a/b/issues HTTP/1.1", "Host: api.github.com", "aUtHoRiZaTiOn: token dlcap_x",
                            "Proxy-Authorization: x", "proxy-connection: keep-alive", "Keep-Alive: 5",

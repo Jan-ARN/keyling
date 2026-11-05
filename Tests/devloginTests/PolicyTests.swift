@@ -55,6 +55,17 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(check("GET", "/organizations/123/repos"), .allow(rule: "read"))
     }
 
+    func testBranchDeleteIsOnlyAFollowUpOfAMerge() {
+        let delete = ProxyRequest(method: "DELETE", host: "api.github.com", path: "/repos/a/b/git/refs/heads/feature%2Fx", body: [])
+        XCTAssertTrue(gh.isFollowUp(delete))
+        XCTAssertTrue(isDenied(gh.check(delete, caller: .human)), "without a merge it stays hard-denied")
+        XCTAssertTrue(gh.grantsFollowUp.contains("pr-merge") && gh.grantsFollowUp.contains("graphql:mergePullRequest"))
+        for (method, path) in [("DELETE", "/repos/a/b/git/refs/tags/v1"), ("PATCH", "/repos/a/b/git/refs/heads/main"),
+                               ("DELETE", "/repos/a/b/git/refs/heads/a/b"), ("DELETE", "/repos/a/b/branches/x")] {
+            XCTAssertFalse(gh.isFollowUp(ProxyRequest(method: method, host: "api.github.com", path: path, body: [])), path)
+        }
+    }
+
     func testHardDenyIncludingMixedCaseAndAlias() {
         let cases: [(String, String)] = [
             ("GET", "/authorizations"), ("POST", "/authorizations"), ("GET", "/Applications/x/token"),
