@@ -27,5 +27,7 @@ if [[ "${1:-}" == install ]]; then
     rm -rf ~/Applications/DevLogin.app
     cp -R "$APP" ~/Applications/
     ln -sf ~/Applications/DevLogin.app/Contents/MacOS/devlogin ~/.local/bin/devlogin
+    # Leave one copy only, so Spotlight and Launchpad don't show a second Dev Login.
+    rm -rf "$APP"
     echo "Installed ~/Applications/DevLogin.app and ~/.local/bin/devlogin"
 fi
