@@ -498,7 +498,8 @@ final class WatchBurstTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-burst-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let fake = dir.appendingPathComponent("gitleaks").path
+        // A name only test builds know: a real scanner name here would set off Jan's installed Watch.
+        let fake = dir.appendingPathComponent(WatchRules.selfTestScanner).path
         // A script, so its process is /bin/sh running …/gitleaks (as python runs detect-secrets).
         try "#!/bin/sh\n/bin/sleep \"$1\"\n".write(toFile: fake, atomically: true, encoding: .utf8)
         chmod(fake, 0o755)
@@ -515,6 +516,6 @@ final class WatchBurstTests: XCTestCase {
         waitpid(pid, &status, 0)
         usleep(300_000)
         let posts = notifier.lock.withLock { notifier.posts }
-        XCTAssertTrue(posts.contains { $0.contains("gitleaks") }, "\(posts)")
+        XCTAssertTrue(posts.contains { $0.contains(WatchRules.selfTestScanner) }, "\(posts)")
     }
 }

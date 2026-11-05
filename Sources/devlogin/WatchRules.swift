@@ -139,7 +139,13 @@ enum WatchRules {
 
     // MARK: Secret scanners
 
+    #if DEBUG
+    /// A made-up scanner only test builds know, so running the tests never trips the installed Watch.
+    static let selfTestScanner = "keylingselftestscan"
+    static let scannerNames = ["trufflehog", "gitleaks", "detect-secrets", "ggshield", "noseyparker", "nosey-parker", "kingfisher", selfTestScanner]
+    #else
     static let scannerNames = ["trufflehog", "gitleaks", "detect-secrets", "ggshield", "noseyparker", "nosey-parker", "kingfisher"]
+    #endif
 
     /// The scanner a process is, by its name, path, argv[0] or (for interpreters) the script it runs.
     static func scannerName(_ p: WatchProc) -> String? {
