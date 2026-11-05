@@ -81,7 +81,7 @@ final class PolicyTests: XCTestCase {
 
     func testWormWritesAreRefused() {
         let cases: [(String, String)] = [
-            ("POST", "/user/repos"), ("POST", "/orgs/x/repos"), ("PATCH", "/repos/a/b"), ("DELETE", "/repos/a/b"),
+            ("POST", "/orgs/x/repos"), ("POST", "/user/repos/x"), ("PATCH", "/repos/a/b"), ("DELETE", "/repos/a/b"),
             ("POST", "/repos/a/b/actions/runners/registration-token"), ("PUT", "/repos/a/b/contents/.github/workflows/x.yml"),
             ("PATCH", "/repos/a/b/git/refs/heads/main"), ("POST", "/repos/a/b/git/refs"), ("POST", "/gists"),
             ("POST", "/repos/a/b/forks"), ("PUT", "/repos/a/b/collaborators/evil"), ("POST", "/repos/a/b/dispatches"),
@@ -211,6 +211,7 @@ final class PolicyTests: XCTestCase {
     func testGraphQLRefusesDangerousMutationsEveryWay() {
         for name in ["createCommitOnBranch", "updateRef", "updateRefs", "updateBranchProtectionRule", "transferRepository",
                      "updateRepository", "createLinkedBranch", "deleteIssue", "transferIssue", "archiveRepository", "createRepository"] {
+            // createRepository is allowed only in gh's exact private shape (testPrivateReposOnly).
             let tricks = [
                 "mutation { \(name)(input: {}) { clientMutationId } }",
                 "mutation { createIssue: \(name)(input: {}) { clientMutationId } }",
@@ -245,5 +246,56 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(object.count, 1)
         let r = ProxyRequest(method: "POST", host: "api.github.com", path: "/graphql", body: canonical)
         XCTAssertEqual(gh.check(r, caller: .human), GitHubPolicy.graphql(canonical))
+    }
+
+    func testPrivateReposOnly() throws {
+        let create = "mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { id } } }"
+        XCTAssertEqual(graphql(create, variables: ["input": ["name": "x", "visibility": "PRIVATE", "hasIssuesEnabled": true]]),
+                       .allow(rule: "graphql:repo-create-private"))
+        let refused: [(String, [String: Any])] = [
+            (create, ["input": ["name": "x", "visibility": "PUBLIC"]]),
+            (create, ["input": ["name": "x", "visibility": "INTERNAL"]]),
+            (create, ["input": ["name": "x", "visibility": "private"]]),
+            (create, ["input": ["name": "x"]]),
+            (create, ["input": ["name": "x", "visibility": "PRIVATE", "ownerId": "O_org"]]),
+            (create, ["input": ["name": "x", "visibility": "PRIVATE", "teamId": "T_1"]]),
+            ("mutation { createRepository(input: {name: \"x\", visibility: PRIVATE}) { clientMutationId } }", [:]),
+            ("mutation($input: CreateRepositoryInput!) { createRepository(input: $input) { clientMutationId } createIssue(input: {}) { clientMutationId } }",
+             ["input": ["name": "x", "visibility": "PRIVATE"]]),
+            ("mutation($a: CreateRepositoryInput!, $b: CreateRepositoryInput!) { a: createRepository(input: $a) { clientMutationId } b: createRepository(input: $b) { clientMutationId } }",
+             ["a": ["name": "x", "visibility": "PRIVATE"], "b": ["name": "y", "visibility": "PUBLIC"]]),
+            ("mutation($input: CreateRepositoryInput!) { ...F } fragment F on Mutation { createRepository(input: $input) { clientMutationId } }",
+             ["input": ["name": "x", "visibility": "PRIVATE"]]),
+            ("mutation($input: UpdateRepositoryInput!) { updateRepository(input: $input) { clientMutationId } }",
+             ["input": ["repositoryId": "R_1", "visibility": "PUBLIC"]]),
+        ]
+        for (query, variables) in refused {
+            XCTAssertTrue(isDenied(graphql(query, variables: variables)), "\(query) \(variables)")
+        }
+
+        XCTAssertEqual(check("POST", "/user/repos", body: #"{"name":"x","private":true,"license_template":"mit","auto_init":true}"#),
+                       .allow(rule: "repo-create-private"))
+        XCTAssertEqual(check("POST", "/User/Repos", body: #"{"name":"x","private":true,"visibility":"private"}"#),
+                       .allow(rule: "repo-create-private"))
+        for body in [#"{"name":"x"}"#, #"{"name":"x","private":false}"#, #"{"name":"x","private":1}"#, #"{"name":"x","private":"true"}"#,
+                     #"{"name":"x","private":true,"visibility":"public"}"#, #"{"name":"x","private":true,"team_id":1}"#,
+                     #"{"name":"x","private":false,"private":true,"visibility":"public"}"#,
+                     "", "not json", #"[{"name":"x","private":true}]"#] {
+            XCTAssertTrue(isDenied(check("POST", "/user/repos", body: body)), body)
+        }
+        for (m, p) in [("POST", "/orgs/acme/repos"), ("PATCH", "/repos/a/b"), ("PUT", "/user/repos"), ("POST", "/repos/a/b/generate")] {
+            XCTAssertTrue(isDenied(check(m, p, body: #"{"name":"x","private":true}"#)), "\(m) \(p)")
+        }
+    }
+
+    /// What the proxy does: re-encode first, then decide. A duplicate key can't show `private: true`
+    /// to the check and something else to GitHub.
+    func testPrivateRepoBodyIsForwardedAsChecked() throws {
+        let r = ProxyRequest(method: "POST", host: "api.github.com", path: "/user/repos",
+                             body: Array(#"{"name":"x","private":false,"private":true}"#.utf8))
+        let forwarded = try GitHubPolicy.canonicalBody(r)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(forwarded)) as? [String: Any])
+        let decision = gh.check(ProxyRequest(method: "POST", host: "api.github.com", path: "/user/repos", body: forwarded), caller: .human)
+        XCTAssertEqual(GitHubPolicy.isTrue(object["private"]), decision == .allow(rule: "repo-create-private"))
     }
 }

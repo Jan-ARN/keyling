@@ -99,6 +99,7 @@ enum GitHubPolicy {
 
     static func decide(_ r: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern]) -> PolicyDecision {
         let segs = segments(r.path)
+        if r.host == "api.github.com", r.method == "POST", segs == privateRepoRoute { return privateRepoREST(r.body) }
         if let hit = hardDeny.first(where: { $0.matches(method: r.method, segments: segs) }) {
             return .deny(rule: "hard-deny:/" + hit.segments.joined(separator: "/"),
                          message: "blocked by DevLogin: \(r.method) \(r.path) is never allowed")
@@ -189,8 +190,55 @@ enum GitHubPolicy {
         guard r.host == "api.github.com", r.method == "POST" else { return r.body }
         if r.path.lowercased() == "/graphql" { return try canonicalGraphQL(r.body) }
         let segs = segments(r.path)
-        if reviewRuleRoutes.contains(where: { $0.matches(method: r.method, segments: segs) }) { return try canonicalReview(r.body) }
+        if reviewRuleRoutes.contains(where: { $0.matches(method: r.method, segments: segs) }) || segs == privateRepoRoute {
+            return try canonicalReview(r.body)
+        }
         return r.body
+    }
+
+    // MARK: New private repos
+
+    /// Jan may create a private repo on his own account (`gh repo create NAME --private`). A public
+    /// or internal repo, one in an org or for a team, and any later visibility change stay refused:
+    /// a worm publishes stolen data through new public repos. Only the fields gh sends are accepted,
+    /// and the body is re-encoded first, so GitHub reads the `private` that was checked.
+    static let privateRepoRoute = ["user", "repos"]
+    static let privateRepoRESTKeys: Set = ["name", "description", "homepage", "private", "visibility", "has_issues",
+                                           "has_wiki", "gitignore_template", "license_template", "auto_init"]
+    static let graphqlCreateRepo = "createRepository"
+    static let privateRepoGraphQLKeys: Set = ["name", "description", "homepageUrl", "visibility", "hasIssuesEnabled",
+                                              "hasWikiEnabled", "clientMutationId"]
+    static let notPrivate = PolicyDecision.deny(
+        rule: "repo-create:not-private",
+        message: "blocked by DevLogin: only private repos on your own account (gh repo create NAME --private)")
+
+    static func isTrue(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
+        return number.boolValue
+    }
+
+    static func privateRepoREST(_ body: [UInt8]) -> PolicyDecision {
+        guard let input = (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any],
+              Set(input.keys).isSubset(of: privateRepoRESTKeys), input["name"] is String, isTrue(input["private"])
+        else { return notPrivate }
+        switch input["visibility"] {
+        case nil: return .allow(rule: "repo-create-private")
+        case let v as String where v.lowercased() == "private": return .allow(rule: "repo-create-private")
+        default: return notPrivate
+        }
+    }
+
+    /// gh sends `createRepository(input: $input)` alone; the input must say PRIVATE and name no owner
+    /// or team (an `ownerId` could be an org's).
+    static func privateRepoGraphQL(_ summary: GraphQLScan.Summary, variables: [String: Any]) -> PolicyDecision {
+        guard summary.operationCount == 1, summary.mutationFieldCount == 1, !summary.mutationUsesFragments,
+              let field = summary.directMutationFields.first, field.name == graphqlCreateRepo, field.arguments.count == 1,
+              case .variable(let variable)? = field.arguments["input"],
+              let input = variables[variable] as? [String: Any],
+              Set(input.keys).isSubset(of: privateRepoGraphQLKeys), input["name"] is String,
+              input["visibility"] as? String == "PRIVATE"
+        else { return notPrivate }
+        return .allow(rule: "graphql:repo-create-private")
     }
 
     // MARK: GraphQL
@@ -214,11 +262,12 @@ enum GitHubPolicy {
               let summary = try? GraphQLScan.scan(query)
         else { return .deny(rule: "graphql-unreadable", message: "blocked by DevLogin: GraphQL request it cannot read") }
         if summary.hasSubscription { return .deny(rule: "graphql-subscription", message: "blocked by DevLogin: subscriptions") }
-        let refused = summary.mutationFields.subtracting(graphqlAllow).subtracting(graphqlStepUp)
+        let refused = summary.mutationFields.subtracting(graphqlAllow).subtracting(graphqlStepUp).subtracting([graphqlCreateRepo])
         if let first = refused.sorted().first {
             return .deny(rule: "graphql-mutation:\(first)", message: "blocked by DevLogin: mutation \(first) not allowed")
         }
         let variables = object["variables"] as? [String: Any] ?? [:]
+        if summary.mutationFields.contains(graphqlCreateRepo) { return privateRepoGraphQL(summary, variables: variables) }
         if let sensitive = summary.mutationFields.intersection(graphqlStepUp.union([graphqlReview])).sorted().first {
             return sensitiveMutation(sensitive, summary: summary, variables: variables)
         }

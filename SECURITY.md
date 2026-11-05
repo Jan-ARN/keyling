@@ -34,6 +34,9 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
 - **Writes** pass only on an allowlist: issues, comments, labels, assignees, PRs, reviews,
   requested reviewers, update-branch, reactions, repo labels, and Actions rerun and cancel.
   Anything else returns `403 blocked by DevLogin: write <METHOD> <path> not allowed`.
+- **New private repos** on Jan's own account pass (`gh repo create NAME --private`): GraphQL
+  `createRepository` alone with `visibility: PRIVATE` and no owner or team, or REST
+  `POST /user/repos` with `"private": true`, both re-encoded before the check.
 - **Step-up** (one Touch ID for that request): merging a PR, workflow dispatch, and creating,
   editing or uploading a release. Claude Code may not create, edit or upload releases at all.
 - **GraphQL**: the body must be one JSON object. It is re-encoded before it is forwarded, so no
@@ -64,7 +67,7 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
     and their registration tokens, webhooks, and deploy keys.
   - Writes:
     - user keys and emails;
-    - creating repos (user, org, fork, template);
+    - creating repos in an org, forks and from templates (and any non-private one);
     - repo settings, visibility and deletion;
     - transfer;
     - contents, git refs and objects, merges and branches;
@@ -136,7 +139,7 @@ shadow a record.
 - **Code planted through the environment or config** (`GH_CONFIG_DIR`, `GIT_CONFIG_*`, pager,
   editor, browser, fake git on PATH, aliases). It can run, but it only sees the capability, and
   its own pid has no session.
-- **Worm writes**: creating repos, pushing contents or refs, workflow files, runners, gists,
+- **Worm writes**: creating public repos, pushing contents or refs, workflow files, runners, gists,
   collaborators, visibility changes.
 - **Prompt fatigue and spoofing**: coalesced, spaced and backed-off prompts, and sanitized
   text.
