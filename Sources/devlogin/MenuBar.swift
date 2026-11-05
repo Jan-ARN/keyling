@@ -76,13 +76,30 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     private func show() {
         let locked = windows.isEmpty
-        let image = NSImage(systemSymbolName: locked ? "lock.fill" : "lock.open.fill",
-                            accessibilityDescription: locked ? "Keyling: locked" : "Keyling: unlocked")
-        image?.isTemplate = true
+        let image = MenuBarLock.icon(awake: !locked)
+        image.accessibilityDescription = locked ? "Keyling: locked" : "Keyling: unlocked"
         item.button?.image = image
         item.button?.imagePosition = .imageLeading
         let closes = windows.values.compactMap { $0 }.max()
         item.button?.title = closes.map { " \(max(1, Int(ceil($0.timeIntervalSinceNow / 60))))m" } ?? ""
+    }
+
+    /// The little Keyling as a template image: eyes shut while locked, open while unlocked.
+    static func icon(awake: Bool) -> NSImage {
+        let art = Sprites.menuBarArt(awake: awake).map(Array.init)
+        let px: CGFloat = 1.125, width = CGFloat(art[0].count) * px, height = CGFloat(art.count) * px
+        let image = NSImage(size: NSSize(width: width, height: 18), flipped: true) { _ in
+            NSColor.black.setFill()
+            let top = (18 - height) / 2
+            for (y, row) in art.enumerated() {
+                for (x, c) in row.enumerated() where c == "K" {
+                    NSRect(x: CGFloat(x) * px, y: top + CGFloat(y) * px, width: px, height: px).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

@@ -55,37 +55,47 @@ private func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
 enum Sprites {
     static let gold: [Character: CGColor] = [
         "K": rgb(0x2a1a0e), "L": rgb(0xffe58a), "Y": rgb(0xf6b830), "D": rgb(0xc57a17),
-        "S": rgb(0x18223a), "E": rgb(0x5ef2ff), "W": rgb(0xffffff), "s": rgb(0xffe58a, 0.9), "e": rgb(0x3b6d78),
+        "S": rgb(0x18223a), "E": rgb(0x5ef2ff), "W": rgb(0xffffff), "P": rgb(0xff8fb1), "s": rgb(0xffe58a, 0.9), "e": rgb(0x3b6d78),
     ]
 
-    /// The app mascot: a key whose bow is a little robot face. Used for the icon and empty states.
+    /// The app mascot, Keyling: a key whose round bow is a face with shiny eyes and rosy cheeks.
+    /// Used for the icon, headers and empty states.
     static let robotKey = PixelSprite(art: mascotArt(awake: true, sparkles: true), palette: gold)
 
-    /// The same mascot with its eyes shut, for logins agents may not use.
+    /// The same mascot asleep (eyes shut), for locked things and logins agents may not use.
     static let robotKeyAsleep = PixelSprite(art: mascotArt(awake: false, sparkles: false), palette: gold)
 
     private static func mascotArt(awake: Bool, sparkles: Bool) -> [String] {
-        let tip = awake ? "KEEK" : "KSSK"
-        let eyesTop = awake ? ".KLYSEESSEESYDK" : ".KLYSSSSSSSSYDK"
+        let s0 = sparkles ? "..........s..." : ""
+        let s1 = sparkles ? ".........sWs.." : ""
+        let s2 = sparkles ? "..........s..." : ""
         return [
-            "......KKKK......" + (sparkles ? ".......s........" : ""),
-            "......\(tip)......" + (sparkles ? "......sWs......." : ""),
-            "......\(tip)......" + (sparkles ? ".......s........" : ""),
-            "......KKKK......",
-            ".......KK......." + (sparkles ? ".............s.." : ""),
-            "..KKKKKKKKKKKK..",
-            ".KLLLLLLLLLLYYK.",
-            ".KLYYYYYYYYYYDK.",
-            ".KLYSSSSSSSSYDK.",
-            eyesTop + ".",
-            ".KLYSEESSEESYDKKKKKKKKKKKKKKKKK.",
-            ".KLYSSSSSSSSYDLLLLLLLLLLLLLLLLK.",
-            awake ? ".KLYSESSSSESYDYYYYYYYYYYYYYYYYK." : ".KLYSSSSSSSSYDYYYYYYYYYYYYYYYYK.",
-            awake ? ".KLYSSEEEESSYDDDDDDDDDDDDDDDDDK." : ".KLYSSEEEESSYDDDDDDDDDDDDDDDDDK.",
-            ".KLYYYYYYYYYYDKKKKKKKDKKKKKDDKK.",
-            ".KDDDDDDDDDDDDK.....KDK...KDDK..",
-            "..KKKKKKKKKKKK......KDK...KDDK..",
-            "....................KKK...KKKK..",
+            "....KKKKKK....",
+            "..KKLLLLLLKK..",
+            ".KLLYYYYYYYDK." + s0,
+            ".KLYYYYYYYYYDK" + s1,
+            awake ? "KLYYSWYYYSWYDK" + s2 : "KLYYYYYYYYYYDK" + s2,
+            (awake ? "KLYYSSYYYSSYDK" : "KLYYSSYYYSSYDK") + "KKKKKKKKKKKKKK",
+            "KLYPYYSYSYYPDD" + "LLLLLLLLLLLLLK",
+            "KLYPYYYSYYYPDD" + "YYYYYYYYYYYYYK",
+            ".KDYYYYYYYYDDD" + "DDDDDDDDDDDDDK",
+            ".KDDDDDDDDDDK." + "KKKKKKKDKKKDDK",
+            "..KKDDDDDDKK.." + "......KDK.KDDK",
+            "....KKKKKK...." + "......KKK.KKKK",
+        ]
+    }
+
+    /// A one-color Keyling for the menu bar (drawn as a template image). Eyes open while unlocked.
+    static func menuBarArt(awake: Bool) -> [String] {
+        [
+            "..KKKK..........",
+            ".KKKKKK.........",
+            awake ? "KK.KK.KK........" : "KKKKKKKK........",
+            awake ? "KK.KK.KKKKKKKKKK" : "KK.KK.KKKKKKKKKK",
+            "KKKKKKKKKKKKKKKK",
+            "KKK..KKK....K.KK",
+            ".KKKKKK.....K.KK",
+            "..KKKK..........",
         ]
     }
 
@@ -286,13 +296,14 @@ enum IconRenderer {
 
         // The mascot, with a hard one-pixel drop shadow.
         let sprite = Sprites.robotKey
-        let origin = CGPoint(x: (1024 - p * CGFloat(sprite.width)) / 2 + p / 2, y: (1024 - p * CGFloat(sprite.height)) / 2)
-        sprite.draw(pixelSize: p, origin: CGPoint(x: origin.x + p, y: origin.y + p)) { rect, color in
+        let m: CGFloat = 26
+        let origin = CGPoint(x: (1024 - m * CGFloat(sprite.width)) / 2, y: (1024 - m * CGFloat(sprite.height)) / 2 + m)
+        sprite.draw(pixelSize: m, origin: CGPoint(x: origin.x + m, y: origin.y + m)) { rect, color in
             guard !Sprites.isSparkle(color) else { return }
             ctx.setFillColor(rgb(0x0a0720, 0.45))
             ctx.fill(rect)
         }
-        sprite.draw(pixelSize: p, origin: origin) { rect, color in
+        sprite.draw(pixelSize: m, origin: origin) { rect, color in
             ctx.setFillColor(color)
             ctx.fill(rect.insetBy(dx: -0.3, dy: -0.3))
         }

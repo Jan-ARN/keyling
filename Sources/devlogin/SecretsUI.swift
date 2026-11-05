@@ -279,10 +279,9 @@ struct SecretHeader: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.accent.opacity(0.25)],
                                          startPoint: .top, endPoint: .bottom))
-                Image(systemName: unlocked ? "lock.open.fill" : "touchid")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
+                // Keyling itself: awake while unlocked, asleep while locked.
+                PixelSpriteView(sprite: unlocked ? Sprites.robotKey : Sprites.robotKeyAsleep, shadow: true)
+                    .padding(10)
             }
             .frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 3) {
