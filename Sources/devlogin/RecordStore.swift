@@ -12,8 +12,7 @@ protocol RecordStore {
 /// The login keychain. Every query is pinned to it, so a keychain someone prepends to the
 /// search list can't shadow a record with their own policy and binary.
 enum LoginKeychain {
-    static let path = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Keychains/login.keychain-db").path
+    static let path = Home.url.appendingPathComponent("Library/Keychains/login.keychain-db").path
 
     static func pinned(_ query: [String: Any]) throws -> [String: Any] {
         var keychain: SecKeychain?

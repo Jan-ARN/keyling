@@ -374,7 +374,7 @@ private struct ArgList {
 enum UsageLog {
     static func write(id: String, action: String) {
         let folder = DebugSeams.harness ? Support.folder
-            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DevLogin")
+            : Home.url.appendingPathComponent("Library/Logs/DevLogin")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let line = "\(ISO8601DateFormatter().string(from: Date()))  \(id)  \(PromptText.clean(action))  by: \(Callers.chain())\n"
         AppendLog.write(line, to: folder.appendingPathComponent("secrets.log").path)

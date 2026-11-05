@@ -54,7 +54,7 @@ enum DebugSeams {
 enum Support {
     static let folder: URL = {
         if let dir = DebugSeams.supportDir { return URL(fileURLWithPath: dir, isDirectory: true) }
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = Home.url
         #if DEBUG
         return home.appendingPathComponent("Library/Application Support/DevLogin-Debug", isDirectory: true)
         #else

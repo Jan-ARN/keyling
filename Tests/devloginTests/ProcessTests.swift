@@ -102,3 +102,24 @@ final class DebugUpstreamTests: XCTestCase {
     }
 }
 #endif
+
+final class HomeTests: XCTestCase {
+    func testHomeComesFromTheUserDatabase() {
+        XCTAssertEqual(Home.path, String(cString: getpwuid(getuid())!.pointee.pw_dir))
+        XCTAssertTrue(Home.temporary.path.hasPrefix("/var/folders/") || Home.temporary.path.hasPrefix("/private/var/folders/"))
+        XCTAssertEqual(LoginKeychain.path, Home.path + "/Library/Keychains/login.keychain-db")
+    }
+
+    /// `CFFIXED_USER_HOME`, `HOME` and `TMPDIR` are set by the caller; trusted paths must not follow them.
+    func testNoTrustedPathFollowsTheEnvironment() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/devlogin")
+        let files = try FileManager.default.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") && $0 != "AppUI.swift" }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            for banned in ["homeDirectoryForCurrentUser", "NSHomeDirectory(", "NSTemporaryDirectory(", "urls(for:"] {
+                XCTAssertFalse(text.contains(banned), "\(file) uses \(banned); use Home instead")
+            }
+        }
+    }
+}

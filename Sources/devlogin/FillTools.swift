@@ -10,7 +10,7 @@ enum FillTools {
 
     /// adb from Android Studio's SDK or Homebrew, in that order. Never from PATH.
     static var adbCandidates: [String] {
-        [NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb", "/opt/homebrew/bin/adb"]
+        [Home.path + "/Library/Android/sdk/platform-tools/adb", "/opt/homebrew/bin/adb"]
     }
 
     static func adb() throws -> String {
@@ -20,7 +20,7 @@ enum FillTools {
         return path
     }
 
-    static func environment(home: String = NSHomeDirectory()) -> [String: String] {
+    static func environment(home: String = Home.path) -> [String: String] {
         ["PATH": "/usr/bin:/bin", "HOME": home]
     }
 
@@ -114,7 +114,7 @@ enum WebFillChecks {
     static let firefoxRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"43AQ936H96\""
 
     static var statusFolder: URL {
-        URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("DevLogin", isDirectory: true)
+        Home.temporary.appendingPathComponent("DevLogin", isDirectory: true)
     }
 
     static func newStatusPath() throws -> URL {

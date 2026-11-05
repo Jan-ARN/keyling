@@ -184,7 +184,7 @@ private func add(_ args: Args) throws {
 
 /// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
 /// to clear the Mac clipboard only if it still holds our value.
-private let pasteboardStateURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+private let pasteboardStateURL = Home.caches
     .appendingPathComponent("devlogin/pasteboard-sha256")
 
 private func sha256(_ s: String) -> String { FillTools.sha256(s) }

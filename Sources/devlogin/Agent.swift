@@ -135,7 +135,7 @@ enum Agent {
         defer { posix_spawn_file_actions_destroy(&actions) }
         for fd in Int32(0)...2 { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0) }
         let argv: [UnsafeMutablePointer<CChar>?] = [strdup(executable), strdup(command), nil]
-        let envList = ["PATH=/usr/bin:/bin", "HOME=\(NSHomeDirectory())"] + DebugSeams.forwardedEnvironment
+        let envList = ["PATH=/usr/bin:/bin", "HOME=\(Home.path)"] + DebugSeams.forwardedEnvironment
         let env: [UnsafeMutablePointer<CChar>?] = envList.map { strdup($0) } + [nil]
         var pid: pid_t = 0
         let status = posix_spawn(&pid, executable, &actions, &attributes, argv, env)
