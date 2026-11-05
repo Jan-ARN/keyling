@@ -164,8 +164,11 @@ shadow a record.
   it starts and refuses `shutdown` while it runs; a restart picks it up again and notifies Jan.
   But same-user code can delete `cooldown-until` and kill the agent, and that reset is
   silent.
-- **A repin Jan approves for a swapped gh** gives that binary what `gh api` already allows.
-  The trust prompt shows the version and install time.
+- **A repin Jan approves for a swapped gh** gives that binary what `gh api` already allows, and
+  it then runs in Jan's terminal on every `gh`. The automatic "trust and unlock" prompt is only
+  offered for a Homebrew-shaped upgrade (`/opt/homebrew/Cellar/gh/<other version>/bin/gh`);
+  anything else needs an explicit `devlogin repin`, whose prompt shows the full path. The Cellar
+  is writable by Jan, so same-user malware can still stage a fake "upgrade" there.
 - **Agent memory.** While a window is open the agent holds the token. The hardened runtime (no
   `get-task-allow`) and Developer Mode staying off protect it. Root or a kernel exploit
   defeats it.

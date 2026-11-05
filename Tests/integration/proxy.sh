@@ -105,6 +105,33 @@ out=$(DEVLOGIN_DEBUG_SKIP_STATIC_PIN=1 "$BIN" exec fake -- once api.github.com /
 expect "re-signed binary: agent refuses by cdhash" "$out" '403'
 expect "…logged as cdhash" "$(tail -1 "$S/proxy.log")" 'cdhash'
 
+# A gh upgrade: the pinned path is a symlink into a stand-in Cellar, like /opt/homebrew/bin/gh.
+export DEVLOGIN_DEBUG_CELLAR=$T/Cellar
+mkdir -p "$T/Cellar/gh/1.0/bin" "$T/Cellar/gh/2.0/bin" "$T/link" "$T/elsewhere/Cellar/gh/3.0/bin"
+clang -O0 -o "$T/Cellar/gh/1.0/bin/gh" Tests/integration/fake_gh.c 2>/dev/null
+ln -s "$T/Cellar/gh/1.0/bin/gh" "$T/link/gh"
+echo REALFAKE | "$BIN" secret add up --exec "$T/link/gh" --env GH_TOKEN >/dev/null
+cp "$T/Cellar/gh/1.0/bin/gh" "$T/Cellar/gh/2.0/bin/gh"
+codesign -f -s - --identifier upgraded "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
+ln -sfn "$T/Cellar/gh/2.0/bin/gh" "$T/link/gh"
+trusted_before=$(grep -c Trusted "$S/notifications.log" 2>/dev/null)
+pids=()
+for i in 1 2 3 4 5 6; do "$BIN" exec up -- once api.github.com /user >"$T/par.$i" 2>&1 & pids+=($!); done
+wait "${pids[@]}"
+ok=$(cat "$T"/par.* | grep -c '^HTTP/1.1 200')
+[[ $ok -eq 6 ]] && pass "parallel calls after an upgrade all succeed" || fail "parallel calls after an upgrade all succeed" "$ok of 6: $(head -c 300 "$T/par.1")"
+trusted=$(( $(grep -c Trusted "$S/notifications.log") - trusted_before ))
+[[ $trusted -eq 1 ]] && pass "…with one trust-and-unlock prompt" || fail "…with one trust-and-unlock prompt" "$trusted"
+codesign -f -s - --identifier swapped "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
+out=$("$BIN" exec up -- once api.github.com /user 2>&1)
+expect "same version swapped in place: no automatic repin" "$out" 'not a Homebrew upgrade'
+cp "$T/Cellar/gh/1.0/bin/gh" "$T/elsewhere/Cellar/gh/3.0/bin/gh"
+codesign -f -s - --identifier elsewhere "$T/elsewhere/Cellar/gh/3.0/bin/gh" 2>/dev/null
+ln -sfn "$T/elsewhere/Cellar/gh/3.0/bin/gh" "$T/link/gh"
+out=$("$BIN" exec up -- once api.github.com /user 2>&1)
+expect "a Cellar folder elsewhere: no automatic repin" "$out" 'not a Homebrew upgrade'
+unset DEVLOGIN_DEBUG_CELLAR
+
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 

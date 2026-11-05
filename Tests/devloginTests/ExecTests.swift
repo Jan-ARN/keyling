@@ -102,3 +102,25 @@ final class ExecEnvTests: XCTestCase {
         XCTAssertThrowsError(try GhSetup.write(user: "evil\nhttp_unix_socket: /x", into: dir))
     }
 }
+
+final class RepinShapeTests: XCTestCase {
+    private let c = "/opt/homebrew/Cellar"
+
+    func testOnlyRealCellarPathsAreDescribedAsVersions() {
+        XCTAssertEqual(BrewReceipt.parse("\(c)/gh/2.98.0/bin/gh", cellar: c)?.version, "2.98.0")
+        for path in ["/Users/x/Cellar/gh/2.98.0/bin/gh", "/tmp/opt/homebrew/Cellar/gh/2.98.0/bin/gh",
+                     "\(c)/gh/2.98.0/libexec/gh", "\(c)/gh/2.98.0/bin/x/gh", "\(c)/gh/../bin/gh", "\(c)/gh//bin/gh",
+                     "\(c)x/gh/2.98.0/bin/gh"] {
+            XCTAssertNil(BrewReceipt.parse(path, cellar: c), path)
+        }
+    }
+
+    func testAutomaticRepinOnlyForAnUpgradeOfTheSameFormula() {
+        XCTAssertTrue(BrewReceipt.isUpgrade(from: "\(c)/gh/2.97.0/bin/gh", to: "\(c)/gh/2.98.0/bin/gh", cellar: c))
+        XCTAssertFalse(BrewReceipt.isUpgrade(from: "\(c)/gh/2.97.0/bin/gh", to: "\(c)/gh/2.97.0/bin/gh", cellar: c), "same version: swapped in place")
+        XCTAssertFalse(BrewReceipt.isUpgrade(from: "\(c)/gh/2.97.0/bin/gh", to: "/Users/x/Cellar/gh/2.98.0/bin/gh", cellar: c))
+        XCTAssertFalse(BrewReceipt.isUpgrade(from: "\(c)/gh/2.97.0/bin/gh", to: "\(c)/evil/1.0/bin/gh", cellar: c))
+        XCTAssertFalse(BrewReceipt.isUpgrade(from: "\(c)/gh/2.97.0/bin/gh", to: "\(c)/gh/2.98.0/bin/sh", cellar: c))
+        XCTAssertFalse(BrewReceipt.isUpgrade(from: "/usr/local/bin/gh", to: "\(c)/gh/2.98.0/bin/gh", cellar: c))
+    }
+}

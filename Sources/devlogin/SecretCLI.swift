@@ -139,7 +139,10 @@ enum SecretCLI {
         case .refuse(let why):
             throw CLIError(why)
         case .noSession:
-            replace(with: policy.binary, args: args, env: ExecEnv.gh(base, capability: nil, stdinIsTTY: isatty(0) == 1))
+            // No token is involved, so run what the path points at now: after `brew upgrade gh`
+            // the pinned Cellar folder is gone until the next networked call repins.
+            let program = (try? Secrets.resolvedPath(policy.requestedPath)) ?? policy.binary
+            replace(with: program, args: args, env: ExecEnv.gh(base, capability: nil, stdinIsTTY: isatty(0) == 1))
         case .session:
             break
         }
@@ -209,19 +212,43 @@ enum SecretCLI {
     }
 
     /// After a gh upgrade: background callers fail quietly; interactive ones get one combined
-    /// "trust and unlock" prompt that names the new version.
+    /// "trust and unlock" prompt that names the new version. Only a change that looks like a
+    /// Homebrew upgrade (same formula, other version, both in the Cellar) is offered this way;
+    /// anything else needs an explicit `devlogin repin` that shows the full path.
     private static func repinOrRefuse(_ id: String) throws -> (SecretRecord, SecretPolicy) {
         if noPrompt { throw CLIError("\(id) changed, run `devlogin repin \(id)`") }
-        _ = try repinAndUnlock(id, program: nil)
+        let before = try Secrets.load(id).decodedPolicy()
+        let now = try Secrets.resolvedPath(before.requestedPath)
+        guard BrewReceipt.isUpgrade(from: before.binary, to: now) else {
+            throw CLIError("\(before.requestedPath) now runs \(now), which is not a Homebrew upgrade of \(before.binary). "
+                + "If you trust it, run `devlogin repin \(id)` in a terminal yourself.")
+        }
+        _ = try repinAndUnlock(id, program: nil, automatic: true)
         let record = try Secrets.load(id)
         return (record, try record.decodedPolicy())
     }
 
-    private static func repinAndUnlock(_ id: String, program: String?) throws -> SecretPolicy {
+    /// Another caller's repin already trusted what is installed now and opened the window.
+    private static func repinDone(_ id: String) -> SecretPolicy? {
+        guard let record = try? Secrets.load(id), let policy = try? record.decodedPolicy(),
+              pinHolds(policy), Agent.isOpen(id, digest: record.digest) else { return nil }
+        return policy
+    }
+
+    private static func repinAndUnlock(_ id: String, program: String?, automatic: Bool = false) throws -> SecretPolicy {
         let before = try Secrets.load(id).decodedPolicy()
         let path = try Secrets.resolvedPath(program ?? before.requestedPath)
         let installed = BrewReceipt.describe(path)
-        try admitPrompt(id)
+        // Parallel gh calls after an upgrade share the first caller's prompt.
+        let satisfied = { automatic && repinDone(id) != nil }
+        do { try admitPrompt(id, satisfied: satisfied) } catch is AlreadyOpen {
+            if let policy = repinDone(id) { return policy }
+            throw CLIError("\(id): another caller's repin did not finish; try again")
+        }
+        if satisfied(), let policy = repinDone(id) {
+            Agent.promptEnd(id, approved: true)
+            return policy
+        }
         let result: (SecretPolicy, SecretRecord, String)
         do {
             result = try SecretOps.repin(id, program: program, reason: { p in
@@ -337,13 +364,37 @@ enum Capability {
 }
 
 /// "gh 2.98.0, installed 2026-11-05 09:12" from Homebrew's Cellar path and receipt. Shown in the
-/// trust prompt for information only; the pin is the cdhash.
+/// trust prompt for information only; the pin is the cdhash. Only for real paths directly in
+/// Homebrew's Cellar: a `Cellar` folder anywhere else gets the full path instead. (The Cellar is
+/// writable by Jan, so this narrows the fake-upgrade prompt; it doesn't rule it out.)
 enum BrewReceipt {
+    static var cellar: String {
+        #if DEBUG
+        // Resolved like the pinned binary is (Foundation turns /private/tmp into /tmp).
+        if let override = DebugSeams.cellar { return URL(fileURLWithPath: override).resolvingSymlinksInPath().path }
+        #endif
+        return "/opt/homebrew/Cellar"
+    }
+
+    /// (formula, version) for `<cellar>/<formula>/<version>/bin/<name>`.
+    static func parse(_ binary: String, cellar: String = cellar) -> (name: String, version: String)? {
+        guard binary.hasPrefix(cellar + "/") else { return nil }
+        let rest = binary.dropFirst(cellar.count + 1).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let plain = { (s: String) in !s.isEmpty && s != "." && s != ".." }
+        guard rest.count == 4, rest[2] == "bin", rest.allSatisfy(plain) else { return nil }
+        return (rest[0], rest[1])
+    }
+
+    /// The pinned binary moved the way `brew upgrade` moves it: same formula, another version.
+    static func isUpgrade(from old: String, to new: String, cellar: String = cellar) -> Bool {
+        guard let a = parse(old, cellar: cellar), let b = parse(new, cellar: cellar) else { return false }
+        return a.name == b.name && a.version != b.version
+            && URL(fileURLWithPath: old).lastPathComponent == URL(fileURLWithPath: new).lastPathComponent
+    }
+
     static func describe(_ binary: String) -> String? {
-        let parts = binary.split(separator: "/").map(String.init)
-        guard let cellar = parts.firstIndex(of: "Cellar"), cellar + 2 < parts.count else { return nil }
-        let (name, version) = (parts[cellar + 1], parts[cellar + 2])
-        let receipt = "/" + parts[...(cellar + 2)].joined(separator: "/") + "/INSTALL_RECEIPT.json"
+        guard let (name, version) = parse(binary) else { return nil }
+        let receipt = "\(cellar)/\(name)/\(version)/INSTALL_RECEIPT.json"
         let installed = (try? FileManager.default.attributesOfItem(atPath: receipt)[.modificationDate] as? Date)
             ?? (try? FileManager.default.attributesOfItem(atPath: binary)[.modificationDate] as? Date)
         let f = DateFormatter()

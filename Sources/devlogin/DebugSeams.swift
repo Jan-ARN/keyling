@@ -12,6 +12,8 @@ enum DebugSeams {
     static let promptApproves = env["DEVLOGIN_DEBUG_PROMPT"] != "deny"
     /// Skips the CLI's static cdhash check, so the agent's own check can be tested.
     static let skipStaticPin = env["DEVLOGIN_DEBUG_SKIP_STATIC_PIN"] == "1"
+    /// Stands in for /opt/homebrew/Cellar, so the harness can fake a gh upgrade.
+    static let cellar: String? = env["DEVLOGIN_DEBUG_CELLAR"]
     static var harness: Bool { fakeToken != nil }
 
     /// Plain HTTP upstream that every proxied host is sent to (DEVLOGIN_DEBUG_UPSTREAM, e.g.
