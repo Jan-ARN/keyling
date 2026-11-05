@@ -17,7 +17,7 @@ usage:
                again, tap Paste, then run `devlogin clear`.
   devlogin clear [--device <udid>]
       Wipe the simulator pasteboard (and the Mac clipboard if it still holds the value).
-  devlogin add <id> --email <email> [--name N] [--env dev|staging|prod|other] [--role R]
+  devlogin add <id> --email <email> [--name N] [--env dev|prod] [--role R]
                [--description D] [--server S] [--platform both|web|mobile] [--no-agent]
       Password is read from stdin.
   devlogin remove <id>
@@ -166,7 +166,7 @@ private func add(_ args: Args) throws {
     var meta = AccountMeta()
     meta.email = email
     if let env = args.options["env"] {
-        guard let e = AccountEnvironment(rawValue: env) else { throw CLIError("unknown env '\(env)'") }
+        guard let e = AccountEnvironment(rawValue: env) else { throw CLIError("unknown env '\(env)' (use dev or prod)") }
         meta.environment = e
     }
     meta.role = args.options["role"] ?? ""

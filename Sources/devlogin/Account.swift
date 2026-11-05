@@ -1,7 +1,9 @@
 import Foundation
 
+/// Where a login lives: Dev or Prod. Older builds also offered "staging" and "other"; those
+/// still decode (see AccountMeta.legacyEnvironment) but can no longer be chosen.
 enum AccountEnvironment: String, Codable, CaseIterable, Identifiable {
-    case dev, staging, prod, other
+    case dev, prod
     var id: String { rawValue }
 }
 
@@ -31,24 +33,46 @@ enum LoginPlatform: String, Codable, CaseIterable, Identifiable {
 /// generic attribute, so listing accounts never touches the secret.
 struct AccountMeta: Codable, Equatable {
     var email = ""
-    var environment: AccountEnvironment = .dev
+    /// Choosing an environment drops a legacy value, so it is only kept until Jan edits it.
+    var environment: AccountEnvironment = .dev { didSet { legacyEnvironment = nil } }
+    /// A stored "staging", "other" (or anything else unknown) from an older build. Shown and used
+    /// as Dev, and written back unchanged on save until Jan picks Dev or Prod, so nothing is lost.
+    private(set) var legacyEnvironment: String?
     var role = ""
     var description = ""
     var server = ""
     var platform: LoginPlatform = .both
     var agentAllowed = true
 
+    private enum CodingKeys: String, CodingKey {
+        case email, environment, role, description, server, platform, agentAllowed
+    }
+
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         email = try c.decodeIfPresent(String.self, forKey: .email) ?? ""
-        environment = try c.decodeIfPresent(AccountEnvironment.self, forKey: .environment) ?? .other
+        let rawEnvironment = try c.decodeIfPresent(String.self, forKey: .environment)
+        environment = rawEnvironment.flatMap(AccountEnvironment.init(rawValue:)) ?? .dev
+        // Observers don't run in a type's own init, so this survives the assignment above.
+        legacyEnvironment = rawEnvironment.flatMap { AccountEnvironment(rawValue: $0) == nil ? $0 : nil }
         role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         server = try c.decodeIfPresent(String.self, forKey: .server) ?? ""
         platform = try c.decodeIfPresent(LoginPlatform.self, forKey: .platform) ?? .both
         agentAllowed = try c.decodeIfPresent(Bool.self, forKey: .agentAllowed) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(email, forKey: .email)
+        try c.encode(legacyEnvironment ?? environment.rawValue, forKey: .environment)
+        try c.encode(role, forKey: .role)
+        try c.encode(description, forKey: .description)
+        try c.encode(server, forKey: .server)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(agentAllowed, forKey: .agentAllowed)
     }
 }
 

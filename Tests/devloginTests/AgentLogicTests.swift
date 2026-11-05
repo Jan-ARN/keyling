@@ -253,3 +253,38 @@ final class CooldownPersistenceTests: XCTestCase {
         XCTAssertEqual(fresh.begin("gh"), .go)
     }
 }
+
+final class AccountEnvironmentTests: XCTestCase {
+    private func decode(_ json: String) throws -> AccountMeta {
+        try JSONDecoder().decode(AccountMeta.self, from: Data(json.utf8))
+    }
+
+    func testOnlyDevAndProdAreOffered() {
+        XCTAssertEqual(AccountEnvironment.allCases, [.dev, .prod])
+        XCTAssertNil(AccountEnvironment(rawValue: "staging"))
+    }
+
+    func testLegacyValuesShowAsDevAndSurviveASave() throws {
+        for legacy in ["staging", "other", "qa"] {
+            var meta = try decode(#"{"email":"a@example.com","environment":"\#(legacy)","role":"owner"}"#)
+            XCTAssertEqual(meta.environment, .dev)
+            meta.role = "admin"
+            let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(meta)) as! [String: Any]
+            XCTAssertEqual(again["environment"] as? String, legacy)
+            XCTAssertEqual(again["role"] as? String, "admin")
+        }
+    }
+
+    func testPickingAnEnvironmentReplacesTheLegacyValue() throws {
+        var meta = try decode(#"{"environment":"staging"}"#)
+        meta.environment = .dev
+        let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(meta)) as! [String: Any]
+        XCTAssertEqual(again["environment"] as? String, "dev")
+    }
+
+    func testMissingEnvironmentIsDevAndCurrentValuesRoundTrip() throws {
+        XCTAssertEqual(try decode("{}").environment, .dev)
+        let prod = try decode(#"{"environment":"prod","agentAllowed":false}"#)
+        XCTAssertEqual(try decode(String(decoding: JSONEncoder().encode(prod), as: UTF8.self)), prod)
+    }
+}

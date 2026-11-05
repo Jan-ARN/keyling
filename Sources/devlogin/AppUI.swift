@@ -54,18 +54,14 @@ extension AccountEnvironment {
     var tint: Color {
         switch self {
         case .dev: .green
-        case .staging: .orange
         case .prod: .red
-        case .other: .gray
         }
     }
 
     var label: String {
         switch self {
         case .dev: "Dev"
-        case .staging: "Staging"
         case .prod: "Prod"
-        case .other: "Other"
         }
     }
 }
