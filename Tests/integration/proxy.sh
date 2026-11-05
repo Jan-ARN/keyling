@@ -8,8 +8,10 @@ cd "$(dirname "$0")/../.."
 
 GH_REAL=${GH_REAL:-/opt/homebrew/Cellar/gh/2.97.0/bin/gh}
 swift build >/dev/null || exit 1
-BIN=$PWD/.build/debug/keyling
 T=$(mktemp -d "${DEVLOGIN_IT_TMP:-/tmp}/dlit.XXXX")
+# A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
+cp .build/debug/keyling "$T/keyling"
+BIN=$T/keyling
 S=$T/s
 mkdir -p "$S" "$T/bin"
 chmod 700 "$S"
@@ -139,6 +141,28 @@ ln -sfn "$T/elsewhere/Cellar/gh/3.0/bin/gh" "$T/link/gh"
 out=$("$BIN" exec up -- once api.github.com /user 2>&1)
 expect "a Cellar folder elsewhere: no automatic repin" "$out" 'not a Homebrew upgrade'
 unset DEVLOGIN_DEBUG_CELLAR
+
+# PostHog: curl stands in for my-bot, with the capability from its environment.
+PHKEY=phx_REALFAKEposthog000000000000
+echo "$PHKEY" | "$BIN" secret add posthog --profile posthog --exec /usr/bin/curl --projects 1001,1002 >/dev/null \
+    || fail "posthog secret add"
+ph() { # method, path, [body], [host]
+    "$BIN" exec posthog -- -s -o /dev/null -w '%{http_code}' --unix-socket "$S/posthog.sock" -X "$1" \
+        --variable %KEYLING_POSTHOG --expand-header 'Authorization: Bearer {{KEYLING_POSTHOG}}' \
+        -H 'Content-Type: application/json' ${3:+--data "$3"} "http://${4:-localhost}$2" 2>&1
+}
+expect "posthog: tickets read" "$(ph GET /api/projects/1001/conversations/tickets/)" '^200$'
+expect "…upstream got the real key as Bearer" "$(tail -1 "$T/upstream.log")" "\"Authorization\": \"Bearer $PHKEY\""
+expect "…and the record's host" "$(tail -1 "$T/upstream.log")" '"Host": "eu.posthog.com"'
+expect "posthog: HogQL query" "$(ph POST /api/projects/1001/query/ '{"query":{"kind":"HogQLQuery","query":"SELECT 1"}}')" '^200$'
+expect "posthog: second project query" "$(ph POST /api/projects/1002/query/ '{"query":{"kind":"HogQLQuery","query":"SELECT 1"}}')" '^200$'
+expect "posthog: other query kinds refused" "$(ph POST /api/projects/1001/query/ '{"query":{"kind":"EventsQuery"}}')" '^403$'
+expect "posthog: other project refused" "$(ph GET /api/projects/1/conversations/tickets/)" '^403$'
+expect "posthog: recordings refused" "$(ph GET /api/projects/1001/session_recordings/)" '^403$'
+expect "posthog: a Host that is not loopback refused" "$(ph GET /api/projects/1001/conversations/tickets/ '' us.posthog.com)" '^400$'
+out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer dlcap_x" http://localhost/api/projects/1001/conversations/tickets/ 2>&1)
+expect "posthog: curl outside a session refused" "$out" 'no posthog session'
+if grep -q "$PHKEY" "$S/proxy.log"; then fail "posthog key absent from proxy.log"; else pass "posthog key absent from proxy.log"; fi
 
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
