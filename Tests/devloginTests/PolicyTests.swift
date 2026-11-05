@@ -1,0 +1,145 @@
+import XCTest
+@testable import devlogin
+
+final class PolicyTests: XCTestCase {
+    private let gh = ProxyProfile.github
+
+    private func check(_ method: String, _ path: String, host: String = "api.github.com", body: String = "",
+                       caller: CallerClass = .human, extra: [RoutePattern] = []) -> PolicyDecision {
+        let r = ProxyRequest(method: method, host: host, path: path, body: Array(body.utf8))
+        return gh.check(r, caller: caller, extraAllow: extra)
+    }
+
+    private func graphql(_ query: String, caller: CallerClass = .human) -> PolicyDecision {
+        let body = try! JSONSerialization.data(withJSONObject: ["query": query])
+        return check("POST", "/graphql", body: String(decoding: body, as: UTF8.self), caller: caller)
+    }
+
+    private func isDenied(_ d: PolicyDecision) -> Bool {
+        if case .deny = d { return true }
+        return false
+    }
+
+    func testReadsPass() {
+        XCTAssertEqual(check("GET", "/user"), .allow(rule: "read"))
+        XCTAssertEqual(check("GET", "/repos/acme/web-app/pulls"), .allow(rule: "read"))
+        XCTAssertEqual(check("HEAD", "/repos/a/b"), .allow(rule: "read"))
+    }
+
+    func testUnknownHostAndPassHosts() {
+        XCTAssertEqual(check("GET", "/user", host: "evil.example.com"), .unknownHost)
+        XCTAssertEqual(check("GET", "/x", host: "codeload.github.com"), .allow(rule: "pass-host"))
+        XCTAssertTrue(isDenied(check("POST", "/x", host: "objects.githubusercontent.com")))
+    }
+
+    func testHardDenyIncludingMixedCaseAndAlias() {
+        let cases: [(String, String)] = [
+            ("GET", "/authorizations"), ("POST", "/authorizations"), ("GET", "/Applications/x/token"),
+            ("GET", "/repos/a/b/hooks"), ("GET", "/REPOS/A/B/HOOKS/1/config"), ("GET", "/repos/a/b/keys"),
+            ("POST", "/repos/a/b/actions/runners/registration-token"), ("POST", "/orgs/x/actions/runners/registration-token"),
+            ("POST", "/repositories/123/contents/x"), ("GET", "/repositories/9/hooks"), ("POST", "/user/keys"),
+        ]
+        for (m, p) in cases {
+            XCTAssertTrue(isDenied(check(m, p)), "\(m) \(p)")
+            if case .deny(let rule, _) = check(m, p) { XCTAssertTrue(rule.hasPrefix("hard-deny"), "\(m) \(p) \(rule)") }
+        }
+    }
+
+    func testWormWritesAreRefused() {
+        let cases: [(String, String)] = [
+            ("POST", "/user/repos"), ("POST", "/orgs/x/repos"), ("PATCH", "/repos/a/b"), ("DELETE", "/repos/a/b"),
+            ("POST", "/repos/a/b/actions/runners/registration-token"), ("PUT", "/repos/a/b/contents/.github/workflows/x.yml"),
+            ("PATCH", "/repos/a/b/git/refs/heads/main"), ("POST", "/repos/a/b/git/refs"), ("POST", "/gists"),
+            ("POST", "/repos/a/b/forks"), ("PUT", "/repos/a/b/collaborators/evil"), ("POST", "/repos/a/b/dispatches"),
+            ("PUT", "/repos/a/b/actions/secrets/X"), ("POST", "/repos/a/b/hooks"), ("POST", "/user/codespaces"),
+        ]
+        for (m, p) in cases {
+            XCTAssertTrue(isDenied(check(m, p)), "\(m) \(p)")
+        }
+    }
+
+    func testExtraAllowCannotOpenHardDeny() throws {
+        let extra = [try RoutePattern.parseExtra("PUT /repos/*/*/contents/*")]
+        XCTAssertTrue(isDenied(check("PUT", "/repos/a/b/contents/x", extra: extra)))
+        let notes = [try RoutePattern.parseExtra("POST /repos/*/*/notes")]
+        XCTAssertEqual(check("POST", "/repos/a/b/notes", extra: notes), .allow(rule: "extra-allow"))
+        XCTAssertThrowsError(try RoutePattern.parseExtra("GET /x"))
+        XCTAssertThrowsError(try RoutePattern.parseExtra("POST /repos/**"))
+        XCTAssertThrowsError(try RoutePattern.parseExtra("POST repos/x"))
+    }
+
+    func testAllowedWritesAreMatchedCaseInsensitively() {
+        XCTAssertEqual(check("POST", "/repos/acme/Web-App/issues"), .allow(rule: "issue-create"))
+        XCTAssertEqual(check("PATCH", "/repos/a/b/issues/12"), .allow(rule: "issue-update"))
+        XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/comments/4/replies"), .allow(rule: "pr-review-reply"))
+        XCTAssertEqual(check("POST", "/repos/a/b/actions/runs/99/rerun-failed-jobs"), .allow(rule: "run-rerun-failed"))
+        XCTAssertTrue(isDenied(check("PATCH", "/repos/a/b/issues/abc")))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/notes")))
+    }
+
+    func testStepUpAndClaudeReleases() {
+        XCTAssertEqual(check("PUT", "/repos/a/b/pulls/1/merge"), .stepUp(rule: "pr-merge"))
+        XCTAssertEqual(check("PUT", "/repos/a/b/pulls/1/merge", caller: .claudeCode), .stepUp(rule: "pr-merge"))
+        XCTAssertEqual(check("POST", "/repos/a/b/actions/workflows/ci.yml/dispatches"), .stepUp(rule: "workflow-dispatch"))
+        XCTAssertEqual(check("POST", "/repos/a/b/releases"), .stepUp(rule: "release-create"))
+        XCTAssertEqual(check("POST", "/repos/a/b/releases/5/assets", host: "uploads.github.com"), .stepUp(rule: "release-upload"))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/releases", caller: .claudeCode)))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/releases/5/assets", host: "uploads.github.com", caller: .claudeCode)))
+        XCTAssertTrue(isDenied(check("POST", "/repos/a/b/issues", host: "uploads.github.com")))
+    }
+
+    func testGraphQLReadsAndAllowedMutations() {
+        XCTAssertEqual(graphql("{ viewer { login } }"), .allow(rule: "graphql-read"))
+        XCTAssertEqual(graphql("query Q($n: Int = 3) { repository(owner: \"a\", name: \"b\") { issues(first: $n) { nodes { id } } } }"),
+                       .allow(rule: "graphql-read"))
+        XCTAssertEqual(graphql("mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { url } } }"),
+                       .allow(rule: "graphql-mutation"))
+        XCTAssertEqual(graphql("mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }"),
+                       .stepUp(rule: "graphql:mergePullRequest"))
+    }
+
+    func testGraphQLLexerReadsTrickyButHarmlessDocuments() throws {
+        let q = "mutation M { a: createIssue(input: {title: \"# \\\" } \", body: \"\"\"x \\\"\"\" }\"\"\", n: -1.5e3, l: [1, $v]}) @skip(if: false) { issue { id } } # mutation { updateRef }\n ...F } fragment F on Mutation { addComment(input: {}) { clientMutationId } }"
+        XCTAssertEqual(try GraphQLScan.scan(q).mutationFields, ["createIssue", "addComment"])
+        XCTAssertEqual(graphql(q), .allow(rule: "graphql-mutation"))
+    }
+
+    func testGraphQLRefusesDangerousMutationsEveryWay() {
+        for name in ["createCommitOnBranch", "updateRef", "updateRefs", "updateBranchProtectionRule", "transferRepository",
+                     "updateRepository", "createLinkedBranch", "deleteIssue", "transferIssue", "archiveRepository", "createRepository"] {
+            let tricks = [
+                "mutation { \(name)(input: {}) { clientMutationId } }",
+                "mutation { createIssue: \(name)(input: {}) { clientMutationId } }",
+                "mutation { ...F } fragment F on Mutation { \(name)(input: {}) { clientMutationId } }",
+                "mutation { ... on Mutation { \(name)(input: {}) { clientMutationId } } }",
+                "mutation { ... { x: \(name)(input: {}) { clientMutationId } } }",
+                "query A { viewer { login } } mutation B { \(name)(input: {}) { clientMutationId } }",
+                "mutation { createIssue(input: {title: \"# \\\" } \"}) { issue { id } } # }\n \(name)(input: {}) { clientMutationId } }",
+                "mutation { createIssue(input: {body: \"\"\"} \\\"\"\" }\"\"\"}) { issue { id } } \(name)(input: {}) { clientMutationId } }",
+                "mutation { ...A } fragment A on Mutation { ...B } fragment B on Mutation { ...A \(name)(input: {}) { clientMutationId } }",
+            ]
+            for q in tricks {
+                XCTAssertTrue(isDenied(graphql(q)), q)
+            }
+        }
+    }
+
+    func testGraphQLRefusesUnreadableBodies() {
+        let bodies = ["[{\"query\":\"{ viewer { login } }\"}]", "{\"query\": 1}", "not json", "{\"query\":\"{ viewer \"}",
+                      "{\"query\":\"subscription { x }\"}", "{\"query\":\"{ a }\",\"extensions\":{}}",
+                      "{\"query\":\"type Mutation { a: Int }\"}", "{\"query\":\"{ a }\",\"variables\":[]}", "{\"query\":\"\"}"]
+        for b in bodies {
+            XCTAssertTrue(isDenied(check("POST", "/graphql", body: b)), b)
+        }
+        XCTAssertTrue(isDenied(check("GET", "/graphql")))
+    }
+
+    func testCanonicalGraphQLDropsDuplicateKeys() throws {
+        let body = Array("{\"query\":\"mutation { createCommitOnBranch(input: {}) { clientMutationId } }\",\"query\":\"{ viewer { login } }\"}".utf8)
+        let canonical = try GitHubPolicy.canonicalGraphQL(body)
+        let object = try JSONSerialization.jsonObject(with: Data(canonical)) as! [String: Any]
+        XCTAssertEqual(object.count, 1)
+        let r = ProxyRequest(method: "POST", host: "api.github.com", path: "/graphql", body: canonical)
+        XCTAssertEqual(gh.check(r, caller: .human), GitHubPolicy.graphql(canonical))
+    }
+}

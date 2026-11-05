@@ -1,0 +1,166 @@
+import Foundation
+
+/// What gh may do through the proxy: reads are open, writes only on an allowlist, a few
+/// high-impact writes need Touch ID, and some endpoints are never reachable at all.
+enum GitHubPolicy {
+    static let graphqlBodyCap = 1 << 20
+    static let restBodyCap = 10 << 20
+
+    /// Never allowed, not even by an extra rule: credential-issuing endpoints, and the writes a
+    /// worm uses to spread or persist (new repos, pushed contents and refs, workflows, members).
+    static let hardDeny: [RoutePattern] = [
+        "* /authorizations/**", "* /applications/**", "* /admin/**", "* /enterprises/**",
+        "* /repos/*/*/actions/runners/**", "* /orgs/*/actions/runners/**", "* /orgs/*/actions/runner-groups/**",
+        "* /repos/*/*/hooks/**", "* /orgs/*/hooks/**", "* /repos/*/*/keys/**",
+        "POST|PUT|PATCH|DELETE /user/keys/**", "POST|PUT|PATCH|DELETE /user/gpg_keys/**",
+        "POST|PUT|PATCH|DELETE /user/ssh_signing_keys/**", "POST|PUT|PATCH|DELETE /user/emails/**",
+        "POST|PUT|PATCH|DELETE /user/repos/**", "POST|PUT|PATCH|DELETE /orgs/*/repos/**",
+        "PATCH|DELETE /repos/*/*", "POST|PUT|PATCH|DELETE /repos/*/*/transfer/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/forks/**", "POST|PUT|PATCH|DELETE /repos/*/*/generate/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/contents/**", "POST|PUT|PATCH|DELETE /repos/*/*/git/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/merges/**", "POST|PUT|PATCH|DELETE /repos/*/*/branches/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/rulesets/**", "POST|PUT|PATCH|DELETE /repos/*/*/dispatches/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/actions/permissions/**", "POST|PUT|PATCH|DELETE /repos/*/*/actions/secrets/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/actions/variables/**", "POST|PUT|PATCH|DELETE /repos/*/*/environments/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/actions/workflows/*/enable/**",
+        "POST|PUT|PATCH|DELETE /orgs/*/actions/**", "POST|PUT|PATCH|DELETE /repos/*/*/collaborators/**",
+        "POST|PUT|PATCH|DELETE /orgs/*/members/**", "POST|PUT|PATCH|DELETE /orgs/*/memberships/**",
+        "POST|PUT|PATCH|DELETE /orgs/*/invitations/**", "POST|PUT|PATCH|DELETE /gists/**",
+        "POST|PUT|PATCH|DELETE /repos/*/*/pages/**", "POST|PUT|PATCH|DELETE /repos/*/*/codespaces/**",
+        "POST|PUT|PATCH|DELETE /user/codespaces/**", "POST|PUT|PATCH|DELETE /repos/*/*/import/**",
+    ].map(RoutePattern.init)
+
+    /// Writes gh's everyday issue, PR, label and Actions commands need.
+    static let writeAllow: [(name: String, pattern: RoutePattern)] = [
+        ("issue-create", "POST /repos/*/*/issues"),
+        ("issue-update", "PATCH /repos/*/*/issues/{n}"),
+        ("issue-comment", "POST /repos/*/*/issues/{n}/comments"),
+        ("issue-comment-edit", "PATCH|DELETE /repos/*/*/issues/comments/{n}"),
+        ("issue-labels", "POST|PUT|DELETE /repos/*/*/issues/{n}/labels"),
+        ("issue-label-remove", "DELETE /repos/*/*/issues/{n}/labels/*"),
+        ("issue-assignees", "POST|DELETE /repos/*/*/issues/{n}/assignees"),
+        ("pr-create", "POST /repos/*/*/pulls"),
+        ("pr-update", "PATCH /repos/*/*/pulls/{n}"),
+        ("pr-review", "POST /repos/*/*/pulls/{n}/reviews"),
+        ("pr-review-edit", "PUT|DELETE /repos/*/*/pulls/{n}/reviews/{n}"),
+        ("pr-review-event", "POST /repos/*/*/pulls/{n}/reviews/{n}/events"),
+        ("pr-review-comment", "POST /repos/*/*/pulls/{n}/comments"),
+        ("pr-review-reply", "POST /repos/*/*/pulls/{n}/comments/{n}/replies"),
+        ("pr-review-comment-edit", "PATCH|DELETE /repos/*/*/pulls/comments/{n}"),
+        ("pr-reviewers", "POST|DELETE /repos/*/*/pulls/{n}/requested_reviewers"),
+        ("pr-update-branch", "PUT /repos/*/*/pulls/{n}/update-branch"),
+        ("reaction-issue", "POST /repos/*/*/issues/{n}/reactions"),
+        ("reaction-issue-comment", "POST /repos/*/*/issues/comments/{n}/reactions"),
+        ("reaction-pr-comment", "POST /repos/*/*/pulls/comments/{n}/reactions"),
+        ("reaction-remove", "DELETE /repos/*/*/issues/{n}/reactions/{n}"),
+        ("reaction-remove-comment", "DELETE /repos/*/*/issues/comments/{n}/reactions/{n}"),
+        ("reaction-remove-pr-comment", "DELETE /repos/*/*/pulls/comments/{n}/reactions/{n}"),
+        ("label-create", "POST /repos/*/*/labels"),
+        ("label-update", "PATCH /repos/*/*/labels/*"),
+        ("run-rerun", "POST /repos/*/*/actions/runs/{n}/rerun"),
+        ("run-rerun-failed", "POST /repos/*/*/actions/runs/{n}/rerun-failed-jobs"),
+        ("run-cancel", "POST /repos/*/*/actions/runs/{n}/cancel"),
+        ("job-rerun", "POST /repos/*/*/actions/jobs/{n}/rerun"),
+    ].map { ($0.0, RoutePattern($0.1)) }
+
+    /// Allowed after Touch ID. `release` rules are refused outright for Claude Code.
+    static let stepUp: [(name: String, pattern: RoutePattern, host: String)] = [
+        ("pr-merge", RoutePattern("PUT /repos/*/*/pulls/{n}/merge"), "api.github.com"),
+        ("workflow-dispatch", RoutePattern("POST /repos/*/*/actions/workflows/*/dispatches"), "api.github.com"),
+        ("release-create", RoutePattern("POST /repos/*/*/releases"), "api.github.com"),
+        ("release-update", RoutePattern("PATCH /repos/*/*/releases/{n}"), "api.github.com"),
+        ("release-upload", RoutePattern("POST /repos/*/*/releases/{n}/assets"), "uploads.github.com"),
+    ]
+
+    /// Mutations gh 2.97 sends for the issue and PR commands above (read from its binary).
+    static let graphqlAllow: Set<String> = [
+        "createIssue", "updateIssue", "closeIssue", "reopenIssue", "addComment", "updateIssueComment",
+        "deleteIssueComment", "createPullRequest", "updatePullRequest", "closePullRequest", "reopenPullRequest",
+        "markPullRequestReadyForReview", "convertPullRequestToDraft", "addPullRequestReview", "requestReviews",
+        "requestReviewsByLogin", "addLabelsToLabelable", "removeLabelsFromLabelable", "replaceActorsForAssignable",
+        "updatePullRequestBranch", "disablePullRequestAutoMerge", "__typename",
+    ]
+    static let graphqlStepUp: Set<String> = ["mergePullRequest", "enablePullRequestAutoMerge"]
+
+    /// `/repositories/{id}/…` is GitHub's alias for `/repos/{owner}/{repo}/…`; rules see both alike.
+    static func segments(_ path: String) -> [String] {
+        var s = RoutePattern.split(path.lowercased())
+        if s.count >= 2, s[0] == "repositories", s[1].allSatisfy(\.isASCIIDigitCharacter) {
+            s = ["repos", s[1], "_"] + s.dropFirst(2)
+        }
+        return s
+    }
+
+    static func decide(_ r: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern]) -> PolicyDecision {
+        let segs = segments(r.path)
+        if let hit = hardDeny.first(where: { $0.matches(method: r.method, segments: segs) }) {
+            return .deny(rule: "hard-deny:/" + hit.segments.joined(separator: "/"),
+                         message: "blocked by DevLogin: \(r.method) \(r.path) is never allowed")
+        }
+        if r.host == "api.github.com", segs == ["graphql"] {
+            return r.method == "POST" ? graphql(r.body) : .deny(rule: "graphql-get", message: "blocked by DevLogin: GraphQL over GET")
+        }
+        if ["GET", "HEAD"].contains(r.method) {
+            return r.host == "api.github.com" ? .allow(rule: "read") : .deny(rule: "upload-read", message: "blocked by DevLogin")
+        }
+        let writeDenied = PolicyDecision.deny(rule: "write-not-allowed",
+                                              message: "blocked by DevLogin: write \(r.method) \(r.path) not allowed")
+        if let rule = stepUp.first(where: { $0.host == r.host && $0.pattern.matches(method: r.method, segments: segs) }) {
+            if caller == .claudeCode, rule.name.hasPrefix("release") {
+                return .deny(rule: "\(rule.name):claude-code", message: "blocked by DevLogin: releases are not for agents")
+            }
+            return .stepUp(rule: rule.name)
+        }
+        guard r.host == "api.github.com" else { return writeDenied }
+        if let rule = writeAllow.first(where: { $0.pattern.matches(method: r.method, segments: segs) }) {
+            return .allow(rule: rule.name)
+        }
+        if extraAllow.contains(where: { $0.matches(method: r.method, segments: segs) }) {
+            return .allow(rule: "extra-allow")
+        }
+        return writeDenied
+    }
+
+    /// The forwarded GraphQL body: one JSON object with a string `query`, re-encoded so GitHub
+    /// receives exactly what was checked (no duplicate keys, no parser differences).
+    static func canonicalGraphQL(_ body: [UInt8]) throws -> [UInt8] {
+        guard let object = try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any],
+              object["query"] is String,
+              Set(object.keys).isSubset(of: ["query", "variables", "operationName"])
+        else { throw GraphQLError("body must be one object with a string query") }
+        if let name = object["operationName"], !(name is String || name is NSNull) { throw GraphQLError("bad operationName") }
+        if let vars = object["variables"], !(vars is [String: Any] || vars is NSNull) { throw GraphQLError("bad variables") }
+        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))
+    }
+
+    static func graphql(_ body: [UInt8]) -> PolicyDecision {
+        guard let canonical = try? canonicalGraphQL(body),
+              let object = try? JSONSerialization.jsonObject(with: Data(canonical)) as? [String: Any],
+              let query = object["query"] as? String,
+              let summary = try? GraphQLScan.scan(query)
+        else { return .deny(rule: "graphql-unreadable", message: "blocked by DevLogin: GraphQL request it cannot read") }
+        if summary.hasSubscription { return .deny(rule: "graphql-subscription", message: "blocked by DevLogin: subscriptions") }
+        let refused = summary.mutationFields.subtracting(graphqlAllow).subtracting(graphqlStepUp)
+        if let first = refused.sorted().first {
+            return .deny(rule: "graphql-mutation:\(first)", message: "blocked by DevLogin: mutation \(first) not allowed")
+        }
+        if let step = summary.mutationFields.intersection(graphqlStepUp).sorted().first {
+            return .stepUp(rule: "graphql:\(step)")
+        }
+        return .allow(rule: summary.mutationFields.isEmpty ? "graphql-read" : "graphql-mutation")
+    }
+}
+
+extension ProxyProfile {
+    static let github = ProxyProfile(
+        name: "github",
+        socketName: "gh.sock",
+        injectHosts: ["api.github.com", "uploads.github.com"],
+        passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com"],
+        authFormat: "token %s",
+        decide: GitHubPolicy.decide,
+        bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },
+        canonicalBody: { r in
+            r.host == "api.github.com" && r.method == "POST" && r.path.lowercased() == "/graphql" ? try GitHubPolicy.canonicalGraphQL(r.body) : r.body
+        })
+}
