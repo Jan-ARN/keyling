@@ -117,6 +117,7 @@ struct SecretDetail: View {
                         FormRow("Renew at") { Link(url.absoluteString, destination: url) }
                     }
                 }
+                if secret.policy.isProxy { ProxyActivity(secret: secret) }
                 FormSection("Terminal") {
                     CommandRow(command: "devlogin exec \(secret.id) -- …")
                     RowDivider()
