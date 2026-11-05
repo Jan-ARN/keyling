@@ -196,3 +196,20 @@ final class SpliceTests: XCTestCase {
         XCTAssertEqual(r.status, 404)
     }
 }
+
+final class ProxyLogTests: XCTestCase {
+    func testRotatesAndTailsOnlyTheEnd() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("proxy.log").path
+        let line = ProxyLog.Line(pid: 1, caller: "human", method: "GET", path: "/user", status: 200, rule: "read")
+        for _ in 0..<100_000 where !FileManager.default.fileExists(atPath: path + ".1") { ProxyLog.write(line, to: path) }
+        ProxyLog.write(ProxyLog.Line(pid: 2, caller: "human", method: "GET", path: "/last", status: 200, rule: "read"), to: path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path + ".1"))
+        XCTAssertEqual(ProxyLog.tail(1, path: path).first?.contains("/last"), true)
+        let tail = ProxyLog.tail(10_000, maxBytes: 4096, path: path + ".1")
+        XCTAssertLessThan(tail.joined().utf8.count, 4096)
+        XCTAssertTrue(tail.allSatisfy { $0.contains("pid=1") }, "no cut-off first line")
+    }
+}

@@ -285,7 +285,7 @@ enum SecretCLI {
             case .go: return
             case .wait(let until):
                 if satisfied() { throw AlreadyOpen() }
-                if !told, isatty(2) == 1 {
+                if !told {
                     FileHandle.standardError.write(Data("devlogin: waiting for Touch ID…\n".utf8))
                     told = true
                 }

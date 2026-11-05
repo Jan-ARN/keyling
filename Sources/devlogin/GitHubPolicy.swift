@@ -5,6 +5,8 @@ import Foundation
 enum GitHubPolicy {
     static let graphqlBodyCap = 1 << 20
     static let restBodyCap = 10 << 20
+    /// Release assets (step-up only): binaries are often larger than an API body.
+    static let uploadBodyCap = 200 << 20
 
     /// Never allowed, not even by an extra rule: credential-issuing endpoints, and the writes a
     /// worm uses to spread or persist (new repos, pushed contents and refs, workflows, members).
@@ -261,7 +263,10 @@ extension ProxyProfile {
                            #"pipelinesghubeus[0-9]{1,3}\.actions\.githubusercontent\.com"#],
         authFormat: "token %s",
         decide: GitHubPolicy.decide,
-        bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },
+        bodyCap: { host, path in
+            if host == "uploads.github.com" { return GitHubPolicy.uploadBodyCap }
+            return host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap
+        },
         canonicalBody: GitHubPolicy.canonicalBody,
         grantsFollowUp: ["pr-merge", "graphql:mergePullRequest"],
         isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge,

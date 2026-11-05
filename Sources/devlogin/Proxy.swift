@@ -199,15 +199,26 @@ enum ProxyLog {
 
     static var path: String { Support.path("proxy.log") }
 
-    static func write(_ line: Line) {
+    /// Above this the log moves to proxy.log.1 (one old file kept).
+    static let rotateAt = 1 << 20
+
+    static func write(_ line: Line, to path: String = path) {
+        var info = stat()
+        if stat(path, &info) == 0, info.st_size > rotateAt { rename(path, path + ".1") }
         let fields = [ISO8601DateFormatter().string(from: Date()), "pid=\(line.pid)", line.caller, line.method,
                       PromptText.clean(line.path, cap: 160), String(line.status), line.rule.isEmpty ? "-" : line.rule]
         AppendLog.write(fields.joined(separator: "  ") + "\n", to: path)
     }
 
     /// The last `count` lines, for the app.
-    static func tail(_ count: Int = 50) -> [String] {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
-        return Array(text.split(separator: "\n").suffix(count).map(String.init))
+    static func tail(_ count: Int = 50, maxBytes: Int = 64 * 1024, path: String = path) -> [String] {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        try? handle.seek(toOffset: start)
+        var lines = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
+        if start > 0, !lines.isEmpty { lines.removeFirst() }
+        return Array(lines.suffix(count))
     }
 }

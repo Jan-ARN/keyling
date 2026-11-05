@@ -91,8 +91,10 @@ final class WindowStore {
     var isEmpty: Bool { lock.withLock { windows.isEmpty } }
 
     static let lockNotifications: [Notification.Name] = [
+        // Not display sleep: the screen lock that follows it (when a password is required) closes
+        // the window anyway, and display sleep alone would cost a prompt after every short pause.
         NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
-        NSWorkspace.screensDidSleepNotification, Notification.Name("com.apple.screenIsLocked"),
+        Notification.Name("com.apple.screenIsLocked"),
         Notification.Name("com.apple.logoutContinued"), NSWorkspace.willPowerOffNotification,
     ]
 
