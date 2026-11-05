@@ -137,6 +137,9 @@ struct ProxyProfile {
     /// The Authorization value the client must send, `%s` for the capability. nil: the client
     /// holds no capability (a browser behind a dev server) and the peer check alone decides.
     var capabilityFormat: String? = "token %s"
+    /// Requests that may come without the capability (still from a checked session); they go
+    /// upstream without any credential. The myapi CLI fetches its API spec that way.
+    var publicRead: (_ method: String, _ path: String) -> Bool = { _, _ in false }
     var injection: Injection = .header("token %s")
     let decide: (ProxyRequest, PolicyContext) -> PolicyDecision
     /// Largest body accepted for a host and path.

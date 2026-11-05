@@ -201,6 +201,11 @@ expect "myapi: read through the TCP port" "$(api GET /api/me)" '^200$'
 expect "…upstream got the real key as Bearer" "$(tail -1 "$T/upstream.log")" "\"Authorization\": \"Bearer $APIKEY\""
 expect "…at the record's host" "$(tail -1 "$T/upstream.log")" '"Host": "api.example.com"'
 expect "myapi: the API spec" "$(api GET /openapi.json)" '^200$'
+out=$("$BIN" exec myapi-prod -- -s -o /dev/null -w '%{http_code}' --variable %MYAPI_BASE_URL --expand-url '{{MYAPI_BASE_URL}}/openapi.json' 2>&1)
+expect "myapi: the spec without a key, as the CLI fetches it" "$out" '^200$'
+if grep -q Authorization <<<"$(tail -1 "$T/upstream.log")"; then fail "…and it goes upstream without one"; else pass "…and it goes upstream without one"; fi
+expect "myapi: anything else without the capability is refused" \
+    "$("$BIN" exec myapi-prod -- -s -o /dev/null -w '%{http_code}' --variable %MYAPI_BASE_URL --expand-url '{{MYAPI_BASE_URL}}/api/me' 2>&1)" '^403$'
 expect "myapi prod: write" "$(api PUT /api/orders/1)" '^200$'
 expect "myapi prod: settings write refused" "$(api POST /api/settings -H 'Content-Type: application/json' --data '{}')" '^403$'
 expect "myapi: OAuth refused" "$(api POST /oauth/token)" '^403$'

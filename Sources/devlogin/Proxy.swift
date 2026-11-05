@@ -79,8 +79,11 @@ enum Proxy {
 
         // 5: the capability, for hosts that would get the real credential.
         let host = fixedHost ?? head.host
-        let injects = fixedHost != nil || profile.injectHosts.contains(head.host)
-        if injects {
+        let anonymous = fixedHost != nil && head.header("authorization") == nil && profile.publicRead(head.method, head.path)
+        let injects = !anonymous && (fixedHost != nil || profile.injectHosts.contains(head.host))
+        if anonymous {
+            // A checked session asking for something public: no capability, no credential.
+        } else if injects {
             if let format = profile.capabilityFormat {
                 let expected = format.replacingOccurrences(of: "%s", with: session.capability)
                 guard let auth = head.header("authorization"), constantTimeEqual(auth, expected) else {
