@@ -146,3 +146,40 @@ final class HTTPHeadTests: XCTestCase {
         XCTAssertEqual(out, "HTTP/1.1 200 OK\r\nX: 1\r\n\r\n")
     }
 }
+
+final class SpliceTests: XCTestCase {
+    private struct Reset: Error {}
+
+    private func run(_ chunks: [Result<Data?, Error>]) -> (output: Data, status: Int, error: Error?) {
+        var queue = chunks
+        var output = Data()
+        var status = 0
+        do {
+            try Proxy.splice(from: { try queue.removeFirst().get() }, to: { output += $0 }, status: &status)
+            return (output, status, nil)
+        } catch {
+            return (output, status, error)
+        }
+    }
+
+    func testErrorAfterTheHeadEndsTheStreamWithUpstreamStatus() {
+        let r = run([.success(Data("HTTP/1.1 200 OK\r\nSet-Cookie: a=b\r\nX: y\r\n\r\n{\"a\"".utf8)),
+                     .success(Data(":1}".utf8)), .failure(Reset())])
+        XCTAssertNil(r.error)
+        XCTAssertEqual(r.status, 200)
+        XCTAssertEqual(String(decoding: r.output, as: UTF8.self), "HTTP/1.1 200 OK\r\nX: y\r\n\r\n{\"a\":1}")
+    }
+
+    func testErrorBeforeTheHeadIsAnUpstreamFailure() {
+        let r = run([.success(Data("HTTP/1.1 2".utf8)), .failure(Reset())])
+        XCTAssertNotNil(r.error)
+        XCTAssertEqual(r.status, 0)
+        XCTAssertTrue(r.output.isEmpty)
+    }
+
+    func testCleanClose() {
+        let r = run([.success(Data("HTTP/1.1 404 Not Found\r\n\r\n".utf8)), .success(nil)])
+        XCTAssertNil(r.error)
+        XCTAssertEqual(r.status, 404)
+    }
+}

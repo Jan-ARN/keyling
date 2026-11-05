@@ -27,6 +27,9 @@ enum Proxy {
             log.rule = outcome.rule
             try? UnixSocket.writeAll(fd, HTTPHead.response(status: outcome.status, message: outcome.message))
         } catch {
+            // A failure after the response head went out is the end of that response, not a
+            // second one: gh already has its status line.
+            guard log.status == 0 else { return }
             log.status = 502
             log.rule = "upstream-error"
             try? UnixSocket.writeAll(fd, HTTPHead.response(status: 502, message: "DevLogin: upstream failed"))
@@ -96,7 +99,7 @@ enum Proxy {
         try upstream.connect()
         let authorization = secret.map(profile.authorization)
         try upstream.send(HTTPHead.upstreamHead(head, authorization: authorization, bodyLength: request.body.count) + Data(request.body))
-        log.status = try splice(upstream, to: fd)
+        try splice(from: { try upstream.receive() }, to: { try UnixSocket.writeAll(fd, $0) }, status: &log.status)
     }
 
     /// The secret if the window is open (extending it), or after the lazy prompt. Background
@@ -120,14 +123,21 @@ enum Proxy {
         return value
     }
 
-    /// Streams the response to gh, without Set-Cookie. Returns the status code for the log.
-    private static func splice(_ upstream: Upstream, to fd: Int32) throws -> Int {
+    /// Streams the response to gh, without Set-Cookie, and sets `status` (for the log) as soon
+    /// as the head has gone out. After that a receive error only ends the stream: GitHub often
+    /// drops the TLS connection without a clean close once the body is complete.
+    static func splice(from receive: () throws -> Data?, to write: (Data) throws -> Void, status: inout Int) throws {
         var headBuffer: [UInt8] = []
-        var status = 0
         var headDone = false
-        while let chunk = try upstream.receive() {
+        while true {
+            let chunk: Data?
+            do { chunk = try receive() } catch {
+                if headDone { return }
+                throw error
+            }
+            guard let chunk else { break }
             if headDone {
-                try UnixSocket.writeAll(fd, chunk)
+                try write(chunk)
                 continue
             }
             headBuffer += chunk
@@ -136,12 +146,12 @@ enum Proxy {
                 continue
             }
             let head = Array(headBuffer[..<end])
-            status = Int(String(decoding: head.dropFirst(9).prefix(3), as: UTF8.self)) ?? 0
-            try UnixSocket.writeAll(fd, HTTPHead.clientResponseHead(head) + Data(headBuffer[end...]))
+            let code = Int(String(decoding: head.dropFirst(9).prefix(3), as: UTF8.self)) ?? 0
+            try write(HTTPHead.clientResponseHead(head) + Data(headBuffer[end...]))
+            status = code == 0 ? -1 : code
             headDone = true
         }
         guard headDone else { throw CLIError("upstream closed without a response") }
-        return status
     }
 
     private static func headEnd(_ bytes: [UInt8]) -> Int? {
