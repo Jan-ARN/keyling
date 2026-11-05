@@ -100,7 +100,7 @@ expect "DEVLOGIN_NO_PROMPT=1 fails fast when locked" "$out" 'is locked'
 "$BIN" unlock fake >/dev/null
 codesign -f -s - --identifier evil.re-signed "$T/bin/gh" 2>/dev/null
 out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
-expect "re-signed binary: quiet repin message" "$out" 'changed, run `devlogin repin fake`'
+expect "re-signed binary in place: quiet refusal, no repin hint" "$out" 'not a Homebrew upgrade'
 out=$(DEVLOGIN_DEBUG_SKIP_STATIC_PIN=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
 expect "re-signed binary: agent refuses by cdhash" "$out" '403'
 expect "…logged as cdhash" "$(tail -1 "$S/proxy.log")" 'cdhash'
@@ -111,10 +111,12 @@ mkdir -p "$T/Cellar/gh/1.0/bin" "$T/Cellar/gh/2.0/bin" "$T/link" "$T/elsewhere/C
 clang -O0 -o "$T/Cellar/gh/1.0/bin/gh" Tests/integration/fake_gh.c 2>/dev/null
 ln -s "$T/Cellar/gh/1.0/bin/gh" "$T/link/gh"
 echo REALFAKE | "$BIN" secret add up --exec "$T/link/gh" --env GH_TOKEN >/dev/null
+"$BIN" unlock up >/dev/null
 cp "$T/Cellar/gh/1.0/bin/gh" "$T/Cellar/gh/2.0/bin/gh"
 codesign -f -s - --identifier upgraded "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
 ln -sfn "$T/Cellar/gh/2.0/bin/gh" "$T/link/gh"
 trusted_before=$(grep -c Trusted "$S/notifications.log" 2>/dev/null)
+notes_before=$(wc -l <"$S/notifications.log")
 pids=()
 for i in 1 2 3 4 5 6; do "$BIN" exec up -- once api.github.com /user >"$T/par.$i" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
@@ -122,9 +124,15 @@ ok=$(cat "$T"/par.* | grep -c '^HTTP/1.1 200')
 [[ $ok -eq 6 ]] && pass "parallel calls after an upgrade all succeed" || fail "parallel calls after an upgrade all succeed" "$ok of 6: $(head -c 300 "$T/par.1")"
 trusted=$(( $(grep -c Trusted "$S/notifications.log") - trusted_before ))
 [[ $trusted -eq 1 ]] && pass "…with one trust-and-unlock prompt" || fail "…with one trust-and-unlock prompt" "$trusted"
+notes=$(( $(wc -l <"$S/notifications.log") - notes_before ))
+[[ $notes -eq 1 ]] && pass "…and one notification" || fail "…and one notification" "$notes"
+out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
+expect "background call after the upgrade is served" "$out" '^HTTP/1.1 200'
 codesign -f -s - --identifier swapped "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
 out=$("$BIN" exec up -- once api.github.com /user 2>&1)
 expect "same version swapped in place: no automatic repin" "$out" 'not a Homebrew upgrade'
+out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
+expect "…and background callers aren't told to repin it" "$out" 'not a Homebrew upgrade'
 cp "$T/Cellar/gh/1.0/bin/gh" "$T/elsewhere/Cellar/gh/3.0/bin/gh"
 codesign -f -s - --identifier elsewhere "$T/elsewhere/Cellar/gh/3.0/bin/gh" 2>/dev/null
 ln -sfn "$T/elsewhere/Cellar/gh/3.0/bin/gh" "$T/link/gh"

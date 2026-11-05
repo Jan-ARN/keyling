@@ -259,8 +259,8 @@ extension ProxyProfile {
         // (`gh run view --log`, `gh run download`). Downloads only, never with the token.
         passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com",
                     "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com"],
-        passHostPatterns: [#"productionresultssa[0-9]{1,3}\.blob\.core\.windows\.net"#,
-                           #"pipelinesghubeus[0-9]{1,3}\.actions\.githubusercontent\.com"#],
+        passHostPatterns: [#"productionresultssa[0-9]{1,2}\.blob\.core\.windows\.net"#,
+                           #"pipelinesghubeus[0-9]{1,2}\.actions\.githubusercontent\.com"#],
         authFormat: "token %s",
         decide: GitHubPolicy.decide,
         bodyCap: { host, path in

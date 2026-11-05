@@ -223,13 +223,14 @@ enum SecretCLI {
     /// Homebrew upgrade (same formula, other version, both in the Cellar) is offered this way;
     /// anything else needs an explicit `devlogin repin` that shows the full path.
     private static func repinOrRefuse(_ id: String) throws -> (SecretRecord, SecretPolicy) {
-        if noPrompt { throw CLIError("\(id) changed, run `devlogin repin \(id)`") }
         let before = try Secrets.load(id).decodedPolicy()
         let now = try Secrets.resolvedPath(before.requestedPath)
+        // Checked first, so even a background caller never hears "run repin" about a swap.
         guard BrewReceipt.isUpgrade(from: before.binary, to: now) else {
             throw CLIError("\(before.requestedPath) now runs \(now), which is not a Homebrew upgrade of \(before.binary). "
-                + "If you trust it, run `devlogin repin \(id)` in a terminal yourself.")
+                + "Check it before you run `devlogin repin \(id)` in a terminal yourself.")
         }
+        if noPrompt { throw CLIError("\(id) changed, run `devlogin repin \(id)`") }
         _ = try repinAndUnlock(id, program: nil, automatic: true)
         let record = try Secrets.load(id)
         return (record, try record.decodedPolicy())
@@ -292,7 +293,7 @@ enum SecretCLI {
             case .go: return
             case .wait(let until):
                 if satisfied() { throw AlreadyOpen() }
-                if !told {
+                if !told, !stderrSharesStdout {
                     FileHandle.standardError.write(Data("devlogin: waiting for Touch ID…\n".utf8))
                     told = true
                 }
@@ -305,6 +306,13 @@ enum SecretCLI {
     }
 
     private struct AlreadyOpen: Error {}
+
+    /// `gh … 2>&1 | jq`: a status line on stderr would land in the data, so stay quiet then.
+    private static var stderrSharesStdout: Bool {
+        var out = stat(), err = stat()
+        guard fstat(1, &out) == 0, fstat(2, &err) == 0 else { return false }
+        return out.st_dev == err.st_dev && out.st_ino == err.st_ino && isatty(2) == 0
+    }
 
     /// One Touch ID in this process, then the window is kept in the agent. Returns the value,
     /// or nil when another caller's prompt opened the window first.

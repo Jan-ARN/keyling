@@ -369,7 +369,7 @@ enum SecretOps {
     /// Re-seals under a changed policy after Touch ID. Moves v1's unsealed expiry and renew link
     /// into the sealed policy. Returns the new policy, record and the value (for a combined unlock).
     @discardableResult
-    static func change(_ id: String, presence: Presence = .touchID, reason: (SecretPolicy) -> String,
+    static func change(_ id: String, presence: Presence = .touchID, keepOpen: Bool = true, reason: (SecretPolicy) -> String,
                        _ edit: (inout SecretPolicy) throws -> Void) throws -> (SecretPolicy, SecretRecord, String) {
         let record = try Secrets.load(id)
         var policy = try record.decodedPolicy()
@@ -383,7 +383,7 @@ enum SecretOps {
         _ = Agent.lock()
         // The change was just confirmed with Touch ID: a window that was open stays open, now for
         // the new record, so the next gh call doesn't ask again. A closed one stays closed.
-        if wasOpen { try? Agent.remember(id, digest: resealed.digest, value: value, note: "kept open after a confirmed change") }
+        if keepOpen, wasOpen { try? Agent.remember(id, digest: resealed.digest, value: value, note: "kept open after a confirmed change") }
         return (policy, resealed, value)
     }
 
@@ -397,7 +397,8 @@ enum SecretOps {
     /// Trusts the program as it is now. gh moves to proxy mode on its first repin.
     static func repin(_ id: String, program: String?, presence: Presence = .touchID,
                       reason: ((SecretPolicy) -> String)? = nil) throws -> (SecretPolicy, SecretRecord, String) {
-        try change(id, presence: presence, reason: reason ?? { "trust \($0.binary) with \(id)" }) {
+        // The repin caller opens the window itself (one notification), so change() doesn't.
+        try change(id, presence: presence, keepOpen: false, reason: reason ?? { "trust \($0.binary) with \(id)" }) {
             if isGh($0.binary), $0.mode == nil {
                 $0.mode = "proxy"
                 $0.profile = ProxyProfile.github.name
