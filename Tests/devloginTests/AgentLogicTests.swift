@@ -218,3 +218,38 @@ final class BrokerAskerTests: XCTestCase {
         XCTAssertTrue(PromptBroker.processExists(1), "launchd: EPERM still means it exists")
     }
 }
+
+final class CooldownPersistenceTests: XCTestCase {
+    func testCooldownIsReportedTheMomentItStartsAndEnds() {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        var reported: [Date?] = []
+        broker.onCooldownChange = { reported.append($0) }
+        for _ in 0..<3 {
+            XCTAssertEqual(broker.begin("gh"), .go)
+            broker.end("gh", approved: false)
+            clock.advance(PromptBroker.spacing)
+        }
+        XCTAssertEqual(reported.count, 1)
+        XCTAssertNotNil(reported[0])
+        clock.advance(PromptBroker.maxBackoff)
+        XCTAssertEqual(broker.begin("gh"), .go)
+        broker.end("gh", approved: true)
+        XCTAssertEqual(reported.count, 2)
+        XCTAssertNil(reported[1] ?? nil)
+    }
+
+    func testRestoredCooldownRefusesAndKeepsBackingOff() {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        broker.restore(cooldownUntil: clock.now.addingTimeInterval(60))
+        guard case .refuse = broker.begin("gh") else { return XCTFail("a restarted agent keeps the cooldown") }
+        clock.advance(61)
+        XCTAssertEqual(broker.begin("gh"), .go)
+        broker.end("gh", approved: false)
+        XCTAssertNotNil(broker.cooldownUntil, "the next denial after a restart backs off at once")
+        let fresh = PromptBroker(now: { clock.now })
+        fresh.restore(cooldownUntil: clock.now.addingTimeInterval(-1))
+        XCTAssertEqual(fresh.begin("gh"), .go)
+    }
+}

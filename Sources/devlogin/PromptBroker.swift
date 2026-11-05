@@ -31,6 +31,9 @@ final class PromptBroker {
     private(set) var cooldownUntil: Date?
     private let now: () -> Date
     private let isAlive: (pid_t) -> Bool
+    /// Called (under the broker's lock) whenever the cooldown starts, grows or ends, so the agent
+    /// can keep it on disk at once rather than on its next 5 s sweep.
+    var onCooldownChange: ((Date?) -> Void)?
 
     init(now: @escaping () -> Date = Date.init, isAlive: @escaping (pid_t) -> Bool = PromptBroker.processExists) {
         self.now = now
@@ -52,6 +55,7 @@ final class PromptBroker {
 
     private func record(approved: Bool, at t: Date) {
         lastPromptEnd = t
+        let before = cooldownUntil
         if approved {
             denials = 0
             cooldownUntil = nil
@@ -61,6 +65,17 @@ final class PromptBroker {
                 let backoff = 30 * pow(2, Double(denials - Self.deniesBeforeBackoff))
                 cooldownUntil = t.addingTimeInterval(min(backoff, Self.maxBackoff))
             }
+        }
+        if cooldownUntil != before { onCooldownChange?(cooldownUntil) }
+    }
+
+    /// Picks up a cooldown that a previous agent left on disk: it keeps refusing until then, and
+    /// the next denial backs off further instead of starting over.
+    func restore(cooldownUntil until: Date) {
+        lock.withLock {
+            guard until > now() else { return }
+            cooldownUntil = until
+            denials = max(denials, Self.deniesBeforeBackoff)
         }
     }
 

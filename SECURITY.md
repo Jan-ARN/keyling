@@ -48,6 +48,17 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
   `replaceActorsForAssignable`, `updatePullRequestBranch` and `disablePullRequestAutoMerge`.
   `mergePullRequest` and `enablePullRequestAutoMerge` need step-up. Anything the scanner cannot
   read is refused.
+- **Step-up names one target.** A GraphQL merge, auto-merge or review must be the only mutation
+  in its request (one operation, one field, no fragments, `input: $variable`), so one
+  fingerprint approves one PR, and the prompt names the mutation and the PR node id.
+- **Approvals need step-up.** A review with any event other than `COMMENT` or `REQUEST_CHANGES`
+  (REST `…/reviews`, `…/reviews/{n}/events`, GraphQL `addPullRequestReview`) asks for Touch ID,
+  because an approval can satisfy branch protection for someone else's PR. Review bodies are
+  re-encoded before the check, so GitHub reads the event that was checked.
+- **Branch delete after a merge.** `gh pr merge --delete-branch` works: a merge confirmed with
+  Touch ID lets the same gh process delete one `refs/heads/…` branch within 2 minutes. Other
+  ref writes stay hard-denied. Branch and label names may carry `%2F` in their last segment
+  only.
 - **Hard-deny**: never reachable, not even through an extra rule.
   - Any method: OAuth authorizations and applications, `admin`, `enterprises`, Actions runners
     and their registration tokens, webhooks, and deploy keys.
@@ -61,10 +72,14 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
     - Actions permissions, secrets and variables;
     - environments, collaborators, org members and invitations;
     - gists, Pages, Codespaces and imports.
-- **Other hosts**: `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and
-  `codeload.github.com` are GET/HEAD only and get no token. Every other host gets `421`.
+- **Other hosts**: `objects.githubusercontent.com`, `release-assets.githubusercontent.com`,
+  `codeload.github.com`, and the hosts Actions logs and artifacts redirect to
+  (`pipelines.actions.githubusercontent.com`, `results-receiver.actions.githubusercontent.com`,
+  `productionresultssa<N>.blob.core.windows.net`, `pipelinesghubeus<N>.actions.githubusercontent.com`,
+  matched as whole names) are GET/HEAD only and get no token. Every other host gets `421`.
+- `/repositories/{id}/…` and `/organizations/{id}/…` are matched as `/repos/…` and `/orgs/…`.
 - `devlogin policy allow '<METHOD /path/with/*>'` adds one write rule to the sealed policy.
-  It needs Touch ID.
+  It needs Touch ID. A rule that a hard deny covers is refused before the prompt.
 
 ### Unlock window and prompts
 
@@ -143,17 +158,21 @@ shadow a record.
   per owner is the later fix.
 - **Same-user denial of service.** Malware can delete keychain items, sockets or the config
   folder. That breaks gh but leaks nothing.
-- **Restarting the agent resets the backoff.** A notification makes this visible, not
-  impossible.
+- **Deleting the cooldown file resets the backoff.** The agent writes the cooldown the moment
+  it starts and refuses `shutdown` while it runs; a restart picks it up again and notifies Jan.
+  But same-user code can delete `cooldown-until` and kill the agent, and that reset is
+  silent.
 - **A repin Jan approves for a swapped gh** gives that binary what `gh api` already allows.
   The trust prompt shows the version and install time.
 - **Agent memory.** While a window is open the agent holds the token. The hardened runtime (no
   `get-task-allow`) and Developer Mode staying off protect it. Root or a kernel exploit
   defeats it.
 - **Paths outside the proxy fail closed.** These include `gh auth git-credential`, https git
-  through gh, attestation verification and Codespaces. `gh pr merge --delete-branch` merges,
-  after Touch ID, but cannot delete the branch, because refs writes are hard-denied. git over ssh
-  is unchanged.
+  through gh, attestation verification and Codespaces. git over ssh is unchanged.
+- **Comments can trigger automation.** Allowed comments can start `issue_comment` workflows or
+  bots in repos that react to them.
+- **The step-up prompt shows a PR node id** (`PR_kw…`) for GraphQL merges, not the repo and
+  number.
 - **Env-mode secrets** (anything not proxied) are still readable from that program's
   environment.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash

@@ -20,20 +20,20 @@ enum AgentServer {
         let existing = UnixSocket.connect(Agent.socketPath)
         if existing >= 0 { close(existing); exit(0) }
         guard let server = try? UnixSocket.listen(Agent.socketPath) else { exit(1) }
+        restoreCooldown()
+        broker.onCooldownChange = { writeCooldown($0) }
         serve(server, label: "agent", handler: handle)
         do {
             try Proxy.start(profile: .github)
         } catch {
             AgentNotify.log("proxy did not start: \(error)")
         }
-        warnIfRestartedDuringCooldown()
 
         let sweep = DispatchSource.makeTimerSource(queue: .global())
         sweep.schedule(deadline: .now() + 5, repeating: 5)
         sweep.setEventHandler {
             windows.sweep()
             sessions.drain()
-            persistCooldown()
             if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy { stop() }
         }
         sweep.resume()
@@ -46,6 +46,7 @@ enum AgentServer {
     }
 
     static func stop() -> Never {
+        writeCooldown(broker.cooldownUntil)
         unlink(Agent.socketPath)
         unlink(Support.path(ProxyProfile.github.socketName))
         exit(0)
@@ -83,7 +84,7 @@ enum AgentServer {
             response = Agent.Response(ok: false, error: "\(error)")
         }
         if let data = try? JSONEncoder().encode(response) { try? UnixSocket.writeLine(fd, data) }
-        if request.op == "shutdown" { stop() }
+        if request.op == "shutdown", response.ok { stop() }
     }
 
     /// Loads the record itself and checks it is the one the caller saw, so the cache can only
@@ -132,7 +133,8 @@ enum AgentServer {
         case "lock":
             response.ids = windows.closeAll()
         case "shutdown":
-            break
+            // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
+            if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
         #if DEBUG
         case "debug-prompt":
             try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")
@@ -166,21 +168,28 @@ enum AgentServer {
 
     private static var cooldownFile: String { Support.path("cooldown-until") }
 
-    private static func persistCooldown() {
-        if let until = broker.cooldownUntil, until > Date() {
+    /// Written the moment the cooldown changes and when the agent stops, so a restart keeps it.
+    static func writeCooldown(_ until: Date?) {
+        if let until, until > Date() {
             try? String(until.timeIntervalSince1970).write(toFile: cooldownFile, atomically: true, encoding: .utf8)
+            chmod(cooldownFile, 0o600)
         } else {
             unlink(cooldownFile)
         }
     }
 
-    /// Killing the agent resets the backoff; this makes that visible instead of silent.
-    private static func warnIfRestartedDuringCooldown() {
-        guard let text = try? String(contentsOfFile: cooldownFile, encoding: .utf8), let t = Double(text),
-              Date(timeIntervalSince1970: t) > Date() else { return }
+    /// A restart during a cooldown keeps the cooldown and says so. (Deleting the file first
+    /// still resets it: same-user code can do that, which is why this is a brake, not a wall.)
+    private static func restoreCooldown() {
+        guard let text = try? String(contentsOfFile: cooldownFile, encoding: .utf8), let t = Double(text) else { return }
+        let until = Date(timeIntervalSince1970: t)
+        guard until > Date() else {
+            unlink(cooldownFile)
+            return
+        }
+        broker.restore(cooldownUntil: min(until, Date().addingTimeInterval(PromptBroker.maxBackoff)))
         AgentNotify.post("DevLogin restarted during a Touch ID cooldown",
-                         body: "Something stopped the agent after repeated denials. If that wasn't you, check ~/Library/Logs/DevLogin.")
-        unlink(cooldownFile)
+                         body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/DevLogin.")
     }
 }
 

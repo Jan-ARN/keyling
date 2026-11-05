@@ -18,6 +18,8 @@ python3 -I Tests/integration/fake_upstream.py "$T/upstream.log" "$T/port" &
 UPSTREAM=$!
 cleanup() {
     "$BIN" __stop-agent >/dev/null 2>&1
+    # The agent refuses to stop during a Touch ID cooldown; the harness's own agent goes anyway.
+    pkill -f "^$BIN __agent" 2>/dev/null
     kill "$UPSTREAM" 2>/dev/null
     wait "$UPSTREAM" 2>/dev/null
     rm -rf "$T"
