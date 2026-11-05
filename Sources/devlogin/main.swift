@@ -26,5 +26,6 @@ if let first = arguments.first, cliCommands.contains(first) {
     exit(runCLI(arguments))
 }
 
+Callers.inApp = true
 NSApplication.shared.setActivationPolicy(.regular)
 DevLoginApp.main()

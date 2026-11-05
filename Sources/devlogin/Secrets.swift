@@ -360,7 +360,7 @@ enum SecretOps {
         policy.expires = expires
         policy.renewURL = try RenewURL.validated(renewURL ?? defaultRenewURL(binary: binary))
         try pin(&policy, program: program)
-        if (try? Secrets.load(id)) != nil { try presence.confirm("replace the stored \(id) token") }
+        if (try? Secrets.load(id)) != nil { try presence.confirm(PromptText.touchID("replace the stored \(id) token", by: Callers.who())) }
         try Secrets.save(Secrets.seal(trimmed, policy: policy), id: id)
         _ = Agent.lock()
         return policy
@@ -369,14 +369,17 @@ enum SecretOps {
     /// Re-seals under a changed policy after Touch ID. Moves v1's unsealed expiry and renew link
     /// into the sealed policy. Returns the new policy, record and the value (for a combined unlock).
     @discardableResult
-    static func change(_ id: String, presence: Presence = .touchID, keepOpen: Bool = true, reason: (SecretPolicy) -> String,
+    /// `window`: the prompt also says how long the secret then stays unlocked (repin unlocks).
+    static func change(_ id: String, presence: Presence = .touchID, keepOpen: Bool = true, window: Bool = false,
+                       context: String? = nil, reason: (SecretPolicy) -> String,
                        _ edit: (inout SecretPolicy) throws -> Void) throws -> (SecretPolicy, SecretRecord, String) {
         let record = try Secrets.load(id)
         var policy = try record.decodedPolicy()
         if policy.expires == nil { policy.expires = record.expires }
         if policy.renewURL == nil { policy.renewURL = record.renewURL.flatMap { RenewURL.isValid($0) ? $0 : nil } }
         try edit(&policy)
-        let value = try presence.open(record, PromptText.reason(reason(policy)))
+        let value = try presence.open(record, PromptText.touchID(reason(policy), window: window ? policy.windowSeconds : nil,
+                                                                 by: Callers.who(), context: context))
         let resealed = try Secrets.seal(value, policy: policy)
         let wasOpen = Agent.isOpen(id, digest: record.digest)
         try Secrets.save(resealed, id: id)
@@ -389,16 +392,18 @@ enum SecretOps {
 
     static func setWindow(_ id: String, minutes: Int, presence: Presence = .touchID) throws -> SecretPolicy {
         guard (0...24 * 60).contains(minutes) else { throw CLIError("minutes must be 0…1440") }
-        return try change(id, presence: presence, reason: { "change the unlock window of \(id) to \($0.windowSeconds / 60) min" }) {
+        return try change(id, presence: presence, reason: { "keep \(id) unlocked for \(PromptText.duration($0.windowSeconds)) after each use" }) {
             $0.windowSeconds = minutes * 60
         }.0
     }
 
     /// Trusts the program as it is now. gh moves to proxy mode on its first repin.
     static func repin(_ id: String, program: String?, presence: Presence = .touchID,
-                      reason: ((SecretPolicy) -> String)? = nil) throws -> (SecretPolicy, SecretRecord, String) {
+                      reason: ((SecretPolicy) -> String)? = nil, context: String? = nil,
+                      window: Bool = false) throws -> (SecretPolicy, SecretRecord, String) {
         // The repin caller opens the window itself (one notification), so change() doesn't.
-        try change(id, presence: presence, keepOpen: false, reason: reason ?? { "trust \($0.binary) with \(id)" }) {
+        try change(id, presence: presence, keepOpen: false, window: window, context: context,
+                   reason: reason ?? { "trust \($0.binary) with the \(id) token" }) {
             if isGh($0.binary), $0.mode == nil {
                 $0.mode = "proxy"
                 $0.profile = ProxyProfile.github.name
@@ -408,12 +413,12 @@ enum SecretOps {
     }
 
     static func setExpiry(_ id: String, _ date: Date?, presence: Presence = .touchID) throws {
-        try change(id, presence: presence, reason: { _ in "change when \(id) expires" }) { $0.expires = date }
+        try change(id, presence: presence, reason: { _ in "change when the \(id) token expires" }) { $0.expires = date }
     }
 
     static func setRenewURL(_ id: String, _ url: String?, presence: Presence = .touchID) throws {
         let valid = try RenewURL.validated(url)
-        try change(id, presence: presence, reason: { _ in "change where \(id) is renewed" }) { $0.renewURL = valid }
+        try change(id, presence: presence, reason: { _ in "change where the \(id) token is renewed" }) { $0.renewURL = valid }
     }
 
     static func allow(_ id: String, rule: String, presence: Presence = .touchID) throws -> SecretPolicy {
@@ -423,7 +428,7 @@ enum SecretOps {
             throw CLIError("DevLogin never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open")
         }
         let canonical = "\(pattern.methods.sorted().joined(separator: "|")) /\(pattern.segments.joined(separator: "/"))"
-        return try change(id, presence: presence, reason: { _ in "let \(id) also do \(canonical)" }) {
+        return try change(id, presence: presence, reason: { _ in "let \(id) also send \(PromptText.quoted(canonical, cap: 88))" }) {
             guard $0.isProxy else { throw CLIError("\(id) is not a proxy secret") }
             $0.extraAllow = Array(Set(($0.extraAllow ?? []) + [canonical])).sorted()
         }.0
@@ -431,7 +436,7 @@ enum SecretOps {
 
     static func remove(_ id: String, presence: Presence = .touchID) throws {
         _ = try Secrets.load(id)
-        try presence.confirm("delete the stored \(id) token")
+        try presence.confirm(PromptText.touchID("delete the stored \(id) token", by: Callers.who()))
         try Secrets.delete(id)
         _ = Agent.lock()
     }

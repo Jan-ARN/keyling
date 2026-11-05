@@ -94,8 +94,13 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
   - Prompts are at least 10 s apart.
   - After 3 denials in a row it stops asking: 30 s at first, doubling up to 5 min. An approval
     resets this.
+  - Each prompt is one line: what it unlocks or approves in plain words, for how long, and who
+    asks, e.g. `use GitHub for 15 min · asked by Claude Code · gh pr view` or
+    `merge pull request a/b#12 · asked by Terminal (zsh)`. Apple documents no line breaks in
+    `localizedReason`, and macOS adds the app name itself.
   - Prompt text is stripped of control, line-break and bidi characters and capped at
-    200 characters. Claude Code is named by its code signature, not by its process name. Other
+    about 200 characters. What is approved gets most of that, the caller and the time have their own
+    caps, and extra context (the gh command, the old gh in a repin) is cut first. Claude Code is named by its code signature, not by its process name. Other
     callers are shown by name only when Apple or an Apple-issued developer identity signed them;
     anything else reads `“name” (unverified)`.
 - `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with

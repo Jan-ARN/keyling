@@ -98,6 +98,11 @@ enum AgentServer {
         return (id, record, try record.decodedPolicy())
     }
 
+    /// No app name: macOS shows it already, in the dialog's title.
+    static func checkReason(by who: String?) -> String {
+        PromptText.touchID("test Touch ID from the background helper", by: who, context: "unlocks nothing")
+    }
+
     private static func respond(to request: Agent.Request, peer: PeerIdentity) throws -> Agent.Response {
         var response = Agent.Response(ok: true)
         switch request.op {
@@ -138,12 +143,11 @@ enum AgentServer {
             // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
         case "check-touch-id":
-            try broker.run("check:\(UUID().uuidString)") {
-                try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")
-            }
+            let who = Callers.describe(pid: peer.pid).who
+            try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }
         #if DEBUG
         case "debug-prompt":
-            try TouchID.confirm("check that the DevLogin agent can show Touch ID (nothing is unlocked)")
+            try TouchID.confirm(checkReason(by: Callers.describe(pid: peer.pid).who))
         #endif
         default:
             throw CLIError("unknown op")

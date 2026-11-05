@@ -259,10 +259,10 @@ enum SecretCLI {
         }
         let result: (SecretPolicy, SecretRecord, String)
         do {
+            // The new program and what it gets come first; the old one is context, cut first.
             result = try SecretOps.repin(id, program: program, reason: { p in
-                "trust \(installed ?? p.binary) (was \(BrewReceipt.describe(before.binary) ?? before.binary)) and unlock \(id). "
-                    + "Asked by: \(Callers.chain())"
-            })
+                "trust \(installed ?? p.binary) and use \(PromptText.subject(id: id, profile: p.profile))"
+            }, context: "was \(BrewReceipt.describe(before.binary) ?? before.binary)", window: true)
         } catch {
             Agent.promptEnd(id, approved: false)
             throw error
@@ -324,9 +324,9 @@ enum SecretCLI {
             Agent.promptEnd(id, approved: true)
             return nil
         }
-        let callers = Callers.chain()
-        let window = policy.windowSeconds > 0 ? " and keep it open for \(policy.windowSeconds / 60) idle min" : ""
-        let reason = PromptText.reason("use \(id) for \(PromptText.quoted(action))\(window). Asked by: \(callers)")
+        let callers = Callers.describe(pid: getpid())
+        let reason = PromptText.touchID("use \(PromptText.subject(id: id, profile: policy.profile))", window: policy.windowSeconds,
+                                        by: callers.who ?? callers.label, context: action == "unlock" ? nil : action)
         let value: String
         do {
             value = try Secrets.open(record, reason: reason)
@@ -335,7 +335,7 @@ enum SecretCLI {
             throw error
         }
         do {
-            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers)")
+            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers.label)")
         } catch {
             Agent.promptEnd(id, approved: true)
             FileHandle.standardError.write(Data("devlogin: window not kept (\(error))\n".utf8))

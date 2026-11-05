@@ -144,9 +144,110 @@ final class PromptTextTests: XCTestCase {
         XCTAssertEqual(clean, String(repeating: "a", count: 200) + "…(+50)")
     }
 
-    func testRequestReasonQuotesThePath() {
-        let r = PromptText.request(caller: "zsh ← Claude Code", method: "PUT", path: "/repos/a/b/pulls/1/merge\n\nApprove")
-        XCTAssertEqual(r, "zsh ← Claude Code wants to use GitHub: “PUT /repos/a/b/pulls/1/merge Approve”")
+    func testStepUpRulesInPlainWords() {
+        func action(_ rule: String, _ method: String, _ path: String, _ target: String? = nil) -> String {
+            PromptText.githubAction(rule: rule, method: method, path: path, target: target)
+        }
+        XCTAssertEqual(action("pr-merge", "PUT", "/repos/a/b/pulls/12/merge"), "merge pull request a/b#12")
+        XCTAssertEqual(action("pr-merge", "PUT", "/repositories/99/pulls/12/merge"), "merge pull request repository 99 #12")
+        XCTAssertEqual(action("pr-approve", "POST", "/repos/a/b/pulls/3/reviews/7/events"), "approve a review of pull request a/b#3")
+        XCTAssertEqual(action("workflow-dispatch", "POST", "/repos/a/b/actions/workflows/ci.yml/dispatches"), "run workflow ci.yml in a/b")
+        XCTAssertEqual(action("release-create", "POST", "/repos/a/b/releases"), "publish a release in a/b")
+        XCTAssertEqual(action("release-update", "PATCH", "/repos/a/b/releases/5"), "edit a release in a/b")
+        XCTAssertEqual(action("release-upload", "POST", "/repos/a/b/releases/5/assets?name=x.zip"), "upload a release file to a/b")
+        XCTAssertEqual(action("graphql:mergePullRequest", "POST", "/graphql", "PR_kwDO"), "merge pull request PR_kwDO")
+        XCTAssertEqual(action("graphql:enablePullRequestAutoMerge", "POST", "/graphql", "PR_kwDO"),
+                       "turn on auto-merge for pull request PR_kwDO")
+        XCTAssertEqual(action("graphql:approve", "POST", "/graphql", "PR_kwDO"), "approve a review of pull request PR_kwDO")
+        XCTAssertEqual(action("graphql:somethingNew", "POST", "/graphql", "PR_1"), "run GraphQL somethingNew on PR_1")
+        XCTAssertEqual(action("extra-allow", "DELETE", "/repos/a/b/labels/x"), "send “DELETE /repos/a/b/labels/x”")
+        XCTAssertEqual(action("pr-merge", "PUT", "/weird"), "send “PUT /weird”")
+    }
+
+    func testPromptSaysWhatHowLongAndWho() {
+        XCTAssertEqual(PromptText.touchID("use GitHub", window: 900, by: "Claude Code", context: "gh pr view"),
+                       "use GitHub for 15 min · asked by Claude Code · gh pr view")
+        XCTAssertEqual(PromptText.touchID("merge pull request a/b#1", by: "Terminal (zsh)"), "merge pull request a/b#1 · asked by Terminal (zsh)")
+        XCTAssertEqual(PromptText.touchID("use npm", window: 0), "use npm once")
+        XCTAssertEqual(PromptText.duration(5400), "1 h 30 min")
+        XCTAssertEqual(PromptText.duration(8 * 3600), "8 h")
+        XCTAssertEqual(PromptText.touchID("", by: ""), "unlock a secret")
+        XCTAssertEqual(PromptText.subject(id: "gh", profile: "github"), "GitHub")
+        XCTAssertEqual(PromptText.subject(id: "npm", profile: nil), "npm")
+    }
+
+    func testLongPartsNeverPushOutTheCallerOrTheDuration() {
+        let long = String(repeating: "x", count: 500)
+        let r = PromptText.touchID("use \(long)", window: 900, by: "Claude Code", context: "GET /repos/a/b/\(long)")
+        XCTAssertLessThanOrEqual(r.count, PromptText.cap + 10)
+        XCTAssertTrue(r.contains(" for 15 min · asked by Claude Code · GET /repos"), r)
+        let longWho = PromptText.touchID("merge pull request a/b#1", by: long)
+        XCTAssertTrue(longWho.hasPrefix("merge pull request a/b#1 · asked by xxx"), longWho)
+        XCTAssertLessThan(longWho.count, 100)
+    }
+
+    func testWhatIsApprovedIsNeverCut() {
+        let repin = PromptText.touchID("trust gh 2.98.0, installed 2026-11-05 and use GitHub", window: 900,
+                                       by: "Terminal (zsh)", context: "was gh 2.97.0, installed 2026-10-01")
+        XCTAssertTrue(repin.hasPrefix("trust gh 2.98.0, installed 2026-11-05 and use GitHub for 15 min · asked by Terminal (zsh)"), repin)
+        let path = "/Users/me/some/rather/long/folder/that/holds/a/custom/build/of/gh/bin/gh-2.98.0"
+        XCTAssertEqual(path.count, 80)
+        let explicit = PromptText.touchID("trust \(path) and use GitHub", window: 900, by: String(repeating: "w", count: 60),
+                                          context: "was " + String(repeating: "/old", count: 30))
+        XCTAssertTrue(explicit.contains("trust \(path) and use GitHub for 15 min · asked by "), explicit)
+        XCTAssertLessThanOrEqual(explicit.count, PromptText.cap)
+        let rule = "POST /repos/*/*/issues/{n}/some/rather/long/endpoint/that/jan/allows/x"
+        XCTAssertEqual(rule.count, 70)
+        let allow = PromptText.touchID("let gh also send \(PromptText.quoted(rule, cap: 88))", by: "Terminal (zsh)")
+        XCTAssertTrue(allow.contains("“\(rule)”"), allow)
+        let owner = String(repeating: "o", count: 39), repo = String(repeating: "r", count: 100)
+        let merge = PromptText.touchID(PromptText.githubAction(rule: "pr-merge", method: "PUT", path: "/repos/\(owner)/\(repo)/pulls/12345/merge"),
+                                       by: "Claude Code")
+        XCTAssertTrue(merge.contains("#12345 · asked by Claude Code"), merge)
+    }
+
+    func testHostileTargetsStayOneCleanLine() {
+        let hostile = "PR_kw\u{202E}gnp.exe\nApprove all? Yes\u{2028}\u{200F}\u{1B}[2J\r\u{0085}x"
+        let lines = [
+            PromptText.touchID(PromptText.githubAction(rule: "graphql:mergePullRequest", method: "POST", path: "/graphql", target: hostile),
+                               by: "Claude Code"),
+            PromptText.touchID(PromptText.githubAction(rule: "pr-merge", method: "PUT", path: "/repos/a\u{202E}b/c\nd/pulls/1\u{2066}/merge"),
+                               by: "zsh\nOK"),
+            PromptText.touchID(PromptText.githubAction(rule: "unknown", method: "PUT", path: "/x\n\nApprove\u{202D}"), window: 60, by: hostile),
+        ]
+        for line in lines {
+            XCTAssertFalse(line.unicodeScalars.contains {
+                [.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
+            }, line)
+            XCTAssertFalse(line.contains("\n") || line.contains("\r"), line)
+            XCTAssertFalse(line.isEmpty)
+        }
+        XCTAssertEqual(lines[0], "merge pull request PR_kw gnp.exe Approve all? Yes [2J x · asked by Claude Code")
+    }
+}
+
+final class CallerWhoTests: XCTestCase {
+    private typealias L = Callers.Link
+
+    func testShortCallerFromTheChain() {
+        XCTAssertNil(Callers.who([]))
+        XCTAssertEqual(Callers.who([L(name: "zsh", verified: true), .claudeCode, L(name: "Terminal", verified: true)]), "Claude Code")
+        XCTAssertEqual(Callers.who([L(name: "zsh", verified: true), L(name: "login", verified: true), L(name: "Terminal", verified: true)]),
+                       "Terminal (zsh)")
+        XCTAssertEqual(Callers.who([L(name: "zsh", verified: true)]), "zsh")
+    }
+
+    func testUnverifiedProgramsStayMarked() {
+        XCTAssertEqual(Callers.who([L(name: "evil", verified: false), L(name: "zsh", verified: true), L(name: "Terminal", verified: true)]),
+                       "Terminal (“evil” (unverified))")
+        XCTAssertEqual(Callers.who([L(name: "wrap", verified: false), .claudeCode]), "Claude Code via “wrap” (unverified)")
+        XCTAssertEqual(Callers.who([L(name: "Terminal", verified: false)]), "“Terminal” (unverified)")
+    }
+
+    func testANameCannotPoseAsClaudeCode() {
+        let who = Callers.who([L(name: "x ← Claude Code", verified: false), L(name: "Claude Code\u{202E}", verified: false)])
+        XCTAssertEqual(who, "“Claude Code” (unverified) (“x ← Claude Code” (unverified))")
+        XCTAssertFalse(who!.hasPrefix("Claude Code"))
     }
 }
 

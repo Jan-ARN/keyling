@@ -129,7 +129,7 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(graphql("mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { url } } }"),
                        .allow(rule: "graphql-mutation"))
         XCTAssertEqual(graphql(merge, variables: ["input": ["pullRequestId": "PR_1", "mergeMethod": "SQUASH"]]),
-                       .stepUp(rule: "graphql:mergePullRequest", detail: "GraphQL mergePullRequest PR_1"))
+                       .stepUp(rule: "graphql:mergePullRequest", detail: "PR_1"))
     }
 
     private let merge = "mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}"
@@ -144,7 +144,7 @@ final class PolicyTests: XCTestCase {
         let one = ["input": ["pullRequestId": "PR_1"]]
         XCTAssertEqual(graphql("mutation M($input: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input: $input) { clientMutationId } }",
                                variables: one),
-                       .stepUp(rule: "graphql:enablePullRequestAutoMerge", detail: "GraphQL enablePullRequestAutoMerge PR_1"))
+                       .stepUp(rule: "graphql:enablePullRequestAutoMerge", detail: "PR_1"))
         let refused: [(String, [String: Any])] = [
             ("mutation($a: MergePullRequestInput!, $b: MergePullRequestInput!) { a: mergePullRequest(input: $a) { clientMutationId } b: mergePullRequest(input: $b) { clientMutationId } }",
              ["a": ["pullRequestId": "X"], "b": ["pullRequestId": "Y"]]),
@@ -166,7 +166,7 @@ final class PolicyTests: XCTestCase {
 
     func testApprovalsNeedTouchIDCommentsDoNot() {
         XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "APPROVE"]]),
-                       .stepUp(rule: "graphql:approve", detail: "GraphQL approve pull request PR_1"))
+                       .stepUp(rule: "graphql:approve", detail: "PR_1"))
         XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "COMMENT", "body": "x"]]),
                        .allow(rule: "graphql-mutation"))
         XCTAssertEqual(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": "REQUEST_CHANGES"]]),
@@ -176,11 +176,11 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(isDenied(graphql(review, variables: ["input": ["pullRequestId": "PR_1", "event": 1]])))
 
         XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"APPROVE","body":"lgtm"}"#),
-                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews"))
+                       .stepUp(rule: "pr-approve"))
         XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"approve"}"#),
-                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews"))
+                       .stepUp(rule: "pr-approve"))
         XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews/7/events", body: #"{"event":"APPROVE"}"#),
-                       .stepUp(rule: "pr-approve", detail: "approve POST /repos/a/b/pulls/3/reviews/7/events"))
+                       .stepUp(rule: "pr-approve"))
         XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"event":"COMMENT","body":"x"}"#), .allow(rule: "pr-review"))
         XCTAssertEqual(check("POST", "/repos/a/b/pulls/3/reviews", body: #"{"body":"pending"}"#), .allow(rule: "pr-review"))
         XCTAssertTrue(isDenied(check("POST", "/repos/a/b/pulls/3/reviews", body: "not json")))

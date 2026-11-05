@@ -9,8 +9,8 @@ enum CallerClass: String, Codable {
 
 enum PolicyDecision: Equatable {
     case allow(rule: String)
-    /// Allowed after a Touch ID confirmation for this one request. `detail` is what the prompt
-    /// names when the method and path alone don't say what is approved (GraphQL).
+    /// Allowed after a Touch ID confirmation for this one request. `detail` is the target the
+    /// prompt names when the path alone doesn't say what is approved (a GraphQL PR node id).
     case stepUp(rule: String, detail: String? = nil)
     case deny(rule: String, message: String)
     case unknownHost

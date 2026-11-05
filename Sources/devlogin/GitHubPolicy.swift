@@ -171,7 +171,7 @@ enum GitHubPolicy {
         switch object["event"] {
         case nil, is NSNull: return .allow(rule: rule)
         case let event as String where harmlessReviewEvents.contains(event.uppercased()): return .allow(rule: rule)
-        case is String: return .stepUp(rule: "pr-approve", detail: "approve \(r.method) \(r.path)")
+        case is String: return .stepUp(rule: "pr-approve")
         default: return .deny(rule: "\(rule):unreadable", message: "blocked by DevLogin: a review event it cannot read")
         }
     }
@@ -289,11 +289,11 @@ enum GitHubPolicy {
               let pullRequest = input["pullRequestId"] as? String
         else { return shape }
         let target = PromptText.clean(pullRequest, cap: 40)
-        guard name == graphqlReview else { return .stepUp(rule: "graphql:\(name)", detail: "GraphQL \(name) \(target)") }
+        guard name == graphqlReview else { return .stepUp(rule: "graphql:\(name)", detail: target) }
         switch input["event"] {
         case nil, is NSNull: return .allow(rule: "graphql-mutation")
         case let event as String where harmlessReviewEvents.contains(event): return .allow(rule: "graphql-mutation")
-        case is String: return .stepUp(rule: "graphql:approve", detail: "GraphQL approve pull request \(target)")
+        case is String: return .stepUp(rule: "graphql:approve", detail: target)
         default: return shape
         }
     }

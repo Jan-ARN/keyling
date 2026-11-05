@@ -89,7 +89,8 @@ enum Proxy {
         let secret = injects ? try unlockedSecret(key, session: session, head: head) : nil
         if case .stepUp(let rule, let detail) = decision {
             guard !session.noPrompt else { throw ProxyRefusal(403, "\(rule):background", "blocked by DevLogin: \(rule) needs Touch ID") }
-            let reason = PromptText.request(caller: session.caller.label, action: detail ?? "\(head.method) \(head.path)")
+            let reason = PromptText.touchID(PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: detail),
+                                            by: session.caller.who ?? session.caller.label)
             do {
                 try AgentServer.broker.run("step-up:\(UUID().uuidString)") { try TouchID.confirm(reason) }
             } catch {
@@ -113,8 +114,9 @@ enum Proxy {
         if let value = AgentServer.windows.use(key) { return value }
         let locked = ProxyRefusal(403, "locked", "blocked by DevLogin: locked; run `devlogin unlock \(session.id)`")
         guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }
-        let reason = PromptText.clean("\(PromptText.request(caller: session.caller.label, method: head.method, path: head.path)), "
-            + "and keep \(session.id) unlocked for \(session.policy.windowSeconds / 60) min")
+        let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
+                                        window: session.policy.windowSeconds, by: session.caller.who ?? session.caller.label,
+                                        context: "\(head.method) \(head.path)")
         do {
             try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) }) {
                 let value = try Secrets.open(session.record, reason: reason)
