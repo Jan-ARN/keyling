@@ -36,7 +36,7 @@ final class PolicyTests: XCTestCase {
         for host in ["productionresultssa0.blob.core.windows.net", "productionresultssa17.blob.core.windows.net",
                      "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com",
                      "pipelinesghubeus22.actions.githubusercontent.com", "ProductionResultsSA3.blob.core.windows.net",
-                     "tmaproduction.blob.core.windows.net"] {
+                     "tmaproduction.blob.core.windows.net", "tuf-repo.github.com", "tuf-repo-cdn.sigstore.dev"] {
             XCTAssertEqual(check("GET", "/actions-results/x/logs.txt", host: host), .allow(rule: "pass-host"), host)
             XCTAssertTrue(isDenied(check("PUT", "/actions-results/x", host: host)), host)
         }

@@ -308,8 +308,9 @@ extension ProxyProfile {
         // (`gh run view --log`, `gh run download`). Downloads only, never with the token.
         passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com",
                     "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com",
-                    // Attestation bundles (`gh attestation verify`, a CLI checking its own update).
-                    "tmaproduction.blob.core.windows.net"],
+                    // `gh attestation verify` (a CLI checking its own update): attestation bundles, and the
+                    // signed Sigstore trust roots (TUF) of GitHub's and the public instance.
+                    "tmaproduction.blob.core.windows.net", "tuf-repo.github.com", "tuf-repo-cdn.sigstore.dev"],
         passHostPatterns: [#"productionresultssa[0-9]{1,2}\.blob\.core\.windows\.net"#,
                            #"pipelinesghubeus[0-9]{1,2}\.actions\.githubusercontent\.com"#],
         capabilityFormat: "token %s",
