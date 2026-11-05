@@ -106,6 +106,22 @@ final class SecretOpsPresenceTests: XCTestCase {
         XCTAssertEqual(memory.records, before)
     }
 
+    func testExtraRuleUnderAHardDenyIsRefusedBeforeAnyPrompt() throws {
+        let key = P256.KeyAgreement.PrivateKey()
+        let policy = #"{"binary":"/bin/ls","binarySHA256":"ab","envVar":"GH_TOKEN","id":"gh","requestedPath":"/bin/ls","windowSeconds":900,"mode":"proxy","profile":"github","cdhash":"00"}"#
+        let (ephemeral, sealed) = try SecretCrypto.seal("secret", policy: Data(policy.utf8), recipient: key.publicKey)
+        try Secrets.save(SecretRecord(policy: Data(policy.utf8), enclaveKey: key.rawRepresentation, ephemeralPublicKey: ephemeral, sealed: sealed), id: "gh")
+        var asked = false
+        let presence = Presence(confirm: { _ in asked = true }, open: { _, _ in asked = true; return "secret" })
+        for rule in ["DELETE /repos/*/*/git/refs/heads/*", "PUT /repos/*/*/contents/*", "POST /user/repos", "POST /repositories/*/hooks"] {
+            XCTAssertThrowsError(try SecretOps.allow("gh", rule: rule, presence: presence), rule)
+        }
+        XCTAssertFalse(asked)
+        XCTAssertNil(GitHubPolicy.hardDenyCovering(try RoutePattern.parseExtra("POST /repos/*/*/milestones")))
+        XCTAssertNoThrow(try SecretOps.allow("gh", rule: "POST /repos/*/*/milestones", presence: presence))
+        XCTAssertTrue(asked)
+    }
+
     func testRenewURLMustBeGitHubBeforeAnyPrompt() {
         var asked = false
         let presence = Presence(confirm: { _ in asked = true }, open: { _, _ in asked = true; return "x" })

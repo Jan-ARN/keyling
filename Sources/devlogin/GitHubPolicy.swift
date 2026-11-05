@@ -126,6 +126,20 @@ enum GitHubPolicy {
         return writeDenied
     }
 
+    /// The hard deny that would win over an extra rule, tried with sample paths (each `*` as a
+    /// name and as a number, so the `/repositories/{id}` alias is tried too).
+    static func hardDenyCovering(_ rule: RoutePattern) -> String? {
+        for fill in ["x", "1"] {
+            let segs = segments("/" + rule.segments.map { $0 == "*" ? fill : $0 }.joined(separator: "/"))
+            for method in rule.methods {
+                if let hit = hardDeny.first(where: { $0.matches(method: method, segments: segs) }) {
+                    return "/" + hit.segments.joined(separator: "/")
+                }
+            }
+        }
+        return nil
+    }
+
     // MARK: Branch delete after a merge
 
     /// `gh pr merge --delete-branch` deletes the head branch right after the merge. Deleting refs is
@@ -250,5 +264,6 @@ extension ProxyProfile {
         bodyCap: { host, path in host == "api.github.com" && path.lowercased() == "/graphql" ? GitHubPolicy.graphqlBodyCap : GitHubPolicy.restBodyCap },
         canonicalBody: GitHubPolicy.canonicalBody,
         grantsFollowUp: ["pr-merge", "graphql:mergePullRequest"],
-        isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge)
+        isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge,
+        shadowsExtra: GitHubPolicy.hardDenyCovering)
 }

@@ -413,6 +413,10 @@ enum SecretOps {
 
     static func allow(_ id: String, rule: String, presence: Presence = .touchID) throws -> SecretPolicy {
         let pattern = try RoutePattern.parseExtra(rule)
+        let policy = try Secrets.load(id).decodedPolicy()
+        if let profile = policy.profile.flatMap(ProxyProfile.named), let deny = profile.shadowsExtra(pattern) {
+            throw CLIError("DevLogin never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open")
+        }
         let canonical = "\(pattern.methods.sorted().joined(separator: "|")) /\(pattern.segments.joined(separator: "/"))"
         return try change(id, presence: presence, reason: { _ in "let \(id) also do \(canonical)" }) {
             guard $0.isProxy else { throw CLIError("\(id) is not a proxy secret") }

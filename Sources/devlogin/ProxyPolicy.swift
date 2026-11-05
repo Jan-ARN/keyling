@@ -94,6 +94,8 @@ struct ProxyProfile {
     /// and the requests that count as that follow-up (checked before the policy).
     var grantsFollowUp: Set<String> = []
     var isFollowUp: (ProxyRequest) -> Bool = { _ in false }
+    /// Why an extra rule could never take effect (a hard deny covers it), or nil.
+    var shadowsExtra: (RoutePattern) -> String? = { _ in nil }
 
     func authorization(_ secret: String) -> String { authFormat.replacingOccurrences(of: "%s", with: secret) }
 
