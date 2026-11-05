@@ -89,13 +89,15 @@ final class HTTPHeadTests: XCTestCase {
 
     func testEncodedSlashOnlyInBranchAndLabelNames() {
         for p in ["/repos/a/b/git/refs/heads/feature%2Fx", "/repos/a/b/git/refs/heads/jan%2Fv1.2%2Ffix",
-                  "/repos/a/b/labels/area%2Fui", "/repos/acme/web-app/issues/12/labels/area%2fui"] {
+                  "/repos/a/b/labels/area%2Fui", "/repos/acme/web-app/issues/12/labels/area%2fui",
+                  "/repos/acme/my-cli/git/ref/tags%2F0.7.0", "/repos/a/b/git/matching-refs/heads%2Fjan"] {
             XCTAssertNoThrow(try HTTPHead.checkPath(p), p)
         }
         for p in ["/repos/a/b/git/refs/heads/x%2F..%2F..%2Fcontents", "/repos/a/b/git/refs/heads/%2F", "/repos/a/b/git/refs/heads/a%2F%2Fb",
                   "/repos/a/b/git/refs/heads/a%2F.", "/repos/a%2Fb/c/labels/x", "/repos/a/b%2Fc/labels/x",
                   "/repos/a/b/git/refs/tags/v%2F1", "/repos/a/b/contents/x%2Fy", "/repos/a/b/labels/x%2Fy/z",
-                  "/repos/a/b/issues/x/labels/a%2Fb", "/repos/a/b/git/refs/heads/a%2Fb%2E"] {
+                  "/repos/a/b/issues/x/labels/a%2Fb", "/repos/a/b/git/refs/heads/a%2Fb%2E",
+                  "/repos/a/b/git/ref/tags%2F..%2Fx", "/repos/a/b/git/ref/tags%2F0.7.0/x"] {
             XCTAssertThrowsError(try HTTPHead.checkPath(p), p)
         }
     }

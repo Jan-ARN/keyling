@@ -146,11 +146,13 @@ enum HTTPHead {
             || (c.isASCII && (c.isLetter || c.isNumber))
     }
 
-    /// The only places a `/` may arrive encoded: the last segment of a branch ref or a label,
-    /// because branch and label names can contain `/` and gh sends them as one escaped segment.
-    /// Owner and repo stay literal, so an encoded slash can't move a request to another route.
+    /// The only places a `/` may arrive encoded: the last segment of a branch ref, a label, or a
+    /// ref lookup (`git/ref/tags%2F0.7.0`, `git/matching-refs/…`: GitHub only reads there; how
+    /// `gh attestation verify` finds a release tag), because those names contain `/` and gh sends
+    /// them as one escaped segment. Owner and repo stay literal, so an encoded slash can't move a
+    /// request to another route.
     private static let encodedSlashRoutes =
-        #"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(git/refs/heads|labels|issues/[0-9]+/labels)/[^/]+$"#
+        #"^/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(git/refs/heads|git/ref|git/matching-refs|labels|issues/[0-9]+/labels)/[^/]+$"#
 
     /// A name segment whose encoded slashes are allowed: decoded, none of its parts may be empty,
     /// `.` or `..`, so it can't be read as a dot segment by anyone who decodes before routing.
