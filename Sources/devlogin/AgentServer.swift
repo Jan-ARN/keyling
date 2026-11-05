@@ -114,7 +114,7 @@ enum AgentServer {
             response.windowOpen = try openSession(request, peer: peer)
         case "prompt-begin":
             guard let id = request.id else { throw CLIError("missing id") }
-            switch broker.begin(id) {
+            switch broker.begin(id, asker: peer.pid) {
             case .go: response.admission = "go"
             case .wait(let until):
                 response.admission = "wait"

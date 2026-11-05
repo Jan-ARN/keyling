@@ -61,6 +61,8 @@ final class PromptBrokerTests: XCTestCase {
         let broker = PromptBroker(now: { clock.now })
         XCTAssertEqual(broker.begin("gh"), .go)
         clock.advance(PromptBroker.pendingTimeout + 1)
+        guard case .wait = broker.begin("gh") else { return XCTFail("an unanswered prompt ends like a denial, then spacing") }
+        clock.advance(PromptBroker.spacing)
         XCTAssertEqual(broker.begin("gh"), .go)
     }
 
@@ -175,5 +177,44 @@ final class FollowUpTests: XCTestCase {
         XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(6)), "used up")
         table.grantFollowUp(pid: me, now: t)
         XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(SessionTable.followUpWindow + 1)), "stale")
+    }
+}
+
+final class BrokerAskerTests: XCTestCase {
+    func testAPromptWhoseAskerDiedIsOverAtOnce() {
+        let clock = FakeClock()
+        var alive: Set<pid_t> = [100, 200]
+        let broker = PromptBroker(now: { clock.now }, isAlive: { alive.contains($0) })
+        XCTAssertEqual(broker.begin("gh", asker: 100), .go)
+        guard case .wait = broker.begin("gh", asker: 200) else { return XCTFail("the first prompt is still open") }
+        alive.remove(100)
+        XCTAssertEqual(broker.begin("gh", asker: 200), .wait(until: clock.now.addingTimeInterval(PromptBroker.spacing)),
+                       "a vanished asker counts as an answer: the usual spacing, not a 75 s freeze")
+        clock.now += PromptBroker.spacing
+        XCTAssertEqual(broker.begin("gh", asker: 200), .go)
+        XCTAssertTrue(broker.isBusy)
+        alive.remove(200)
+        XCTAssertFalse(broker.isBusy)
+    }
+
+    func testKillingTheAskerCountsAsADenial() {
+        let clock = FakeClock()
+        var alive: Set<pid_t> = []
+        let broker = PromptBroker(now: { clock.now }, isAlive: { alive.contains($0) })
+        for pid in pid_t(1)...3 {
+            alive.insert(pid)
+            XCTAssertEqual(broker.begin("gh", asker: pid), .go)
+            alive.remove(pid)
+            if pid < 3 {
+                guard case .wait = broker.begin("gh", asker: 9) else { return XCTFail("spacing after an abandoned prompt") }
+                clock.now += PromptBroker.spacing
+            }
+        }
+        guard case .refuse = broker.begin("gh", asker: 9) else { return XCTFail("three abandoned prompts start the backoff") }
+    }
+
+    func testProcessExists() {
+        XCTAssertTrue(PromptBroker.processExists(getpid()))
+        XCTAssertTrue(PromptBroker.processExists(1), "launchd: EPERM still means it exists")
     }
 }

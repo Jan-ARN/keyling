@@ -18,19 +18,56 @@ final class PromptBroker {
     /// A prompt whose asker vanished without answering counts as over after this long.
     static let pendingTimeout: TimeInterval = 75
 
+    private struct Pending {
+        var since: Date
+        /// The process that will answer; its prompt is over when it is gone (Ctrl-C, Esc in Claude Code).
+        var asker: pid_t
+    }
+
     private let lock = NSLock()
-    private var pending: [String: Date] = [:]
+    private var pending: [String: Pending] = [:]
     private var lastPromptEnd: Date?
     private var denials = 0
     private(set) var cooldownUntil: Date?
     private let now: () -> Date
+    private let isAlive: (pid_t) -> Bool
 
-    init(now: @escaping () -> Date = Date.init) { self.now = now }
+    init(now: @escaping () -> Date = Date.init, isAlive: @escaping (pid_t) -> Bool = PromptBroker.processExists) {
+        self.now = now
+        self.isAlive = isAlive
+    }
 
-    func begin(_ key: String) -> Admission {
+    static func processExists(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    /// Drops prompts that are over without an answer (timed out, or the asker is gone). They count
+    /// as a denial, so killing the asker can't skip the spacing or the backoff.
+    private func prunePending(_ t: Date) {
+        for (key, p) in pending where t.timeIntervalSince(p.since) >= Self.pendingTimeout || !isAlive(p.asker) {
+            pending[key] = nil
+            record(approved: false, at: t)
+        }
+    }
+
+    private func record(approved: Bool, at t: Date) {
+        lastPromptEnd = t
+        if approved {
+            denials = 0
+            cooldownUntil = nil
+        } else {
+            denials += 1
+            if denials >= Self.deniesBeforeBackoff {
+                let backoff = 30 * pow(2, Double(denials - Self.deniesBeforeBackoff))
+                cooldownUntil = t.addingTimeInterval(min(backoff, Self.maxBackoff))
+            }
+        }
+    }
+
+    func begin(_ key: String, asker: pid_t = getpid()) -> Admission {
         lock.withLock {
             let t = now()
-            pending = pending.filter { t.timeIntervalSince($0.value) < Self.pendingTimeout }
+            prunePending(t)
             if let until = cooldownUntil, until > t {
                 return .refuse("Touch ID was denied \(denials) times in a row; not asking again for "
                     + "\(Int(until.timeIntervalSince(t).rounded(.up))) s")
@@ -39,7 +76,7 @@ final class PromptBroker {
             if let last = lastPromptEnd, t.timeIntervalSince(last) < Self.spacing {
                 return .wait(until: last.addingTimeInterval(Self.spacing))
             }
-            pending[key] = t
+            pending[key] = Pending(since: t, asker: asker)
             return .go
         }
     }
@@ -47,25 +84,15 @@ final class PromptBroker {
     func end(_ key: String, approved: Bool) {
         lock.withLock {
             guard pending.removeValue(forKey: key) != nil else { return }
-            let t = now()
-            lastPromptEnd = t
-            if approved {
-                denials = 0
-                cooldownUntil = nil
-            } else {
-                denials += 1
-                if denials >= Self.deniesBeforeBackoff {
-                    let backoff = 30 * pow(2, Double(denials - Self.deniesBeforeBackoff))
-                    cooldownUntil = t.addingTimeInterval(min(backoff, Self.maxBackoff))
-                }
-            }
+            record(approved: approved, at: now())
         }
     }
 
     var isBusy: Bool {
         lock.withLock {
             let t = now()
-            return pending.contains { t.timeIntervalSince($0.value) < Self.pendingTimeout } || (cooldownUntil.map { $0 > t } ?? false)
+            prunePending(t)
+            return !pending.isEmpty || (cooldownUntil.map { $0 > t } ?? false)
         }
     }
 
