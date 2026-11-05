@@ -82,7 +82,7 @@ final class ExecEnvTests: XCTestCase {
 
     func testSetupGhIsByteExactAndPrivate() throws {
         XCTAssertEqual(GhSetup.configYAML(socket: "/S/gh.sock"), """
-            # Written by `devlogin secret setup-gh`. gh sends every API request to DevLogin's proxy.
+            # Written by `keyling secret setup-gh`. gh sends every API request to Keyling's proxy.
             version: "1"
             git_protocol: ssh
             prompt: enabled

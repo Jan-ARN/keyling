@@ -14,6 +14,7 @@ struct KeychainError: Error, CustomStringConvertible {
 /// One generic-password item per account in the login keychain, all under one service. Every
 /// query is pinned to the login keychain (see LoginKeychain).
 enum Keychain {
+    /// Kept on purpose after the rename to Keyling: the keychain service of every stored login.
     static let service = "dev-login"
 
     private static func query(_ id: String? = nil) -> [String: Any] {
@@ -40,7 +41,7 @@ enum Keychain {
 
     static func get(_ id: String) throws -> Account {
         guard let account = try list().first(where: { $0.id == id }) else {
-            throw KeychainError(message: "no account '\(id)' (run `devlogin list`)")
+            throw KeychainError(message: "no account '\(id)' (run `keyling list`)")
         }
         return account
     }
@@ -82,6 +83,7 @@ enum Keychain {
     private static func attributes(_ account: Account) -> [String: Any] {
         [
             kSecAttrLabel as String: account.name.isEmpty ? account.id : account.name,
+            // Kept on purpose after the rename to Keyling, like the label of stored secrets: matches the items already there.
             kSecAttrDescription as String: "Dev Login account",
             kSecAttrGeneric as String: (try? JSONEncoder().encode(account.meta)) ?? Data(),
         ]

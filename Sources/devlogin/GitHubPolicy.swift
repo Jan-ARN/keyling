@@ -102,19 +102,19 @@ enum GitHubPolicy {
         if r.host == "api.github.com", r.method == "POST", segs == privateRepoRoute { return privateRepoREST(r.body) }
         if let hit = hardDeny.first(where: { $0.matches(method: r.method, segments: segs) }) {
             return .deny(rule: "hard-deny:/" + hit.segments.joined(separator: "/"),
-                         message: "blocked by DevLogin: \(r.method) \(r.path) is never allowed")
+                         message: "blocked by Keyling: \(r.method) \(r.path) is never allowed")
         }
         if r.host == "api.github.com", segs == ["graphql"] {
-            return r.method == "POST" ? graphql(r.body) : .deny(rule: "graphql-get", message: "blocked by DevLogin: GraphQL over GET")
+            return r.method == "POST" ? graphql(r.body) : .deny(rule: "graphql-get", message: "blocked by Keyling: GraphQL over GET")
         }
         if ["GET", "HEAD"].contains(r.method) {
-            return r.host == "api.github.com" ? .allow(rule: "read") : .deny(rule: "upload-read", message: "blocked by DevLogin")
+            return r.host == "api.github.com" ? .allow(rule: "read") : .deny(rule: "upload-read", message: "blocked by Keyling")
         }
         let writeDenied = PolicyDecision.deny(rule: "write-not-allowed",
-                                              message: "blocked by DevLogin: write \(r.method) \(r.path) not allowed")
+                                              message: "blocked by Keyling: write \(r.method) \(r.path) not allowed")
         if let rule = stepUp.first(where: { $0.host == r.host && $0.pattern.matches(method: r.method, segments: segs) }) {
             if caller == .claudeCode, rule.name.hasPrefix("release") {
-                return .deny(rule: "\(rule.name):claude-code", message: "blocked by DevLogin: releases are not for agents")
+                return .deny(rule: "\(rule.name):claude-code", message: "blocked by Keyling: releases are not for agents")
             }
             return .stepUp(rule: rule.name)
         }
@@ -166,13 +166,13 @@ enum GitHubPolicy {
     static func review(_ r: ProxyRequest, rule: String) -> PolicyDecision {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(r.body))) as? [String: Any] else {
             return r.body.isEmpty ? .allow(rule: rule)
-                : .deny(rule: "\(rule):unreadable", message: "blocked by DevLogin: a review body it cannot read")
+                : .deny(rule: "\(rule):unreadable", message: "blocked by Keyling: a review body it cannot read")
         }
         switch object["event"] {
         case nil, is NSNull: return .allow(rule: rule)
         case let event as String where harmlessReviewEvents.contains(event.uppercased()): return .allow(rule: rule)
         case is String: return .stepUp(rule: "pr-approve")
-        default: return .deny(rule: "\(rule):unreadable", message: "blocked by DevLogin: a review event it cannot read")
+        default: return .deny(rule: "\(rule):unreadable", message: "blocked by Keyling: a review event it cannot read")
         }
     }
 
@@ -210,7 +210,7 @@ enum GitHubPolicy {
                                               "hasWikiEnabled", "clientMutationId"]
     static let notPrivate = PolicyDecision.deny(
         rule: "repo-create:not-private",
-        message: "blocked by DevLogin: only private repos on your own account (gh repo create NAME --private)")
+        message: "blocked by Keyling: only private repos on your own account (gh repo create NAME --private)")
 
     static func isTrue(_ value: Any?) -> Bool {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
@@ -260,11 +260,11 @@ enum GitHubPolicy {
               let object = try? JSONSerialization.jsonObject(with: Data(canonical)) as? [String: Any],
               let query = object["query"] as? String,
               let summary = try? GraphQLScan.scan(query)
-        else { return .deny(rule: "graphql-unreadable", message: "blocked by DevLogin: GraphQL request it cannot read") }
-        if summary.hasSubscription { return .deny(rule: "graphql-subscription", message: "blocked by DevLogin: subscriptions") }
+        else { return .deny(rule: "graphql-unreadable", message: "blocked by Keyling: GraphQL request it cannot read") }
+        if summary.hasSubscription { return .deny(rule: "graphql-subscription", message: "blocked by Keyling: subscriptions") }
         let refused = summary.mutationFields.subtracting(graphqlAllow).subtracting(graphqlStepUp).subtracting([graphqlCreateRepo])
         if let first = refused.sorted().first {
-            return .deny(rule: "graphql-mutation:\(first)", message: "blocked by DevLogin: mutation \(first) not allowed")
+            return .deny(rule: "graphql-mutation:\(first)", message: "blocked by Keyling: mutation \(first) not allowed")
         }
         let variables = object["variables"] as? [String: Any] ?? [:]
         if summary.mutationFields.contains(graphqlCreateRepo) { return privateRepoGraphQL(summary, variables: variables) }
@@ -281,7 +281,7 @@ enum GitHubPolicy {
     /// a fingerprint approves, and one fingerprint can't approve a batch.
     static func sensitiveMutation(_ name: String, summary: GraphQLScan.Summary, variables: [String: Any]) -> PolicyDecision {
         let shape = PolicyDecision.deny(rule: "graphql-\(name):shape",
-                                        message: "blocked by DevLogin: \(name) must be the only mutation in its request, with input: $variable")
+                                        message: "blocked by Keyling: \(name) must be the only mutation in its request, with input: $variable")
         guard summary.operationCount == 1, summary.mutationFieldCount == 1, !summary.mutationUsesFragments,
               let field = summary.directMutationFields.first, field.name == name, field.arguments.count == 1,
               case .variable(let variable)? = field.arguments["input"],

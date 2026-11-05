@@ -12,14 +12,14 @@ struct SecretPolicy: Codable, Equatable {
     var requestedPath: String
     /// Absolute, symlink-resolved path of the only program that may receive the secret.
     var binary: String
-    /// SHA-256 of that program. A replaced binary is refused until `devlogin repin`.
+    /// SHA-256 of that program. A replaced binary is refused until `keyling repin`.
     var binarySHA256: String
     /// Environment variable the secret (env mode) or the capability (proxy mode) goes in.
     var envVar: String
     /// Idle seconds one fingerprint keeps the secret usable. 0 asks every time.
     var windowSeconds: Int
 
-    /// "proxy": the program only ever holds a capability and DevLogin adds the real credential.
+    /// "proxy": the program only ever holds a capability and Keyling adds the real credential.
     /// "env" (or absent, v1): the program gets the secret itself.
     var mode: String?
     var profile: String?
@@ -27,7 +27,7 @@ struct SecretPolicy: Codable, Equatable {
     var cdhash: String?
     var expires: Date?
     var renewURL: String?
-    /// Extra write rules Jan allowed with `devlogin policy allow`.
+    /// Extra write rules Jan allowed with `keyling policy allow`.
     var extraAllow: [String]?
 
     var isProxy: Bool { mode == "proxy" }
@@ -120,7 +120,7 @@ enum Expiry {
     /// Throws once expired. Returns a reminder in the last week, nil otherwise.
     static func check(_ record: SecretRecord, id: String) throws -> String? {
         guard let date = record.effectiveExpiry else { return nil }
-        let renew = record.effectiveRenewURL.map { " Make a new one at \($0), then `devlogin secret add \(id)` again." } ?? ""
+        let renew = record.effectiveRenewURL.map { " Make a new one at \($0), then `keyling secret add \(id)` again." } ?? ""
         let days = daysLeft(date)
         if days < 0 { throw CLIError("the \(id) token expired on \(describe(date)).\(renew)") }
         guard days <= warnDays else { return nil }
@@ -134,13 +134,14 @@ enum Expiry {
         guard (try? String(contentsOfFile: marker, encoding: .utf8)) != today else { return }
         try? Support.ensureFolder()
         try? today.write(toFile: marker, atomically: true, encoding: .utf8)
-        FileHandle.standardError.write(Data("devlogin: \(message)\n".utf8))
+        FileHandle.standardError.write(Data("keyling: \(message)\n".utf8))
     }
 }
 
 /// ECIES to a Secure Enclave key: a fresh ephemeral key agrees with the recipient, HKDF makes
 /// the AES-GCM key, and the policy bytes are the associated data.
 enum SecretCrypto {
+    /// Kept on purpose after the rename to Keyling: the HKDF info of every sealed secret; changing it breaks decryption.
     private static let info = Data("devlogin secret v1".utf8)
 
     static func seal(_ value: String, policy: Data, recipient: P256.KeyAgreement.PublicKey) throws
@@ -160,7 +161,7 @@ enum SecretCrypto {
             let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: record.sealed), using: key, authenticating: record.policy)
             return String(decoding: plain, as: UTF8.self)
         } catch {
-            throw CLIError("the stored secret or its policy was changed outside Dev Login; remove it and add it again")
+            throw CLIError("the stored secret or its policy was changed outside Keyling; remove it and add it again")
         }
     }
 
@@ -170,6 +171,7 @@ enum SecretCrypto {
 }
 
 enum Secrets {
+    /// Kept on purpose after the rename to Keyling: the keychain service of every stored secret.
     static let service = "dev-login-secret"
     /// Swapped for a file store in the DEBUG harness and a memory store in tests.
     static var store: RecordStore = DebugSeams.harness ? FileRecordStore() : KeychainRecordStore()
@@ -253,7 +255,7 @@ enum Secrets {
     static func ids() throws -> [String] { try store.ids() }
 
     static func load(_ id: String) throws -> SecretRecord {
-        guard let data = try store.data(id) else { throw CLIError("no secret '\(id)' (run `devlogin secret list`)") }
+        guard let data = try store.data(id) else { throw CLIError("no secret '\(id)' (run `keyling secret list`)") }
         return try JSONDecoder().decode(SecretRecord.self, from: data)
     }
 
@@ -425,7 +427,7 @@ enum SecretOps {
         let pattern = try RoutePattern.parseExtra(rule)
         let policy = try Secrets.load(id).decodedPolicy()
         if let profile = policy.profile.flatMap(ProxyProfile.named), let deny = profile.shadowsExtra(pattern) {
-            throw CLIError("DevLogin never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open")
+            throw CLIError("Keyling never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open")
         }
         let canonical = "\(pattern.methods.sorted().joined(separator: "|")) /\(pattern.segments.joined(separator: "/"))"
         return try change(id, presence: presence, reason: { _ in "let \(id) also send \(PromptText.quoted(canonical, cap: 88))" }) {

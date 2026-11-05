@@ -198,7 +198,7 @@ enum HTTPHead {
         return Data(kept.joined(separator: "\r\n").utf8)
     }
 
-    /// A small response DevLogin writes itself (denials, upstream failures).
+    /// A small response Keyling writes itself (denials, upstream failures).
     static func response(status: Int, message: String) -> Data {
         let reason = [400: "Bad Request", 403: "Forbidden", 421: "Misdirected Request", 502: "Bad Gateway"][status] ?? "Error"
         let json = (try? JSONSerialization.data(withJSONObject: ["message": message])) ?? Data("{}".utf8)

@@ -1,8 +1,14 @@
-# DevLogin security model
+# Keyling security model
 
-DevLogin keeps test-account passwords and terminal tokens away from the programs and agents
+Keyling keeps test-account passwords and terminal tokens away from the programs and agents
 that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as Jan from
 *using* what Jan has unlocked. It tries hard to stop that malware from *taking* it.
+
+Keyling was called DevLogin. Everything that stores or binds data kept the old name on purpose:
+the bundle id `io.github.jan-arn.keyling` (keychain access, designated requirement, permissions),
+the keychain services `dev-login` and `dev-login-secret`, `~/Library/Application Support/DevLogin`
+with its sockets, `~/Library/Logs/DevLogin`, and the `DEVLOGIN_*` variables.
+`~/.local/bin/devlogin` still links to the `keyling` binary.
 
 ## How gh works now
 
@@ -10,13 +16,13 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
   (`.biometryCurrentSet`). The policy is the AES-GCM associated data: the program, its cdhash,
   the mode, expiry, renew link and extra rules. Changing any of it without Touch ID breaks
   decryption.
-- `gh` (the `~/.local/bin/gh` wrapper) runs `devlogin exec gh -- …`. In proxy mode gh never gets
+- `gh` (the `~/.local/bin/gh` wrapper) runs `keyling exec gh -- …`. In proxy mode gh never gets
   the token. It gets a random 32-byte capability in `GH_TOKEN`, and its config
   (`~/Library/Application Support/DevLogin/gh/config.yml`) sends every API request as plain HTTP
   over `gh.sock` (gh's `http_unix_socket` setting).
-- The DevLogin agent answers on `gh.sock`. For every connection it checks:
+- The Keyling agent answers on `gh.sock`. For every connection it checks:
   1. the kernel's audit token: pid and pidversion;
-  2. a live session for that pid, opened by `devlogin exec` just before it exec'd gh, with
+  2. a live session for that pid, opened by `keyling exec` just before it exec'd gh, with
      exactly one exec since (kqueue `NOTE_EXEC`/`NOTE_EXIT`);
   3. the running code's cdhash, which must match the gh binary Jan trusted;
   4. `CS_VALID` set and `CS_DEBUGGED` clear;
@@ -33,7 +39,7 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
 - **Reads** (GET/HEAD on api.github.com) pass.
 - **Writes** pass only on an allowlist: issues, comments, labels, assignees, PRs, reviews,
   requested reviewers, update-branch, reactions, repo labels, and Actions rerun and cancel.
-  Anything else returns `403 blocked by DevLogin: write <METHOD> <path> not allowed`.
+  Anything else returns `403 blocked by Keyling: write <METHOD> <path> not allowed`.
 - **New private repos** on Jan's own account pass (`gh repo create NAME --private`): GraphQL
   `createRepository` alone with `visibility: PRIVATE` and no owner or team, or REST
   `POST /user/repos` with `"private": true`, both re-encoded before the check.
@@ -81,14 +87,14 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
   `productionresultssa<N>.blob.core.windows.net`, `pipelinesghubeus<N>.actions.githubusercontent.com`,
   matched as whole names) are GET/HEAD only and get no token. Every other host gets `421`.
 - `/repositories/{id}/…` and `/organizations/{id}/…` are matched as `/repos/…` and `/orgs/…`.
-- `devlogin policy allow '<METHOD /path/with/*>'` adds one write rule to the sealed policy.
+- `keyling policy allow '<METHOD /path/with/*>'` adds one write rule to the sealed policy.
   It needs Touch ID. A rule that a hard deny covers is refused before the prompt.
 
 ### Unlock window and prompts
 
 - One Touch ID opens a window per secret. Each request extends it. It closes after 15 idle
   minutes (configurable), after 8 hours in any case, on screen lock, sleep, logout, or
-  `devlogin lock`.
+  `keyling lock`.
 - The agent's prompt broker is the only place prompts are allowed from.
   - Parallel callers share one prompt.
   - Prompts are at least 10 s apart.
@@ -104,12 +110,12 @@ that use them. It runs as Jan, on Jan's Mac. It cannot stop malware that runs as
     callers are shown by name only when Apple or an Apple-issued developer identity signed them;
     anything else reads `“name” (unverified)`.
 - `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
-  `… is locked; run devlogin unlock gh`.
+  `… is locked; run keyling unlock gh`.
 - `gh --version`, `help`, `completion` and `-h` run with no session and never prompt.
 - Step-up prompts are always raised by the agent, so merge, dispatch and release writes depend on
   the windowless agent being able to show Touch ID. If it can't, those writes are refused.
 - Until Jan has confirmed that the installed, windowless agent can show Touch ID
-  (`devlogin check-touch-id`, then `touch …/DevLogin/lazy-unlock`), the CLI asks for Touch ID
+  (`keyling check-touch-id`, then `touch …/DevLogin/lazy-unlock`), the CLI asks for Touch ID
   before it execs gh, through the same broker. In that mode the CLI decrypts the token and hands
   it to the agent once per unlock; gh itself still never holds it. With lazy unlock on, the
   agent asks on the first request that needs the token and the CLI never touches it.
@@ -136,7 +142,7 @@ shadow a record.
 - **Reading the token out of gh**: `ps -E`, `KERN_PROCARGS2`, a core dump of gh, `--jq '$ENV…'`,
   `auth token`, `auth status --show-token`, aliases and extensions. gh only ever holds the
   capability.
-- **Using a stolen capability.** Another process, curl, or gh started outside `devlogin exec`
+- **Using a stolen capability.** Another process, curl, or gh started outside `keyling exec`
   has no session for its pid. It is refused.
 - **Swapping the gh binary** (Homebrew's folders are writable by Jan). This covers before exec,
   during the Touch ID wait, and after exec. The kernel reports the cdhash of the code that is
@@ -162,7 +168,7 @@ shadow a record.
 
 ## What this does not stop
 
-- **Use while unlocked.** Any process running as Jan can run `devlogin exec gh -- api …` while
+- **Use while unlocked.** Any process running as Jan can run `keyling exec gh -- api …` while
   the window is open. It can read every repo the token can read and make the allowed writes.
   The per-unlock notification and `proxy.log` are how Jan would notice.
 - **The caller class is a guardrail, not a wall.** Malware started outside Claude Code's process
@@ -178,7 +184,7 @@ shadow a record.
 - **A repin Jan approves for a swapped gh** gives that binary what `gh api` already allows, and
   it then runs in Jan's terminal on every `gh`. The automatic "trust and unlock" prompt is only
   offered for a Homebrew-shaped upgrade (`/opt/homebrew/Cellar/gh/<other version>/bin/gh`);
-  anything else needs an explicit `devlogin repin`, whose prompt shows the full path. The Cellar
+  anything else needs an explicit `keyling repin`, whose prompt shows the full path. The Cellar
   is writable by Jan, so same-user malware can still stage a fake "upgrade" there.
 - **Agent memory.** While a window is open the agent holds the token. The hardened runtime (no
   `get-task-allow`) and Developer Mode staying off protect it. Root or a kernel exploit
@@ -210,5 +216,5 @@ shadow a record.
 - `Tests/integration/proxy.sh` runs the DEBUG build with a fake token, a fake upstream and the
   real gh 2.97.
 - The DEBUG-only seams (`DEVLOGIN_DEBUG_*`) are compiled out of release builds. Check with
-  `strings .build/release/devlogin | grep DEVLOGIN_DEBUG_`, which should print nothing. TLS to
+  `strings .build/release/keyling | grep DEVLOGIN_DEBUG_`, which should print nothing. TLS to
   the real api.github.com is not exercised by the tests.

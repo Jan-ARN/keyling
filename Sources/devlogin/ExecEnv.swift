@@ -1,6 +1,6 @@
 import Foundation
 
-/// The environment `devlogin exec` hands to a program. Starts from the caller's environment and
+/// The environment `keyling exec` hands to a program. Starts from the caller's environment and
 /// strips what would redirect the program, load code into it, or bypass the proxy.
 enum ExecEnv {
     private static let dropped: Set = ["GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG", "GIT_EXEC_PATH",
@@ -36,13 +36,13 @@ enum ExecEnv {
     }
 }
 
-/// gh's own config folder under DevLogin: ssh for git, the proxy socket for HTTP, no aliases.
+/// gh's own config folder under Keyling: ssh for git, the proxy socket for HTTP, no aliases.
 enum GhSetup {
     static var configDir: String { Support.path("gh") }
 
     static func configYAML(socket: String) -> String {
         """
-        # Written by `devlogin secret setup-gh`. gh sends every API request to DevLogin's proxy.
+        # Written by `keyling secret setup-gh`. gh sends every API request to Keyling's proxy.
         version: "1"
         git_protocol: ssh
         prompt: enabled

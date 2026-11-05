@@ -40,7 +40,7 @@ struct RoutePattern: Equatable {
         self.segments = segments
     }
 
-    /// Rules Jan adds with `devlogin policy allow`: one write method and a path of literal
+    /// Rules Jan adds with `keyling policy allow`: one write method and a path of literal
     /// segments and `*`. No `**`: an extra rule names exactly one endpoint shape.
     static func parseExtra(_ spec: String) throws -> RoutePattern {
         let parts = spec.split(separator: " ")
@@ -70,7 +70,7 @@ struct RoutePattern: Equatable {
     }
 }
 
-/// A service DevLogin proxies for one program: where it may connect, how the real credential is
+/// A service Keyling proxies for one program: where it may connect, how the real credential is
 /// added, and what it may do. gh is the first; myapi, PostHog and dev-server tokens follow the
 /// same shape later.
 struct ProxyProfile {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What `devlogin exec gh -- …` refuses before gh starts, and which calls need no session at all.
+/// What `keyling exec gh -- …` refuses before gh starts, and which calls need no session at all.
 /// With the proxy gh only holds a capability, so this is not the security boundary; it keeps
 /// the capability out of transcripts and blocks gh's own credential plumbing.
 enum GhArgs {
@@ -23,21 +23,21 @@ enum GhArgs {
         // word may be the one it runs: `gh auth --hostname x token` runs `auth token`.
         let later = Set(words.dropFirst())
         if command == "auth" {
-            if let hit = later.intersection(authRefused).sorted().first { return .refuse("gh auth \(hit) is handled by DevLogin, not gh") }
+            if let hit = later.intersection(authRefused).sorted().first { return .refuse("gh auth \(hit) is handled by Keyling, not gh") }
             if later.contains("status"), args.contains(where: isShowToken) { return .refuse("refusing to print the token") }
         }
         if command == "alias", !later.isDisjoint(with: ["set", "import"]) {
-            return .refuse("aliases are off under DevLogin (they can run any command)")
+            return .refuse("aliases are off under Keyling (they can run any command)")
         }
         if ["extension", "extensions", "ext"].contains(command ?? ""), !later.isDisjoint(with: ["install", "upgrade"]) {
-            return .refuse("installing gh extensions is off under DevLogin")
+            return .refuse("installing gh extensions is off under Keyling")
         }
         for filter in jqFilters(args) where jqEnv.firstMatch(in: filter, range: NSRange(filter.startIndex..., in: filter)) != nil {
             return .refuse("--jq may not read the environment")
         }
         if command == "api" {
             if args.contains(where: { $0 == "--hostname" || $0.hasPrefix("--hostname=") }) {
-                return .refuse("gh api --hostname is off under DevLogin")
+                return .refuse("gh api --hostname is off under Keyling")
             }
             for arg in args where arg.lowercased().hasPrefix("http://") || arg.lowercased().hasPrefix("https://") {
                 guard let host = URL(string: arg)?.host?.lowercased(), allowedHosts.contains(host) else {

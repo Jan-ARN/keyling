@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 
 GH_REAL=${GH_REAL:-/opt/homebrew/Cellar/gh/2.97.0/bin/gh}
 swift build >/dev/null || exit 1
-BIN=$PWD/.build/debug/devlogin
+BIN=$PWD/.build/debug/keyling
 T=$(mktemp -d "${DEVLOGIN_IT_TMP:-/tmp}/dlit.XXXX")
 S=$T/s
 mkdir -p "$S" "$T/bin"

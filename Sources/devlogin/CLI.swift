@@ -6,22 +6,22 @@ let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "h
 
 private let usage = """
 usage:
-  devlogin list [--json]
+  keyling list [--json]
       Show stored logins. Never shows passwords.
-  devlogin fill <id> <email|password> --target ios|android|web [--device <udid|serial|pid>]
+  keyling fill <id> <email|password> --target ios|android|web [--device <udid|serial|pid>]
       android: types the value into the focused field.
       web:     types into the focused field of the Firefox started by the Firefox MCP. Refuses unless
                the login has a server, the page is on it, and the field is the right kind (checked
                again right before typing).
       ios:     puts the value on the simulator pasteboard, cleared after 30 s. Tap the focused field
-               again, tap Paste, then run `devlogin clear`.
-  devlogin clear [--device <udid>]
+               again, tap Paste, then run `keyling clear`.
+  keyling clear [--device <udid>]
       Wipe the simulator pasteboard (and the Mac clipboard if it still holds the value).
-  devlogin add <id> --email <email> [--name N] [--env dev|prod] [--role R]
+  keyling add <id> --email <email> [--name N] [--env dev|prod] [--role R]
                [--description D] [--server S] [--platform both|web|mobile] [--no-agent]
       Password is read from stdin.
-  devlogin remove <id>
-  devlogin            (no arguments) opens the app
+  keyling remove <id>
+  keyling            (no arguments) opens the app
 """
 
 struct CLIError: Error, CustomStringConvertible {
@@ -66,7 +66,7 @@ func runCLI(_ raw: [String]) -> Int32 {
         case "clear": try clear(device: args.options["device"])
         case "add": try add(args)
         case "remove":
-            guard let id = args.positional.first else { throw CLIError("usage: devlogin remove <id>") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling remove <id>") }
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
@@ -74,7 +74,7 @@ func runCLI(_ raw: [String]) -> Int32 {
         }
         return 0
     } catch {
-        FileHandle.standardError.write(Data("devlogin: \(error)\n".utf8))
+        FileHandle.standardError.write(Data("keyling: \(error)\n".utf8))
         return 1
     }
 }
@@ -95,7 +95,7 @@ private func list(json: Bool) throws {
         return
     }
     if accounts.isEmpty {
-        print("No logins stored. Add one in the Dev Login app.")
+        print("No logins stored. Add one in the Keyling app.")
         return
     }
     for a in accounts {
@@ -112,12 +112,12 @@ private func list(json: Bool) throws {
 private func fill(_ args: Args) throws {
     guard args.positional.count == 2, let target = args.options["target"],
           ["email", "password"].contains(args.positional[1]), ["ios", "android", "web"].contains(target)
-    else { throw CLIError("usage: devlogin fill <id> <email|password> --target ios|android|web [--device <id>]") }
+    else { throw CLIError("usage: keyling fill <id> <email|password> --target ios|android|web [--device <id>]") }
     let (id, field) = (args.positional[0], args.positional[1])
 
     let account = try Keychain.get(id)
     guard account.meta.agentAllowed else {
-        throw CLIError("'\(id)' is not enabled for agents. Ask the user to fill it in or to allow it in the Dev Login app.")
+        throw CLIError("'\(id)' is not enabled for agents. Ask the user to fill it in or to allow it in the Keyling app.")
     }
     guard account.meta.platform.allows(target: target) else {
         throw CLIError("'\(id)' is a \(account.meta.platform.label.lowercased()) login, so it can't be used with --target \(target). Pick another login.")
@@ -149,13 +149,13 @@ private func fill(_ args: Args) throws {
             try rememberPasteboard(value)
             FillTools.clearLater(device: device ?? "booted", value: value)
         }
-        print("ok: \(field) of \(id) is on the simulator pasteboard (cleared in 30 s). Tap the focused field again, tap Paste, then run `devlogin clear`.")
+        print("ok: \(field) of \(id) is on the simulator pasteboard (cleared in 30 s). Tap the focused field again, tap Paste, then run `keyling clear`.")
     }
 }
 
 private func add(_ args: Args) throws {
     guard let id = args.positional.first, let email = args.options["email"] else {
-        throw CLIError("usage: devlogin add <id> --email <email> [...]  (password on stdin)")
+        throw CLIError("usage: keyling add <id> --email <email> [...]  (password on stdin)")
     }
     guard id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
     guard (try? Keychain.get(id)) == nil else { throw CLIError("'\(id)' already exists") }
@@ -185,6 +185,7 @@ private func add(_ args: Args) throws {
 
 /// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
 /// to clear the Mac clipboard only if it still holds our value.
+/// Kept on purpose after the rename to Keyling: the cache path a pending clear may still use.
 private let pasteboardStateURL = Home.caches
     .appendingPathComponent("devlogin/pasteboard-sha256")
 

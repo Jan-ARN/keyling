@@ -77,7 +77,7 @@ struct AccountMeta: Codable, Equatable {
 }
 
 struct Account: Identifiable, Equatable {
-    /// Short slug used on the command line, e.g. `devlogin fill dev-owner password …`.
+    /// Short slug used on the command line, e.g. `keyling fill dev-owner password …`.
     var id: String
     var name: String
     var meta: AccountMeta

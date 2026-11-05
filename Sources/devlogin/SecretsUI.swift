@@ -67,7 +67,7 @@ struct SecretDetail: View {
                     RowNote(text: note, systemImage: "exclamationmark.triangle", color: .orange)
                 }
                 FormSection("Who gets it",
-                            footer: "Only this program receives the token, in this variable. If the program changes (an update), Dev Login refuses until you trust the new one.") {
+                            footer: "Only this program receives the token, in this variable. If the program changes (an update), Keyling refuses until you trust the new one.") {
                     FormRow("Program") { Text(secret.policy.requestedPath).font(.body.monospaced()).textSelection(.enabled) }
                     RowDivider()
                     FormRow("Variable") { Text(secret.policy.envVar).font(.body.monospaced()) }
@@ -99,7 +99,7 @@ struct SecretDetail: View {
                         }
                     }
                 }
-                FormSection("Expiry", footer: "Dev Login reminds you from 7 days before and refuses once it has expired.") {
+                FormSection("Expiry", footer: "Keyling reminds you from 7 days before and refuses once it has expired.") {
                     FormRow("Expires") {
                         HStack {
                             Toggle("Expires", isOn: $hasExpiry).labelsHidden().toggleStyle(.switch)
@@ -119,9 +119,9 @@ struct SecretDetail: View {
                 }
                 if secret.policy.isProxy { ProxyActivity(secret: secret) }
                 FormSection("Terminal") {
-                    CommandRow(command: "devlogin exec \(secret.id) -- …")
+                    CommandRow(command: "keyling exec \(secret.id) -- …")
                     RowDivider()
-                    CommandRow(command: "devlogin unlock \(secret.id)")
+                    CommandRow(command: "keyling unlock \(secret.id)")
                 }
                 Button("Delete Secret…", role: .destructive) { confirmDelete = true }
                     .buttonStyle(.bordered)

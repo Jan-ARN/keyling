@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// The user's real home and temp folders, from the user database and the kernel rather than from
-/// `HOME`, `CFFIXED_USER_HOME` or `TMPDIR`, which any caller can set. Every path DevLogin trusts
+/// `HOME`, `CFFIXED_USER_HOME` or `TMPDIR`, which any caller can set. Every path Keyling trusts
 /// (the login keychain, its support folder, logs, adb) is built from these.
 enum Home {
     static let path: String = {

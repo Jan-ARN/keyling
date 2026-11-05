@@ -5,7 +5,7 @@ import Foundation
 /// Web logins: types an account's email or password into the Firefox that the Firefox MCP started.
 ///
 /// The CLI never touches the secret here. It relaunches the app bundle through LaunchServices
-/// (`open`), so macOS attributes the Accessibility permission to Dev Login itself rather than to
+/// (`open`), so macOS attributes the Accessibility permission to Keyling itself rather than to
 /// whatever terminal or agent ran the command. That helper process reads the keychain, checks
 /// that the focused element really is the right kind of field, and types the value as keystrokes.
 enum WebFill {
@@ -20,7 +20,7 @@ enum WebFill {
         let bundle = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
             .resolvingSymlinksInPath()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed DevLogin.app") }
+        guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app") }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -35,11 +35,11 @@ enum WebFill {
             if result == nil { usleep(50_000) }
         }
         if p.isRunning { p.terminate() }
-        let answer = result ?? "error: Dev Login helper did not answer"
+        let answer = result ?? "error: Keyling helper did not answer"
         if answer.hasPrefix("ok") { print(answer) } else { throw CLIError(String(answer.dropFirst("error: ".count))) }
     }
 
-    // MARK: Helper side (runs inside DevLogin.app)
+    // MARK: Helper side (runs inside Keyling.app)
 
     static func helperMain(_ args: [String]) -> Int32 {
         guard args.count >= 3 else { return 2 }
@@ -62,13 +62,13 @@ enum WebFill {
 
         let trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         guard trusted else {
-            throw CLIError("Dev Login needs the Accessibility permission to type into Firefox. Ask the user to allow "
-                + "Dev Login in System Settings > Privacy & Security > Accessibility, then try again.")
+            throw CLIError("Keyling needs the Accessibility permission to type into Firefox. Ask the user to allow "
+                + "Keyling in System Settings > Privacy & Security > Accessibility, then try again.")
         }
 
         guard let expected = expectedHost(account.meta.server) else {
-            throw CLIError("'\(id)' has no server, so Dev Login can't tell which site it belongs to. "
-                + "Ask the user to add the server to this login in the Dev Login app.")
+            throw CLIError("'\(id)' has no server, so Keyling can't tell which site it belongs to. "
+                + "Ask the user to add the server to this login in the Keyling app.")
         }
         let pid = try explicitPid ?? automatedFirefox()
         guard WebFillChecks.isFirefox(pid: pid), let app = NSRunningApplication(processIdentifier: pid) else {

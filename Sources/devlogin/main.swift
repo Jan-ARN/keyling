@@ -28,4 +28,4 @@ if let first = arguments.first, cliCommands.contains(first) {
 
 Callers.inApp = true
 NSApplication.shared.setActivationPolicy(.regular)
-DevLoginApp.main()
+KeylingApp.main()

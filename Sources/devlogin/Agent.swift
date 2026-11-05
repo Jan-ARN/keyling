@@ -3,7 +3,7 @@ import Foundation
 
 /// The background agent that holds unlock windows and serves the gh proxy. This is its client
 /// side, used by the CLI and the app. Both ends of agent.sock check that the other is this exact
-/// DevLogin build (PeerCheck), so no other program can read the cache or pose as the agent.
+/// Keyling build (PeerCheck), so no other program can read the cache or pose as the agent.
 enum Agent {
     static let command = "__agent"
     static var folder: URL { Support.folder }
@@ -114,22 +114,22 @@ enum Agent {
                 fd = UnixSocket.connect(socketPath)
             }
         }
-        guard fd >= 0 else { throw CLIError("the Dev Login agent is not running") }
+        guard fd >= 0 else { throw CLIError("the Keyling agent is not running") }
         defer { close(fd) }
-        guard PeerCheck.isDevLogin(socket: fd) else { throw CLIError("the agent socket is not Dev Login; refusing to use it") }
+        guard PeerCheck.isKeyling(socket: fd) else { throw CLIError("the agent socket is not Keyling; refusing to use it") }
         try UnixSocket.writeLine(fd, JSONEncoder().encode(request))
-        guard let line = UnixSocket.readLine(fd, timeout: timeout) else { throw CLIError("no answer from the Dev Login agent") }
+        guard let line = UnixSocket.readLine(fd, timeout: timeout) else { throw CLIError("no answer from the Keyling agent") }
         return try JSONDecoder().decode(Response.self, from: line)
     }
 
     /// Starts the agent as a plain background process in its own session. Not through `open`:
-    /// LaunchServices would then count it as the running app, and clicking Dev Login in the Dock
+    /// LaunchServices would then count it as the running app, and clicking Keyling in the Dock
     /// or Launchpad would bring the windowless agent forward instead of opening the app.
     private static func launch() throws {
         let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
             .resolvingSymlinksInPath().path
         #if !DEBUG
-        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed DevLogin.app") }
+        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed Keyling.app") }
         #endif
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -144,6 +144,6 @@ enum Agent {
         let env: [UnsafeMutablePointer<CChar>?] = envList.map { strdup($0) } + [nil]
         var pid: pid_t = 0
         let status = posix_spawn(&pid, executable, &actions, &attributes, argv, env)
-        guard status == 0 else { throw CLIError("could not start the Dev Login agent: \(String(cString: strerror(status)))") }
+        guard status == 0 else { throw CLIError("could not start the Keyling agent: \(String(cString: strerror(status)))") }
     }
 }

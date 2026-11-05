@@ -5,7 +5,7 @@ import IOKit.pwr_mgt
 /// Unlock windows: a decrypted secret kept in the agent's memory after one Touch ID. Keyed by
 /// (id, record digest), so a different record under the same id never reaches the value.
 /// Each use extends a window; it ends after the idle time, at the hard cap, on screen lock,
-/// sleep, logout or `devlogin lock`.
+/// sleep, logout or `keyling lock`.
 final class WindowStore {
     struct Key: Hashable {
         var id: String

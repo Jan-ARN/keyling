@@ -26,18 +26,18 @@ final class FillTests: XCTestCase {
         XCTAssertTrue(FillTools.adbCandidates.allSatisfy { $0.hasPrefix("/") })
     }
 
-    func testStatusPathMustBeAFreshFileInDevLoginsTempFolder() throws {
+    func testStatusPathMustBeAFreshFileInTheStatusFolder() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let good = folder.appendingPathComponent("devlogin-\(UUID().uuidString)").path
         XCTAssertTrue(WebFillChecks.isValidStatusPath(good, folder: folder))
         let bad = [
-            folder.appendingPathComponent("../devlogin-\(UUID().uuidString)").path,
+            folder.appendingPathComponent("../keyling-\(UUID().uuidString)").path,
             folder.deletingLastPathComponent().appendingPathComponent("devlogin-\(UUID().uuidString)").path,
             folder.appendingPathComponent("evil").path,
             "/Users/me/.zshrc",
-            folder.path + "/sub/devlogin-\(UUID().uuidString)",
+            folder.path + "/sub/keyling-\(UUID().uuidString)",
         ]
         for path in bad { XCTAssertFalse(WebFillChecks.isValidStatusPath(path, folder: folder), path) }
         let link = folder.appendingPathComponent("devlogin-\(UUID().uuidString)")

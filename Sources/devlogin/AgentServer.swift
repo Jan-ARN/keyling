@@ -10,13 +10,13 @@ enum AgentServer {
     static let broker = PromptBroker()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
-    /// Jan confirms (`devlogin check-touch-id` on the installed app) that a windowless agent can show the prompt; until
+    /// Jan confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
     /// then the CLI unlocks before it execs.
     static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
 
     static func main() -> Never {
         // No NSApplication here: touching it registers this process with LaunchServices as the
-        // Dev Login app, and Launchpad or the Dock would then try to activate the windowless agent.
+        // Keyling app, and Launchpad or the Dock would then try to activate the windowless agent.
         do { try Support.ensureFolder() } catch { exit(1) }
         let existing = UnixSocket.connect(Agent.socketPath)
         if existing >= 0 { close(existing); exit(0) }
@@ -76,7 +76,7 @@ enum AgentServer {
     // MARK: agent.sock
 
     private static func handle(_ fd: Int32) {
-        guard PeerCheck.isDevLogin(socket: fd), let peer = PeerIdentity.of(socket: fd),
+        guard PeerCheck.isKeyling(socket: fd), let peer = PeerIdentity.of(socket: fd),
               let line = UnixSocket.readLine(fd), let request = try? JSONDecoder().decode(Agent.Request.self, from: line)
         else { return }
         var response: Agent.Response
@@ -198,7 +198,7 @@ enum AgentServer {
             return
         }
         broker.restore(cooldownUntil: min(until, Date().addingTimeInterval(PromptBroker.maxBackoff)))
-        AgentNotify.post("DevLogin restarted during a Touch ID cooldown",
+        AgentNotify.post("Keyling restarted during a Touch ID cooldown",
                          body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/DevLogin.")
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 /// Test hooks for the proxy harness (Tests/integration). Compiled into DEBUG builds only: in a
 /// release binary an upstream override would be a switch that sends the token anywhere.
 enum DebugSeams {
+    // Kept on purpose after the rename to Keyling: the DEVLOGIN_* variable names, which the harness and scripts set.
     #if DEBUG
     private static let env = ProcessInfo.processInfo.environment
     /// Turns on the harness: records live as files, sealing uses a software key, nothing prompts.
@@ -37,7 +38,7 @@ enum DebugSeams {
     static func refuseHalfConfigured() {
         let any = env.keys.contains { $0.hasPrefix("DEVLOGIN_DEBUG_") }
         guard any, fakeToken == nil || supportDir == nil else { return }
-        FileHandle.standardError.write(Data("devlogin: DEVLOGIN_DEBUG_* needs both FAKE_TOKEN and SUPPORT_DIR\n".utf8))
+        FileHandle.standardError.write(Data("keyling: DEVLOGIN_DEBUG_* needs both FAKE_TOKEN and SUPPORT_DIR\n".utf8))
         exit(2)
     }
     #else
@@ -51,9 +52,11 @@ enum DebugSeams {
     #endif
 }
 
-/// Where DevLogin keeps its sockets, logs and gh config. DEBUG builds use their own folder, so
-/// developing DevLogin never closes or reuses the installed app's unlock window.
+/// Where Keyling keeps its sockets, logs and gh config. DEBUG builds use their own folder, so
+/// developing Keyling never closes or reuses the installed app's unlock window.
 enum Support {
+    /// Kept on purpose after the rename to Keyling: the folder still says DevLogin because Jan's lazy-unlock flag, cooldown, logs,
+    /// gh config and the sockets (agent.sock, gh.sock) live there.
     static let folder: URL = {
         if let dir = DebugSeams.supportDir { return URL(fileURLWithPath: dir, isDirectory: true) }
         let home = Home.url

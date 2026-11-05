@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
 
-/// `devlogin secret …`, `exec`, `unlock`, `lock`, `repin` and `policy`: tokens for terminal tools
+/// `keyling secret …`, `exec`, `unlock`, `lock`, `repin` and `policy`: tokens for terminal tools
 /// that only reach the one program they are pinned to, after a fingerprint. gh runs in proxy
-/// mode: it only ever holds a capability, and DevLogin's agent adds the real token per request.
+/// mode: it only ever holds a capability, and Keyling's agent adds the real token per request.
 enum SecretCLI {
     #if DEBUG
     static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "debug-prompt"]
@@ -12,46 +12,47 @@ enum SecretCLI {
     #endif
 
     static let usage = """
-      devlogin secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>] [--renew-url <url>]
-          Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through DevLogin's
+      keyling secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>] [--renew-url <url>]
+          Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through Keyling's
           proxy and never sees the token; other programs get it in <VAR>. --window: idle minutes one
           fingerprint lasts (default 15; at most 8 h in a row). Replacing an existing id asks for Touch ID.
-      devlogin secret setup-gh [--user <github login>]
+      keyling secret setup-gh [--user <github login>]
           Writes gh's config for the proxy (ssh for git, no aliases, no token).
-      devlogin secret list | remove <id>                 remove asks for Touch ID
-      devlogin secret expires <id> <YYYY-MM-DD|90d|none>   (Touch ID)
-      devlogin secret renew-url <id> <https://github.com/…|none>   (Touch ID)
-      devlogin secret window <id> <minutes>              (Touch ID)
-      devlogin repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
-      devlogin policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
-      devlogin exec <id> -- <args…>
+      keyling secret list | remove <id>                 remove asks for Touch ID
+      keyling secret expires <id> <YYYY-MM-DD|90d|none>   (Touch ID)
+      keyling secret renew-url <id> <https://github.com/…|none>   (Touch ID)
+      keyling secret window <id> <minutes>              (Touch ID)
+      keyling repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
+      keyling policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
+      keyling exec <id> -- <args…>
           Runs the pinned program. Asks for Touch ID unless the window is open.
           DEVLOGIN_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
-      devlogin unlock <id> | lock
+      keyling unlock <id> | lock
           Open the window now, or close every window.
-      devlogin check-touch-id
+      keyling check-touch-id
           Shows one Touch ID prompt from the background agent (nothing is unlocked).
     """
 
+    // Kept on purpose after the rename to Keyling: background jobs already set DEVLOGIN_NO_PROMPT.
     private static var noPrompt: Bool { ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] == "1" }
 
     static func run(_ raw: [String]) throws {
         switch raw[0] {
         case "exec": try exec(Array(raw.dropFirst()))
         case "unlock":
-            guard raw.count == 2 else { throw CLIError("usage: devlogin unlock <id>") }
+            guard raw.count == 2 else { throw CLIError("usage: keyling unlock <id>") }
             try unlockCommand(raw[1])
         case "lock":
             let closed = Agent.lock()
             print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
         case "repin":
             let args = try ArgList(Array(raw.dropFirst()))
-            guard let id = args.positional.first else { throw CLIError("usage: devlogin repin <id> [--exec <path>]") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]") }
             let policy = try repinAndUnlock(id, program: args.options["exec"])
             print("ok: \(id) now trusts \(policy.binary) and is unlocked")
         case "policy":
             let args = Array(raw.dropFirst())
-            guard args.first == "allow", (2...3).contains(args.count) else { throw CLIError("usage: devlogin policy allow [<id>] '<METHOD /path>'") }
+            guard args.first == "allow", (2...3).contains(args.count) else { throw CLIError("usage: keyling policy allow [<id>] '<METHOD /path>'") }
             let id = args.count == 3 ? args[1] : "gh"
             let policy = try SecretOps.allow(id, rule: args.last!)
             print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
@@ -83,7 +84,7 @@ enum SecretCLI {
             }
         case "add":
             guard let id = args.positional.first, let exec = args.options["exec"], let envVar = args.options["env"] else {
-                throw CLIError("usage: devlogin secret add <id> --exec <path> --env <VAR> [--window <minutes>] [--expires <date>]")
+                throw CLIError("usage: keyling secret add <id> --exec <path> --env <VAR> [--window <minutes>] [--expires <date>]")
             }
             let expires = try args.options["expires"].flatMap(Expiry.parse)
             let window = try minutes(args.options["window"] ?? "15")
@@ -91,28 +92,28 @@ enum SecretCLI {
             _ = try RenewURL.validated(args.options["renew-url"])
             let policy = try SecretOps.add(id: id, program: exec, envVar: envVar, windowMinutes: window, expires: expires,
                                            renewURL: args.options["renew-url"], value: try readSecretInput())
-            let how = policy.isProxy ? "through DevLogin's proxy (it never sees the token)" : "as \(envVar)"
+            let how = policy.isProxy ? "through Keyling's proxy (it never sees the token)" : "as \(envVar)"
             print("added \(id): only \(policy.binary) can use it, \(how), after Touch ID"
-                + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `devlogin secret expires`)"))
+                + (expires.map { "; expires \(Expiry.describe($0))" } ?? "; no expiry set (add one with `keyling secret expires`)"))
         case "setup-gh":
             try GhSetup.write(user: args.options["user"])
             print("ok: wrote \(GhSetup.configDir)/config.yml" + (args.options["user"] == nil ? "" : " and hosts.yml"))
         case "expires":
-            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret expires <id> <YYYY-MM-DD|90d|none>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret expires <id> <YYYY-MM-DD|90d|none>") }
             let date = try Expiry.parse(args.positional[1])
             try SecretOps.setExpiry(args.positional[0], date)
             print("ok: \(args.positional[0]) " + (date.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
         case "renew-url":
-            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret renew-url <id> <url|none>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret renew-url <id> <url|none>") }
             let url = args.positional[1] == "none" ? nil : args.positional[1]
             try SecretOps.setRenewURL(args.positional[0], url)
             print("ok")
         case "remove":
-            guard let id = args.positional.first else { throw CLIError("usage: devlogin secret remove <id>") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling secret remove <id>") }
             try SecretOps.remove(id)
             print("removed \(id)")
         case "window":
-            guard args.positional.count == 2 else { throw CLIError("usage: devlogin secret window <id> <minutes>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret window <id> <minutes>") }
             let policy = try SecretOps.setWindow(args.positional[0], minutes: try minutes(args.positional[1]))
             print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) idle min after Touch ID")
         case "repin":
@@ -127,7 +128,7 @@ enum SecretCLI {
     // MARK: exec
 
     private static func exec(_ raw: [String]) throws {
-        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: devlogin exec <id> -- <args…>") }
+        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: keyling exec <id> -- <args…>") }
         let id = raw[0]
         let programArgs = Array(raw.dropFirst(2))
         let record = try Secrets.load(id)
@@ -161,7 +162,7 @@ enum SecretCLI {
         let capability = Capability.make()
         let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt)
         if !open {
-            if noPrompt { throw CLIError("\(id) is locked; run `devlogin unlock \(id)`") }
+            if noPrompt { throw CLIError("\(id) is locked; run `keyling unlock \(id)`") }
             if !lazyUnlock {
                 _ = try unlock(id, record: record, policy: policy, action: summary(policy, args)) {
                     Agent.isOpen(id, digest: record.digest)
@@ -175,14 +176,14 @@ enum SecretCLI {
     private static func execWithEnv(_ id: String, record: SecretRecord, policy: SecretPolicy, args: [String]) throws {
         guard pinHolds(policy) else {
             throw CLIError("\(policy.requestedPath) changed since it was approved (an update, or tampering). "
-                + "If you updated it, run `devlogin repin \(id)` in a terminal yourself.")
+                + "If you updated it, run `keyling repin \(id)` in a terminal yourself.")
         }
         let reminder = try Expiry.check(record, id: id)
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
         let action = summary(policy, args)
         var value = Agent.cached(id, digest: record.digest)
         if value == nil {
-            if noPrompt { throw CLIError("\(id) is locked; run `devlogin unlock \(id)`") }
+            if noPrompt { throw CLIError("\(id) is locked; run `keyling unlock \(id)`") }
             value = try unlock(id, record: record, policy: policy, action: action) { false }
                 ?? Agent.cached(id, digest: record.digest)
         }
@@ -195,7 +196,7 @@ enum SecretCLI {
         let cArgs = ([binary] + args).map { strdup($0) } + [nil]
         let cEnv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
         execve(binary, cArgs, cEnv)
-        FileHandle.standardError.write(Data("devlogin: could not start \(binary): \(String(cString: strerror(errno)))\n".utf8))
+        FileHandle.standardError.write(Data("keyling: could not start \(binary): \(String(cString: strerror(errno)))\n".utf8))
         exit(1)
     }
 
@@ -221,16 +222,16 @@ enum SecretCLI {
     /// After a gh upgrade: background callers fail quietly; interactive ones get one combined
     /// "trust and unlock" prompt that names the new version. Only a change that looks like a
     /// Homebrew upgrade (same formula, other version, both in the Cellar) is offered this way;
-    /// anything else needs an explicit `devlogin repin` that shows the full path.
+    /// anything else needs an explicit `keyling repin` that shows the full path.
     private static func repinOrRefuse(_ id: String) throws -> (SecretRecord, SecretPolicy) {
         let before = try Secrets.load(id).decodedPolicy()
         let now = try Secrets.resolvedPath(before.requestedPath)
         // Checked first, so even a background caller never hears "run repin" about a swap.
         guard BrewReceipt.isUpgrade(from: before.binary, to: now) else {
             throw CLIError("\(before.requestedPath) now runs \(now), which is not a Homebrew upgrade of \(before.binary). "
-                + "Check it before you run `devlogin repin \(id)` in a terminal yourself.")
+                + "Check it before you run `keyling repin \(id)` in a terminal yourself.")
         }
-        if noPrompt { throw CLIError("\(id) changed, run `devlogin repin \(id)`") }
+        if noPrompt { throw CLIError("\(id) changed, run `keyling repin \(id)`") }
         _ = try repinAndUnlock(id, program: nil, automatic: true)
         let record = try Secrets.load(id)
         return (record, try record.decodedPolicy())
@@ -277,8 +278,8 @@ enum SecretCLI {
     private static func unlockCommand(_ id: String) throws {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
-        guard pinHolds(policy) else { throw CLIError("\(policy.requestedPath) changed; run `devlogin repin \(id)`") }
-        if let reminder = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("devlogin: \(reminder)\n".utf8)) }
+        guard pinHolds(policy) else { throw CLIError("\(policy.requestedPath) changed; run `keyling repin \(id)`") }
+        if let reminder = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("keyling: \(reminder)\n".utf8)) }
         _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
         print("ok: \(id) is unlocked for \(policy.windowSeconds / 60) idle min")
     }
@@ -294,12 +295,12 @@ enum SecretCLI {
             case .wait(let until):
                 if satisfied() { throw AlreadyOpen() }
                 if !told, !stderrSharesStdout {
-                    FileHandle.standardError.write(Data("devlogin: waiting for Touch ID…\n".utf8))
+                    FileHandle.standardError.write(Data("keyling: waiting for Touch ID…\n".utf8))
                     told = true
                 }
                 usleep(UInt32(min(max(until.timeIntervalSinceNow, 0.05), 0.25) * 1_000_000))
             case .refuse(let message):
-                throw CLIError("\(id): \(message). Run `devlogin unlock \(id)` later.")
+                throw CLIError("\(id): \(message). Run `keyling unlock \(id)` later.")
             }
         }
         throw CLIError("\(id): timed out waiting for another Touch ID prompt")
@@ -338,7 +339,7 @@ enum SecretCLI {
             try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers.label)")
         } catch {
             Agent.promptEnd(id, approved: true)
-            FileHandle.standardError.write(Data("devlogin: window not kept (\(error))\n".utf8))
+            FileHandle.standardError.write(Data("keyling: window not kept (\(error))\n".utf8))
         }
         return value
     }
@@ -439,6 +440,7 @@ private struct ArgList {
 /// One line per use in ~/Library/Logs/DevLogin/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
+        // Kept on purpose after the rename to Keyling: the existing log folder.
         let folder = DebugSeams.harness ? Support.folder
             : Home.url.appendingPathComponent("Library/Logs/DevLogin")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

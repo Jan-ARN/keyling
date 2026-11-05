@@ -77,7 +77,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     private func show() {
         let locked = windows.isEmpty
         let image = NSImage(systemSymbolName: locked ? "lock.fill" : "lock.open.fill",
-                            accessibilityDescription: locked ? "Dev Login: locked" : "Dev Login: unlocked")
+                            accessibilityDescription: locked ? "Keyling: locked" : "Keyling: unlocked")
         image?.isTemplate = true
         item.button?.image = image
         item.button?.imagePosition = .imageLeading
@@ -98,12 +98,12 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             menu.addItem(action("Lock Now", #selector(lockNow)))
         }
         menu.addItem(.separator())
-        menu.addItem(action("Open Dev Login", #selector(openWindow)))
+        menu.addItem(action("Open Keyling", #selector(openWindow)))
         let login = action("Start at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        menu.addItem(action("Quit Dev Login", #selector(quit)))
+        menu.addItem(action("Quit Keyling", #selector(quit)))
     }
 
     private func disabled(_ title: String) -> NSMenuItem {
@@ -139,7 +139,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         } catch {
             let alert = NSAlert()
             alert.messageText = "Start at Login did not change"
-            alert.informativeText = "\(error.localizedDescription)\nYou can also add Dev Login in System Settings → General → Login Items."
+            alert.informativeText = "\(error.localizedDescription)\nYou can also add Keyling in System Settings → General → Login Items."
             alert.runModal()
         }
         if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }

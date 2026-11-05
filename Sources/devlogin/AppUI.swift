@@ -1,11 +1,11 @@
 import SwiftUI
 
-struct DevLoginApp: App {
+struct KeylingApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store()
 
     var body: some Scene {
-        WindowGroup("Dev Login") {
+        WindowGroup("Keyling") {
             ContentView()
                 .environmentObject(store)
                 .tint(Theme.accent)
@@ -340,13 +340,13 @@ struct AccountDetail: View {
                 header
                 FormSection("Login") { loginRows }
                 FormSection("What agents see",
-                            footer: "Everything here except the password shows up in `devlogin list`.") { contextRows }
+                            footer: "Everything here except the password shows up in `keyling list`.") { contextRows }
                 FormSection("Agent access") { agentRows }
                 if let original, original == draft {
                     FormSection("Terminal") {
-                        CommandRow(command: "devlogin fill \(original.id) email --target ios")
+                        CommandRow(command: "keyling fill \(original.id) email --target ios")
                         RowDivider()
-                        CommandRow(command: "devlogin fill \(original.id) password --target android")
+                        CommandRow(command: "keyling fill \(original.id) password --target android")
                     }
                     .transition(.opacity)
                 }
@@ -494,7 +494,7 @@ struct AccountDetail: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(draft.meta.agentAllowed ? "Agents can fill this login" : "Agents can't fill this login")
                 Text(draft.meta.agentAllowed
-                     ? "They run devlogin fill and never see the password."
+                     ? "They run keyling fill and never see the password."
                      : "Agents still see it in the list and can ask you to log in.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

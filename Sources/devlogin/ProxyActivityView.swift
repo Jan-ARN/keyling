@@ -11,7 +11,7 @@ struct ProxyActivity: View {
             // Asked again on every tick, so the row follows unlocks, locks and idle timeouts.
             let open = Agent.unlockedWindows()[secret.id] != nil
             FormSection("Recent requests",
-                        footer: "gh only holds a stand-in token; Dev Login adds the real one per request. Full log: \(ProxyLog.path)") {
+                        footer: "gh only holds a stand-in token; Keyling adds the real one per request. Full log: \(ProxyLog.path)") {
                 FormRow("Window") {
                     Text(open ? "Open: requests go through" : "Closed: the next request asks for Touch ID")
                         .foregroundStyle(.secondary)

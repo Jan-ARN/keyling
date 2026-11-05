@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Proxy sessions: one per `devlogin exec`, bound to the CLI's pid. The CLI opens it, then
+/// Proxy sessions: one per `keyling exec`, bound to the CLI's pid. The CLI opens it, then
 /// execs the pinned program in the same pid. The kernel tells the agent (kqueue) about every
 /// exec and the exit; a session accepts connections only after exactly one exec, only from
 /// the same pidversion as its first connection, and dies on a second exec or the exit.
