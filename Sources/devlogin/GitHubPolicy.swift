@@ -307,7 +307,9 @@ extension ProxyProfile {
         // Release assets and archives, plus where Actions logs and artifacts redirect to
         // (`gh run view --log`, `gh run download`). Downloads only, never with the token.
         passHosts: ["objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com",
-                    "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com"],
+                    "pipelines.actions.githubusercontent.com", "results-receiver.actions.githubusercontent.com",
+                    // Attestation bundles (`gh attestation verify`, a CLI checking its own update).
+                    "tmaproduction.blob.core.windows.net"],
         passHostPatterns: [#"productionresultssa[0-9]{1,2}\.blob\.core\.windows\.net"#,
                            #"pipelinesghubeus[0-9]{1,2}\.actions\.githubusercontent\.com"#],
         capabilityFormat: "token %s",
