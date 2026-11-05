@@ -219,6 +219,26 @@ expect "myapi: a stolen capability from another process is refused while the ses
 wait "$SLOW"
 if grep -q "$APIKEY" "$S/proxy.log"; then fail "myapi key absent from proxy.log"; else pass "myapi key absent from proxy.log"; fi
 
+# web-app: curl stands in for webpack's /api proxy, which forwards the browser's headers.
+UITOKEN=REALFAKEuitoken0000
+echo "Bearer $UITOKEN" | "$BIN" secret add web-app-me --profile web-app --exec /usr/bin/curl --upstream api.example.org >/dev/null \
+    || fail "web-app secret add"
+ui() { # path, [extra curl args…]
+    local path=$1
+    shift
+    "$BIN" exec web-app-me -- -s -o /dev/null -w '%{http_code}' --variable %API_PROXY_TARGET --expand-url "{{API_PROXY_TARGET}}$path" \
+        -H "Host: ${UIHOST:-localhost:3000}" -H 'Authorization: Bearer keyling' "$@" 2>&1
+}
+expect "web-app: same-origin request gets the stored token" "$(ui /api/me -H 'Sec-Fetch-Site: same-origin' -H 'Origin: http://localhost:3000')" '^200$'
+expect "…injected as stored" "$(tail -1 "$T/upstream.log")" "\"Authorization\": \"Bearer $UITOKEN\""
+expect "…at the record's host" "$(tail -1 "$T/upstream.log")" '"Host": "api.example.org"'
+expect "web-app: cross-site refused" "$(ui /api/me -H 'Sec-Fetch-Site: cross-site')" '^403$'
+expect "web-app: another origin refused" "$(ui /api/me -H 'Origin: http://localhost:4000')" '^403$'
+expect "web-app: a rebinding Host refused" "$(UIHOST=evil.example.com:3000 ui /api/me)" '^400$'
+UITARGET=$("$BIN" exec web-app-me -- -s -o /dev/null --variable %API_PROXY_TARGET --expand-write-out '{{API_PROXY_TARGET}}' http://127.0.0.1:1/ 2>/dev/null)
+out=$(/usr/bin/curl -s -H 'Host: localhost:3000' "$UITARGET/api/me" 2>&1)
+expect "web-app: a process without a session is refused" "$out" 'does not come from a web-app session'
+
 # The myapi wrapper picks the secret by profile, with a stub in place of keyling.
 printf '#!/bin/bash\necho "$*"\n' >"$T/bin/keyling-args" && chmod 755 "$T/bin/keyling-args"
 mkdir -p "$T/home/Library/Application Support/com.example.my-cli"

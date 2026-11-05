@@ -37,8 +37,12 @@ enum ExecEnv {
         var port: Int?
     }
 
-    /// Node reads these to load code or change TLS trust (NODE_OPTIONS=--require, NODE_EXTRA_CA_CERTS).
-    static func isNodeVariable(_ key: String) -> Bool { key.uppercased().hasPrefix("NODE_") }
+    /// Node reads these to load code or change TLS trust (NODE_OPTIONS=--require, NODE_EXTRA_CA_CERTS,
+    /// NODE_PATH). NODE_ENV only names a build mode, and webpack configs read it.
+    static func isNodeVariable(_ key: String) -> Bool {
+        let upper = key.uppercased()
+        return upper.hasPrefix("NODE_") && upper != "NODE_ENV"
+    }
 
     /// For programs with proxy sessions other than gh's: the caller's environment without what
     /// redirects or loads code, plus each session's capability (and port).

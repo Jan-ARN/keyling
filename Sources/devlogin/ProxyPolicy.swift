@@ -199,7 +199,7 @@ struct ProxyProfile {
     }
 
     /// Every profile Keyling knows, by name.
-    static let all: [ProxyProfile] = [.github, .posthog, .discord, .myapi]
+    static let all: [ProxyProfile] = [.github, .posthog, .discord, .myapi, .webApp]
 
     static func named(_ name: String) -> ProxyProfile? {
         all.first { $0.name == name }
