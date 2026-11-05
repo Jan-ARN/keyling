@@ -57,18 +57,26 @@ enum Agent {
         return try JSONDecoder().decode(Response.self, from: line)
     }
 
-    /// Starts the agent through LaunchServices so it runs as the app (notifications, own identity).
+    /// Starts the agent as a plain background process in its own session. Not through `open`:
+    /// LaunchServices would then count it as the running app, and clicking Dev Login in the Dock
+    /// or Launchpad would bring the windowless agent forward instead of opening the app.
     private static func launch() throws {
-        let bundle = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
-            .resolvingSymlinksInPath()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard bundle.pathExtension == "app" else { throw CLIError("the unlock window needs the installed DevLogin.app") }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-n", "-g", "-j", "-a", bundle.path, "--args", command]
-        p.environment = ["PATH": "/usr/bin:/bin"]
-        try p.run()
-        p.waitUntilExit()
+        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+            .resolvingSymlinksInPath().path
+        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed DevLogin.app") }
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        for fd in Int32(0)...2 { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0) }
+        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(executable), strdup(command), nil]
+        let env: [UnsafeMutablePointer<CChar>?] = [strdup("PATH=/usr/bin:/bin"), strdup("HOME=\(NSHomeDirectory())"), nil]
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, executable, &actions, &attributes, argv, env)
+        guard status == 0 else { throw CLIError("could not start the Dev Login agent: \(String(cString: strerror(status)))") }
     }
 
     private static func connectSocket() -> Int32 {
