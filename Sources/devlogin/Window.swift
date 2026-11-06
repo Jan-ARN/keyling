@@ -18,6 +18,8 @@ final class WindowStore {
         var lastUse: Date
         var idle: TimeInterval
         var tier: Tier
+        /// Caller groups (CallerInfo.group) that used this window since it opened, the opener first.
+        var callers: Set<String> = []
     }
 
     static let hardCap: TimeInterval = 8 * 3600
@@ -37,11 +39,26 @@ final class WindowStore {
         min(w.lastUse.addingTimeInterval(w.idle), w.opened.addingTimeInterval(cap))
     }
 
-    func open(_ key: Key, value: String, idle: TimeInterval, tier: Tier = .a) {
+    /// `opener`: the caller group that approved it. Reopening a window that is still open (a
+    /// confirmed change re-seals it) keeps the callers it already knows.
+    func open(_ key: Key, value: String, idle: TimeInterval, tier: Tier = .a, opener: String? = nil) {
         lock.withLock {
-            windows = windows.filter { $0.key.id != key.id }
             let t = now()
-            windows[key] = Window(value: value, opened: t, lastUse: t, idle: max(idle, 1), tier: tier)
+            var callers = Set(windows.filter { $0.key.id == key.id && closesAt($0.value) > t }.values.flatMap(\.callers))
+            if let opener { callers.insert(opener) }
+            windows = windows.filter { $0.key.id != key.id }
+            windows[key] = Window(value: value, opened: t, lastUse: t, idle: max(idle, 1), tier: tier, callers: callers)
+        }
+    }
+
+    /// Records that `caller` used the open window. True only the first time since it opened, so
+    /// each new caller is reported once per window; false when the window is closed.
+    func noteCaller(_ key: Key, _ caller: String) -> Bool {
+        lock.withLock {
+            guard var w = windows[key], closesAt(w) > now(), !w.callers.contains(caller) else { return false }
+            w.callers.insert(caller)
+            windows[key] = w
+            return true
         }
     }
 

@@ -317,6 +317,18 @@ menu bar menu says so.
   folder. It also flags a recursive `grep`, `find` or `rg` that looks for `ghp_`,
   `github_pat_`, `AKIA`, `npm_` or `xox` and was started by node or python.
 
+- **New apps using an unlock.** While a secret's window is open, the agent notes which callers
+  use it: a proxy session's requests and env-mode `get`s. A caller is the top app (the nearest
+  Claude Code by signature, else the outermost ancestor, by pid) plus the immediate program, so
+  one Claude Code session or one terminal counts once. The caller that approved Touch ID is known
+  from the start. The first use by any other caller adds a line to `unlock-notices.jsonl` (0600,
+  in the support folder, no values), off the request's path; the request is never held up. The
+  app reads that file every 2 s and logs an info event with a notification, e.g. "gh is being
+  used by python3 (started by node ← zsh ← Ghostty) while unlocked". The known callers are
+  forgotten when the window closes. Notices only appear while the app runs (older lines are
+  logged without a notification), and any program running as Jan can write that file, so a
+  notice can be faked; it is info only and allows nothing.
+
 "That was me" adds a precise entry to `watch-allowlist.json`: the program path plus its
 arguments, service names or file hash. That file is data and can be edited. It starts with one
 entry: my-bot, a node script under `~/workspace/my-bot`, may read its own `my-bot-posthog`

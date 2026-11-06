@@ -11,6 +11,12 @@ struct CallerInfo: Equatable {
     /// Short form for Touch ID prompts, e.g. "Claude Code" or "Terminal (zsh)"; nil when nothing
     /// above the process could be named (an app opened from the Finder).
     var who: String? = nil
+    /// Who counts as one caller for "a new app is using an open unlock": the top app (the nearest
+    /// Claude Code, else the outermost ancestor, by pid) plus the immediate program. Built from the
+    /// checked chain, never from the label text.
+    var group: String = ""
+    /// "python3 (started by node ← zsh ← Ghostty)", for that notice.
+    var usedBy: String = "unknown"
 }
 
 enum Callers {
@@ -21,15 +27,22 @@ enum Callers {
     static let shown = 5
 
     /// Ancestors of `pid`, nearest first, starting with its parent.
-    static func describe(pid: pid_t, limit: Int = 8) -> CallerInfo {
+    static func describe(pid: pid_t, limit: Int = 8) -> CallerInfo { describe(from: parent(of: pid), limit: limit) }
+
+    /// The same, starting at `first` (the parent, read early: the process may exec or exit).
+    static func describe(from first: pid_t?, limit: Int = 8) -> CallerInfo {
         var chain: [Link] = []
         var callerClass = CallerClass.human
-        var current = parent(of: pid)
+        var current = first
+        var claudePid: pid_t?
+        var outermost: pid_t?
         for _ in 0..<limit {
             guard let p = current, p > 1 else { break }
+            outermost = p
             if isClaudeCode(pid: p) {
                 callerClass = .claudeCode
                 chain.append(.claudeCode)
+                if claudePid == nil { claudePid = p }
             } else if chain.count < shown {
                 chain.append(Link(name: name(of: p), verified: satisfies(pid: p, signedRequirement)))
             }
@@ -37,7 +50,23 @@ enum Callers {
         }
         let names = chain.map(\.text)
         let text = names.isEmpty ? "unknown" : names.prefix(shown).joined(separator: " ← ")
-        return CallerInfo(callerClass: callerClass, label: PromptText.clean(text, cap: 120), who: who(Array(chain.prefix(shown))))
+        let shownChain = Array(chain.prefix(shown))
+        return CallerInfo(callerClass: callerClass, label: PromptText.clean(text, cap: 120), who: who(shownChain),
+                          group: group(chain: shownChain, claudePid: claudePid, outermost: outermost.map { ($0, name(of: $0)) }),
+                          usedBy: usedBy(shownChain))
+    }
+
+    /// One Claude Code session or one terminal app is one caller, per immediate program.
+    static func group(chain: [Link], claudePid: pid_t?, outermost: (pid: pid_t, name: String)?) -> String {
+        let top = claudePid.map { "claude-code:\($0)" } ?? outermost.map { "\($0.name):\($0.pid)" } ?? "none"
+        let immediate = chain.first.map { "\($0.text)/\($0.verified)" } ?? "none"
+        return top + "|" + immediate
+    }
+
+    static func usedBy(_ chain: [Link]) -> String {
+        guard let first = chain.first else { return "unknown" }
+        let rest = chain.dropFirst().map(\.text)
+        return PromptText.clean(rest.isEmpty ? first.text : "\(first.text) (started by \(rest.joined(separator: " ← ")))", cap: 160)
     }
 
     /// One ancestor: Claude Code (by signature), or a name with whether Apple's anchor vouches for it.

@@ -110,11 +110,21 @@ enum AgentServer {
         switch request.op {
         case "get":
             let (id, record, policy) = try record(request)
-            if !policy.isProxy { response.value = windows.use(.init(id: id, digest: record.digest)) }
+            if !policy.isProxy {
+                let key = WindowStore.Key(id: id, digest: record.digest)
+                response.value = windows.use(key)
+                if response.value != nil {
+                    // The parent now: the CLI execs right after. Naming the chain checks signatures, so
+                    // it happens after the reply, never in its way.
+                    let parent = Callers.parent(of: peer.pid)
+                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: Callers.describe(from: parent)) }
+                }
+            }
         case "put":
             let (id, record, policy) = try record(request)
             guard let value = request.value else { throw CLIError("bad put") }
-            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue)
+            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue,
+                         opener: Callers.describe(pid: peer.pid).group)
             broker.end(id, approved: true)
             AgentNotify.post("\(id) unlocked", body: request.note ?? "")
         case "status":

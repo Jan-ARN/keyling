@@ -2,9 +2,9 @@ import Foundation
 
 // MARK: - Events
 
-/// The five things Watch looks for. Each can be switched off on its own.
+/// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners
+    case passwordPrompts, keychain, autostart, switches, scanners, unlockUse
 
     var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .autostart: "New autostart entries"
         case .switches: "Safety switches"
         case .scanners: "Secret scanners"
+        case .unlockUse: "New apps using an unlock"
         }
     }
 
@@ -30,6 +31,8 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
             "macOS protections such as SIP, Gatekeeper and FileVault. Malware or a bad guide may turn them off."
         case .scanners:
             "Tools like trufflehog that search your files for tokens. Worms such as Shai-Hulud download one and scan your home folder."
+        case .unlockUse:
+            "A note when a program other than the one you unlocked a secret for starts using it while it is unlocked."
         }
     }
 }

@@ -9,6 +9,7 @@ struct WatchPaths {
     var baseline: String { folder + "/watch-baseline.json" }
     var allowlist: String { folder + "/watch-allowlist.json" }
     var settings: String { folder + "/watch-settings.json" }
+    var unlockNotices: String { folder + "/" + UnlockNotice.fileName }
 
     static var support: WatchPaths { WatchPaths(folder: Support.folder.path) }
 }
@@ -117,6 +118,7 @@ final class Watcher {
             rcSignature = WatchStat.signature(WatchAutostart.rcFiles(home: home))
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
+            every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
             every(300, leeway: 30) { [weak self] in self?.checkAutostart(silent: false) }
             every(600, leeway: 60) { [weak self] in self?.checkSwitches() }
@@ -223,6 +225,19 @@ final class Watcher {
         }
     }
 
+    /// Lines the agent left in the inbox: each is a new caller of an open unlock. Read even when
+    /// the check is off, so the inbox stays empty; only fresh lines notify.
+    func readUnlockNotices() {
+        let lines = UnlockNotice.take(from: paths.unlockNotices)
+        guard settings.isOn(.unlockUse) else { return }
+        let first = lastChecked[.unlockUse] == nil
+        lastChecked[.unlockUse] = Date()
+        for line in lines {
+            record(UnlockNotice.event(for: line), notify: Date().timeIntervalSince(line.date) < UnlockNotice.freshFor)
+        }
+        if first || !lines.isEmpty { push() }
+    }
+
     func checkAutostart(silent: Bool) {
         guard settings.isOn(.autostart) else { return }
         let crontab = WatchAutostart.readCrontab(runner)
@@ -265,13 +280,17 @@ final class Watcher {
 
     // MARK: Events
 
-    private func record(_ event: WatchEvent) {
+    /// Alerts notify when they are new. An unlock notice notifies even when it joins an earlier
+    /// event: the agent already sends each caller once per window.
+    private func record(_ event: WatchEvent, notify: Bool = true) {
         var event = event
         event.title = WatchRedact.text(event.title)
         event.detail = WatchRedact.text(event.detail)
-        guard log.add(event) else { return }
+        let isNew = log.add(event)
+        let isNotice = event.detector == .unlockUse
+        guard isNew || isNotice else { return }
         WatchFiles.save(log, to: paths.events)
-        if event.severity == .alert { notifier.post(title: "Keyling Watch", body: Self.notification(for: event)) }
+        if notify, isNotice || event.severity == .alert { notifier.post(title: "Keyling Watch", body: Self.notification(for: event)) }
     }
 
     static func notification(for e: WatchEvent) -> String {
@@ -282,6 +301,7 @@ final class Watcher {
         case .autostart: return "\(e.title). If you didn't install something, open Keyling to see details."
         case .switches: return "\(e.title). If you didn't change this, open Keyling to see details."
         case .scanners: return "\(e.title). If you didn't start it, open Keyling to see details."
+        case .unlockUse: return "\(e.title). If you don't know it, lock it from the menu bar."
         }
     }
 

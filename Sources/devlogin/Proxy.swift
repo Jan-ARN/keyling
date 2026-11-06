@@ -157,11 +157,16 @@ enum Proxy {
     /// The secret if the window is open (extending it), or after the lazy prompt. Background
     /// sessions get an immediate `403 locked`.
     private static func unlockedSecret(_ key: WindowStore.Key, session: SessionTable.Session, head: HTTPRequestHead) throws -> String {
-        if let value = AgentServer.windows.use(key) { return value }
+        if let value = AgentServer.windows.use(key) {
+            let caller = session.caller
+            DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller) }
+            return value
+        }
         if session.policy.tierValue == .c {
             // No prompt by design: the Secure Enclave key of a tier C record has no fingerprint rule.
             let value = try Secrets.open(session.record, reason: "use \(session.id)")
-            AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: .c)
+            AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: .c,
+                                     opener: session.caller.group)
             return value
         }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: locked; run `keyling unlock \(session.id)`")
@@ -172,7 +177,8 @@ enum Proxy {
         do {
             try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) }) {
                 let value = try Secrets.open(session.record, reason: reason)
-                AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue)
+                AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue,
+                                         opener: session.caller.group)
                 AgentNotify.post("\(session.id) unlocked", body: "Asked by: \(session.caller.label)")
             }
         } catch {
