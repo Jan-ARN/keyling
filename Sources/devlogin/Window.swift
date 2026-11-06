@@ -77,6 +77,16 @@ final class WindowStore {
     @discardableResult
     func closeAll() -> [String] { close(tiers: Set(Tier.allCases)) }
 
+    /// Closes one secret's window (the menu bar's per-secret Lock).
+    @discardableResult
+    func close(id: String) -> [String] {
+        lock.withLock {
+            let closing = windows.keys.filter { $0.id == id }
+            for key in closing { windows[key] = nil }
+            return closing.isEmpty ? [] : [id]
+        }
+    }
+
     /// Closes the windows of these tiers only (a screen lock closes tier A, not B or C).
     @discardableResult
     func close(tiers: Set<Tier>) -> [String] {

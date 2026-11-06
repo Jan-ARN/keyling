@@ -118,6 +118,17 @@ final class WindowStoreTests: XCTestCase {
         XCTAssertNil(store.use(.init(id: "gh", digest: "shadow")))
     }
 
+    func testCloseIDLeavesTheOthersOpen() {
+        let store = WindowStore()
+        let other = WindowStore.Key(id: "posthog", digest: "d2")
+        store.open(key, value: "v", idle: 900)
+        store.open(other, value: "w", idle: 900)
+        XCTAssertEqual(store.close(id: "gh"), ["gh"])
+        XCTAssertNil(store.use(key))
+        XCTAssertEqual(store.use(other), "w")
+        XCTAssertEqual(store.close(id: "gh"), [])
+    }
+
     func testLockNotificationsCloseEverything() {
         let center = NotificationCenter()
         for name in WindowStore.lockNotifications {
