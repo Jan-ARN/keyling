@@ -17,18 +17,33 @@ BUNDLE_ID=io.github.jan-arn.keyling
 # running as Jan could sign its own binary with his certificate.
 trap 'security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true' EXIT
 
-swift build -c release
+# Quiet output: one line per step; the compiler's full log only when something fails.
+LOG=$(mktemp -t keyling-build)
+step() { printf '  %s\n' "$1"; }
+fail() {
+    printf '\n  ✗ %s\n\n' "$1"
+    grep -E "error:" "$LOG" | sed 's/^/    /' | head -20
+    printf '\n  Full log: %s\n' "$LOG"
+    exit 1
+}
+printf '\n  Keyling\n\n'
+START=$SECONDS
+step "Building…"
+swift build -c release >"$LOG" 2>&1 || fail "Build failed"
+printf '\033[1A\033[2K'; step "✓ Built ($((SECONDS - START)) s)"
 APP=build/Keyling.app
 rm -rf "$APP" build/DevLogin.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/keyling "$APP/Contents/MacOS/"
 rm -rf build/AppIcon.iconset
-.build/release/keyling __render-icon build/AppIcon.iconset
-iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+.build/release/keyling __render-icon build/AppIcon.iconset >>"$LOG" 2>&1 || fail "Icon failed"
+iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 || fail "Icon failed"
 cp Info.plist "$APP/Contents/"
 # Hardened runtime: blocks DYLD_INSERT_LIBRARIES and unsigned code from being loaded into the app,
 # which holds keychain access and the Accessibility permission.
-codesign --force --options runtime --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP"
+step "Signing… (asks for the signing keychain password)"
+codesign --force --options runtime --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >>"$LOG" 2>&1 || fail "Signing failed (wrong password, or the prompt was cancelled)"
+printf '\033[1A\033[2K'; step "✓ Signed"
 
 if [[ "${1:-}" == install ]]; then
     # Matches both the old (DevLogin.app/…/devlogin) and the new (Keyling.app/…/keyling) install.
@@ -68,10 +83,12 @@ if [[ "${1:-}" == install ]]; then
             "exec $BIN exec gh -- \"\$@\"" >"$GH_WRAPPER.new"
         chmod 755 "$GH_WRAPPER.new"
         mv -f "$GH_WRAPPER.new" "$GH_WRAPPER"
-        echo "Pointed $GH_WRAPPER at $BIN"
+        step "✓ gh wrapper points at the new build"
     fi
     # Leave one copy only, so Spotlight and Launchpad don't show a second Keyling.
     rm -rf "$APP"
-    echo "Installed ~/Applications/Keyling.app and ~/.local/bin/keyling (devlogin links to it too)"
-    if [[ $APP_WAS_RUNNING == 1 ]]; then open ~/Applications/Keyling.app; fi
+    step "✓ Installed in ~/Applications"
+    if [[ $APP_WAS_RUNNING == 1 ]]; then open ~/Applications/Keyling.app; step "✓ Keyling restarted"; fi
+    printf '\n'
+    rm -f "$LOG"
 fi

@@ -10,7 +10,7 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: 14) {
             PixelSpriteView(sprite: Sprites.robotKey, reveal: reveal, shadow: true)
-                .frame(width: 180)
+                .frame(width: 180, height: 100)
                 .phaseAnimator([false, true]) { content, up in
                     content.offset(y: up ? -5 : 3)
                 } animation: { _ in .easeInOut(duration: 2.4) }
@@ -33,7 +33,10 @@ struct EmptyStateView: View {
             .padding(.top, 10)
         }
         .padding(40)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Never taller than the window: a detail that asks for more height pushes the whole split
+        // view (and with it the sidebar's rows) out of the window.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
         .onAppear { withAnimation(.easeOut(duration: 1)) { reveal = 1 } }
     }
 }
