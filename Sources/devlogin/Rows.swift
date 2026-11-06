@@ -67,23 +67,6 @@ struct SecretRow: View {
     }
 }
 
-struct HelpRow: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.16))
-                Image(systemName: "questionmark").font(.callout.weight(.bold)).foregroundStyle(Theme.accent)
-            }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Help").fontWeight(.medium)
-                Text("Commands, tiers, real prompts").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 /// Section title with a count, the same for Logins and Secrets (and later Accounts).
 struct SidebarHeader: View {
     let title: String
@@ -101,6 +84,8 @@ struct SidebarHeader: View {
                 .background(.quaternary, in: Capsule())
                 .contentTransition(.numericText())
         }
+        // Headers sit wider than the rows; this lines the count up with the rows' DEV/PROD badges.
+        .padding(.trailing, 14)
         .animation(.default, value: count)
     }
 }

@@ -4,7 +4,10 @@ import SwiftUI
 struct StatusStrip: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
+    /// The Help page is showing: the ? turns amber.
+    var helpOpen = false
     let onLockAll: () -> Void
+    let onHelp: () -> Void
 
     private var unlocked: [SecretOps.Info] { secrets.filter(\.unlocked) }
 
@@ -55,13 +58,24 @@ struct StatusStrip: View {
         return HStack(spacing: 7) {
             PixelSpriteView(sprite: Sprites.robot(awake: forAgents > 0)).frame(height: 13)
             Text(Self.summary(logins: logins.count, forAgents: forAgents, secrets: secrets.count))
+                .lineLimit(1)
+                .truncationMode(.tail)
                 .contentTransition(.numericText())
-            Spacer()
+                .help("Agents can fill a login when its \"Agents can fill this login\" switch is on.")
+            Spacer(minLength: 4)
+            Button(action: onHelp) {
+                Image(systemName: "questionmark.circle")
+                    .font(.body)
+                    .foregroundStyle(helpOpen ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Help: commands, tiers, real prompts")
+            .accessibilityLabel("Help")
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-        .help("Agents can fill a login when its \"Agents can fill this login\" switch is on.")
+        .padding(.leading, 4)
         .animation(.default, value: logins.count + secrets.count + forAgents)
     }
 

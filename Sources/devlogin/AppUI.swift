@@ -21,8 +21,22 @@ final class Store: ObservableObject {
     @Published var accounts: [Account] = []
     @Published var secrets: [SecretOps.Info] = []
     @Published var error: String?
+    /// Render tests hold fixed data: reload never reads the keychain.
+    private var frozen = false
+
+    init() {}
+
+    #if DEBUG
+    convenience init(preview accounts: [Account], secrets: [SecretOps.Info]) {
+        self.init()
+        self.accounts = accounts
+        self.secrets = secrets
+        frozen = true
+    }
+    #endif
 
     func reload() {
+        guard !frozen else { return }
         do {
             accounts = try Keychain.list()
             // Refreshed every few seconds; a failed read must not raise an alert each time.
@@ -52,6 +66,17 @@ struct ContentView: View {
     @State private var search = ""
     @State private var toast: String?
     @ObservedObject private var watch = WatchCenter.shared
+
+    init() {}
+
+    #if DEBUG
+    /// Render tests open the window on one page.
+    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false) {
+        _selection = State(initialValue: selection)
+        _creating = State(initialValue: creating)
+        _creatingSecret = State(initialValue: creatingSecret)
+    }
+    #endif
 
     private var filtered: [Account] {
         store.accounts.filter {
@@ -129,9 +154,8 @@ struct ContentView: View {
                 }
             }
             if search.isEmpty {
-                Section("Keyling") {
+                Section {
                     SecurityRow().tag(Self.security)
-                    HelpRow().tag(Self.help)
                 }
             }
             if search.isEmpty || !filteredSecrets.isEmpty {
@@ -157,12 +181,18 @@ struct ContentView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filtered.map(\.id))
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filteredSecrets.map(\.id))
         .safeAreaInset(edge: .bottom) {
-            StatusStrip(logins: store.accounts, secrets: store.secrets) {
+            StatusStrip(logins: store.accounts, secrets: store.secrets, helpOpen: selection == Self.help) {
                 Task.detached {
                     _ = Agent.lock()
                     await MainActor.run { store.reload() }
                 }
                 showToast("Locked")
+            } onHelp: {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    creating = false
+                    creatingSecret = false
+                    selection = Self.help
+                }
             }
         }
         .toolbar {
