@@ -2,8 +2,8 @@ import AppKit
 import Combine
 import ServiceManagement
 
-/// The app keeps running after its window closes, as a lock in the menu bar: closed while
-/// everything is locked, open (with the minutes left) while a window is open. Only the app
+/// The app keeps running after its window closes, as Keyling in the menu bar: asleep while
+/// everything is locked, awake (with the minutes left) while a window is open. Only the app
 /// registers with LaunchServices; the agent never does, so Launchpad and the Dock always reach
 /// this process.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -80,27 +80,57 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     }
 
     private func show() {
-        let locked = windows.isEmpty
         let alarm = WatchCenter.shared.needsAttention
-        let image = MenuBarLock.icon(awake: !locked, alert: alarm)
-        image.accessibilityDescription = (locked ? "Keyling: locked" : "Keyling: unlocked") + (alarm ? ", Watch has warnings" : "")
-        item.button?.image = image
-        item.button?.imagePosition = .imageLeading
-        let closes = windows.values.compactMap { $0 }.max()
-        item.button?.title = closes.map { " \(max(1, Int(ceil($0.timeIntervalSinceNow / 60))))m" } ?? ""
+        let summary = MenuBarLock.summary(windows)
+        let image = MenuBarLock.icon(awake: !windows.isEmpty, alert: alarm)
+        image.accessibilityDescription = summary.spoken + (alarm ? ", Watch has warnings" : "")
+        guard let button = item.button else { return }
+        button.image = image
+        button.imageHugsTitle = true
+        // Locked: the icon alone, so the item keeps no trailing gap.
+        button.imagePosition = summary.title.isEmpty ? .imageOnly : .imageLeading
+        // A plain title keeps the bar's own text colour, highlight and tint.
+        button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        button.title = summary.title
+    }
+
+    /// What the menu bar says next to the icon: nothing while locked, the soonest close time
+    /// for one secret ("14m"), and the count in front for several ("3 · 9m").
+    static func summary(_ windows: [String: Date?], now: Date = Date()) -> (title: String, spoken: String) {
+        guard !windows.isEmpty else { return ("", "Keyling: locked") }
+        let soonest = windows.values.compactMap { $0 }.min()
+        let time = soonest.map { short($0.timeIntervalSince(now)) }
+        let count = windows.count > 1 ? "\(windows.count)" : nil
+        let title = [count, time].compactMap { $0 }.joined(separator: " · ")
+        var spoken = "Keyling: \(windows.count) unlocked"
+        if let soonest { spoken += ", next locks in \(long(soonest.timeIntervalSince(now)))" }
+        return (title, spoken)
+    }
+
+    /// "14m" under an hour, "7h" above (proxy windows of tier B and C last 8 h).
+    static func short(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int(ceil(seconds / 60)))
+        return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
+    }
+
+    static func long(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int(ceil(seconds / 60)))
+        if minutes < 60 { return "\(minutes) min" }
+        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
 
     /// The little Keyling as a template image: eyes shut while locked, open while unlocked.
     /// With `alert` it is drawn in system red instead (not a template), until Jan opens Watch.
+    /// One art pixel is one point on whole-point rows, so it stays crisp at 1x and 2x.
     static func icon(awake: Bool, alert: Bool = false) -> NSImage {
         let art = Sprites.menuBarArt(awake: awake).map(Array.init)
-        let px: CGFloat = 1.125, width = CGFloat(art[0].count) * px, height = CGFloat(art.count) * px
-        let image = NSImage(size: NSSize(width: width, height: 18), flipped: true) { _ in
+        let width = CGFloat(art.map(\.count).max() ?? 0), height = CGFloat(art.count), barHeight = height + 4
+        let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: true) { _ in
             (alert ? NSColor.systemRed : NSColor.black).setFill()
-            let top = (18 - height) / 2
+            let top = (barHeight - height) / 2
             for (y, row) in art.enumerated() {
                 for (x, c) in row.enumerated() where c == "K" {
-                    NSRect(x: CGFloat(x) * px, y: top + CGFloat(y) * px, width: px, height: px).fill()
+                    NSRect(x: CGFloat(x), y: top + CGFloat(y), width: 1, height: 1).fill()
                 }
             }
             return true
@@ -112,14 +142,30 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if windows.isEmpty {
-            menu.addItem(disabled("Locked · gh asks for Touch ID"))
+            let locked = disabled("All Locked")
+            locked.subtitle = "The next use asks for Touch ID"
+            locked.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
+            menu.addItem(locked)
         } else {
+            menu.addItem(.sectionHeader(title: "Unlocked"))
             let time = DateFormatter()
             time.timeStyle = .short
-            for (id, closes) in windows.sorted(by: { $0.key < $1.key }) {
-                menu.addItem(disabled(closes.map { "\(id) open · locks at \(time.string(from: $0)) if unused" } ?? "\(id) open"))
+            // Soonest to close first: that is the one Jan is most likely to care about.
+            let sorted = windows.sorted { ($0.value ?? .distantFuture, $0.key) < ($1.value ?? .distantFuture, $1.key) }
+            for (id, closes) in sorted {
+                let lock = action("Lock \(id)", #selector(lockOne(_:)))
+                lock.representedObject = id
+                lock.image = NSImage(systemSymbolName: "lock.open", accessibilityDescription: nil)
+                lock.subtitle = closes.map {
+                    "\(MenuBarLock.long($0.timeIntervalSinceNow)) left if unused · until \(time.string(from: $0))"
+                } ?? "Open"
+                menu.addItem(lock)
             }
-            menu.addItem(action("Lock Now", #selector(lockNow)))
+            if windows.count > 1 {
+                let all = action("Lock All", #selector(lockNow))
+                all.image = NSImage(systemSymbolName: "lock", accessibilityDescription: nil)
+                menu.addItem(all)
+            }
         }
         menu.addItem(.separator())
         let watch = WatchCenter.shared
@@ -148,6 +194,14 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
         item.target = self
         return item
+    }
+
+    @objc private func lockOne(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            Agent.lock(id: id)
+            self?.poll()
+        }
     }
 
     @objc private func lockNow() {
