@@ -143,7 +143,7 @@ struct SecretDetail: View {
             FormRow(policy.isProxy ? "Stand-in in" : "Variable") { Text(policy.envVar).font(.body.monospaced()) }
             if let port = policy.port {
                 RowDivider()
-                FormRow("Listens on") { Text("127.0.0.1:\(port)").font(.body.monospaced()) }
+                FormRow("Listens on") { Text(verbatim: "127.0.0.1:\(port)").font(.body.monospaced()) }
             }
             RowDivider()
             FormRow("Fingerprint") { Text(String(policy.binarySHA256.prefix(16)) + "…").font(.body.monospaced()).foregroundStyle(.secondary) }

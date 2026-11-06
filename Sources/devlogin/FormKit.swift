@@ -21,6 +21,7 @@ struct FormSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(title: title, symbol: symbol)
             VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
             if let footer {
                 Text(.init(footer))
