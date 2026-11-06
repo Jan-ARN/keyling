@@ -264,18 +264,20 @@ struct ActivityList: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 200)
             }
-            FormSection("Activity", footer: "Every gh request, secret use, fill and Watch note, newest first. Values are never logged.") {
+            FormSection("Activity", footer: "Every proxy request, secret use, fill and Watch note, newest first, tagged with the secret it used. Values are never logged.") {
                 if shown.isEmpty {
                     FormRow("Nothing") { Text(entries.isEmpty ? "No activity yet." : "Nothing matches.").foregroundStyle(.secondary) }
                 }
                 ForEach(Array(shown.prefix(300).enumerated()), id: \.element.id) { index, entry in
                     if index > 0 { RowDivider() }
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(entry.source.tag)
+                        Text(entry.tag)
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)
+                            .truncationMode(.middle)
                             .foregroundStyle(entry.warning ? .orange : .secondary)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: 72, alignment: .leading)
+                            .help(entry.tag)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.title).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
                             Text(entry.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

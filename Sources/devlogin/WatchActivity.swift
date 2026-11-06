@@ -4,22 +4,13 @@ import Foundation
 /// The logs never hold token values; lines are redacted again anyway before they are shown.
 struct ActivityEntry: Identifiable, Equatable {
     enum Source: String, CaseIterable, Identifiable {
-        case gh, fills, secrets, watch
+        case requests, secrets, fills, watch
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .gh: "gh"
+            case .requests: "Requests"
+            case .secrets: "Secret uses"
             case .fills: "Fills"
-            case .secrets: "Other secrets"
-            case .watch: "Watch"
-            }
-        }
-        /// The one-word tag in front of each row.
-        var tag: String {
-            switch self {
-            case .gh: "gh"
-            case .fills: "Fill"
-            case .secrets: "Secret"
             case .watch: "Watch"
             }
         }
@@ -28,6 +19,8 @@ struct ActivityEntry: Identifiable, Equatable {
     var id: String
     var date: Date
     var source: Source
+    /// The short name in front of the row: the secret for requests and uses, else the kind.
+    var tag: String
     var title: String
     var detail: String
     var warning = false
@@ -53,25 +46,27 @@ enum ActivityLog {
         let rest = parts.dropFirst(2)
         let by = rest.last(where: { $0.hasPrefix("by: ") }).map { String($0.dropFirst(4)) } ?? ""
         let action = rest.filter { !$0.hasPrefix("by: ") }.joined(separator: "  ")
-        let source: ActivityEntry.Source = action.hasPrefix("fill ") ? .fills : id == "gh" ? .gh : .secrets
+        let source: ActivityEntry.Source = action.hasPrefix("fill ") ? .fills : .secrets
         let title = source == .fills ? "\(id): \(action)" : action.isEmpty ? id : action
-        return ActivityEntry(id: "s\(index)", date: date, source: source, title: WatchRedact.text(title),
+        return ActivityEntry(id: "s\(index)", date: date, source: source, tag: source == .fills ? "Fill" : id,
+                             title: WatchRedact.text(title),
                              detail: by.isEmpty ? id : "\(id) · by \(by)")
     }
 
-    /// `2026-11-05T20:36:08Z  pid=16716  claude-code  GET  /repos/a/b  200  read`
+    /// `2026-11-05T20:36:08Z  pid=16716  claude-code  GET  /repos/a/b  200  read  profile=gh  id=gh`.
+    /// Lines from before the log named the secret show "proxy".
     static func parseProxyLine(_ line: String, index: Int) -> ActivityEntry? {
-        let parts = line.components(separatedBy: "  ")
-        guard parts.count >= 7, let date = iso.date(from: parts[0]) else { return nil }
-        let status = Int(parts[5]) ?? 0
-        let caller = parts[2] == "claude-code" ? "Claude Code" : parts[2]
-        return ActivityEntry(id: "p\(index)", date: date, source: .gh, title: WatchRedact.text("\(parts[3]) \(parts[4])"),
-                             detail: "\(status) · rule \(parts[6]) · \(caller) · \(parts[1])",
-                             warning: status == 403 || status == 421 || status == 0)
+        guard let e = ProxyLogEntry.parse(line) else { return nil }
+        let pid = line.components(separatedBy: "  ")[1]
+        let caller = e.caller == "claude-code" ? "Claude Code" : e.caller
+        let profile = e.profile.flatMap { $0 == e.id ? nil : $0 }
+        let detail = [String(e.status), "rule \(e.rule)", profile, caller, pid].compactMap { $0 }.joined(separator: " · ")
+        return ActivityEntry(id: "p\(index)", date: e.date, source: .requests, tag: e.id ?? e.profile ?? "proxy",
+                             title: WatchRedact.text("\(e.method) \(e.path)"), detail: detail, warning: e.refused)
     }
 
     static func watchEntry(_ e: WatchEvent) -> ActivityEntry {
-        ActivityEntry(id: "w\(e.id)", date: e.lastDate ?? e.date, source: .watch, title: e.title,
+        ActivityEntry(id: "w\(e.id)", date: e.lastDate ?? e.date, source: .watch, tag: "Watch", title: e.title,
                       detail: e.detail + (e.count > 1 ? " (\(e.count)×)" : ""), warning: e.severity == .alert)
     }
 

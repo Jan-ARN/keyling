@@ -438,15 +438,22 @@ final class WatchSuggestionTests: XCTestCase {
 final class ActivityLogTests: XCTestCase {
     func testParsesBothLogs() {
         let s = ActivityLog.parseSecretsLine("2026-11-05T20:36:00Z  gh  gh pr view  by: Claude Code ← zsh", index: 0)
-        XCTAssertEqual(s?.source, .gh)
+        XCTAssertEqual(s?.source, .secrets)
+        XCTAssertEqual(s?.tag, "gh")
         XCTAssertEqual(s?.title, "gh pr view")
         XCTAssertEqual(s?.detail, "gh · by Claude Code ← zsh")
         let fill = ActivityLog.parseSecretsLine("2026-11-05T20:36:00Z  dev-owner  fill password → ios  by: zsh", index: 1)
         XCTAssertEqual(fill?.source, .fills)
         let p = ActivityLog.parseProxyLine("2026-11-05T20:36:08Z  pid=16716  claude-code  DELETE  /repos/a/b  403  hard-deny", index: 0)
-        XCTAssertEqual(p?.source, .gh)
+        XCTAssertEqual(p?.source, .requests)
+        XCTAssertEqual(p?.tag, "proxy")
         XCTAssertEqual(p?.title, "DELETE /repos/a/b")
         XCTAssertEqual(p?.warning, true)
+        let tagged = ActivityLog.parseProxyLine("2026-11-05T20:36:08Z  pid=1  human  GET  /api/users  200  read  profile=web-app  id=myapi-prod", index: 1)
+        XCTAssertEqual(tagged?.tag, "myapi-prod")
+        XCTAssertEqual(tagged?.detail, "200 · rule read · web-app · human · pid=1")
+        let gh = ActivityLog.parseProxyLine("2026-11-05T20:36:08Z  pid=1  human  GET  /user  200  read  profile=gh  id=gh", index: 2)
+        XCTAssertEqual(gh?.detail, "200 · rule read · human · pid=1")
         XCTAssertNil(ActivityLog.parseProxyLine("garbage", index: 0))
     }
 }
@@ -483,8 +490,9 @@ final class WatchCostTests: XCTestCase {
     }
 }
 
-/// The real process source and kqueue: a 50 ms program started by a watched shell is still caught,
-/// though the regular scan runs only every 2 s.
+/// The real process source and kqueue: a 150 ms program started by a watched shell is still caught,
+/// though the regular scan runs only every 2 s. At 50 ms it was missed about 1 run in 8 on a busy
+/// machine: the extra scan is best effort, and the test asserts what Watch promises, not a race.
 final class WatchBurstTests: XCTestCase {
     final class Collect: WatchNotifier {
         var posts: [String] = []
@@ -518,7 +526,7 @@ final class WatchBurstTests: XCTestCase {
                               notifier: notifier, home: dir.path) { _ in }
         watcher.start()
         var pid: pid_t = 0
-        let args = ["/bin/sh", "-c", "sleep 3; '\(fake)' 0.05; sleep 0.5"]
+        let args = ["/bin/sh", "-c", "sleep 3; '\(fake)' 0.15; sleep 0.5"]
         let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
         XCTAssertEqual(posix_spawn(&pid, "/bin/sh", nil, nil, argv, environ), 0)
         var status: Int32 = 0
