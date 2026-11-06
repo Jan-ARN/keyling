@@ -317,6 +317,16 @@ menu bar menu says so.
   folder. It also flags a recursive `grep`, `find` or `rg` that looks for `ghp_`,
   `github_pat_`, `AKIA`, `npm_` or `xox` and was started by node or python.
 
+- **Browser cookie theft.** The same process scan flags a program whose arguments name a
+  browser's cookie or saved-password store: `Cookies` or `Login Data` under
+  `~/Library/Application Support/` of Chrome, Brave, Edge, Arc, Chromium, Vivaldi or Opera;
+  `cookies.sqlite`, `logins.json` or `key4.db` under `Application Support/Firefox/`; and Safari's
+  `Cookies.binarycookies`. Browsers are excluded by signature: their Team ID (Google and Mozilla
+  checked against the installed apps; Brave, Microsoft, Arc, Vivaldi and Opera from memory), or for
+  Safari and WebKit Apple's anchor plus the `com.apple.Safari`/`com.apple.WebKit.*` identifier,
+  never Apple's anchor alone (it also signs `cp` and `sqlite3`). Reading the "Chrome Safe Storage"
+  keychain item is the keychain check's job, which names it as the browser's cookie key. This
+  sees arguments only: a stealer that opens the files from its own code passes unseen.
 - **New apps using an unlock.** While a secret's window is open, the agent notes which callers
   use it: a proxy session's requests and env-mode `get`s. A caller is the top app (the nearest
   Claude Code by signature, else the outermost ancestor, by pid) plus the immediate program, so

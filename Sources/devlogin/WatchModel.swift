@@ -4,7 +4,7 @@ import Foundation
 
 /// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners, unlockUse
+    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse
 
     var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .autostart: "New autostart entries"
         case .switches: "Safety switches"
         case .scanners: "Secret scanners"
+        case .cookies: "Browser cookie theft"
         case .unlockUse: "New apps using an unlock"
         }
     }
@@ -31,6 +32,8 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
             "macOS protections such as SIP, Gatekeeper and FileVault. Malware or a bad guide may turn them off."
         case .scanners:
             "Tools like trufflehog that search your files for tokens. Worms such as Shai-Hulud download one and scan your home folder."
+        case .cookies:
+            "Programs other than the browser that name its cookie or saved-password files. Stealers copy them to log in as you."
         case .unlockUse:
             "A note when a program other than the one you unlocked a secret for starts using it while it is unlocked."
         }

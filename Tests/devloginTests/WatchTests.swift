@@ -317,6 +317,8 @@ final class FakeProcesses: WatchProcessSource {
     func signer(_ pid: Int32) -> WatchSigner { .apple }
     func isKeyling(_ pid: Int32, path: String) -> Bool { path.hasSuffix("/Keyling.app/Contents/MacOS/keyling") }
     func isClaudeCode(_ pid: Int32) -> Bool { claudePids.contains(pid) }
+    var browserPids: Set<Int32> = []
+    func isBrowser(_ pid: Int32) -> Bool { browserPids.contains(pid) }
 }
 
 final class WatchScannerTests: XCTestCase {

@@ -154,12 +154,12 @@ final class Watcher {
 
     /// Process table and windows, every 2 s (and in short bursts after a watched script forks).
     func scanProcesses() {
-        let watchesProcesses = [WatchDetector.passwordPrompts, .keychain, .scanners].contains(where: settings.isOn)
+        let watchesProcesses = [WatchDetector.passwordPrompts, .keychain, .scanners, .cookies].contains(where: settings.isOn)
         guard watchesProcesses else { return }
         // The scan also refreshes the table the window check uses.
         let findings = processScanner.scan(enabled: settings.isOn)
         let now = Date()
-        for d in [WatchDetector.keychain, .scanners] where settings.isOn(d) { lastChecked[d] = now }
+        for d in [WatchDetector.keychain, .scanners, .cookies] where settings.isOn(d) { lastChecked[d] = now }
         for f in findings where !WatchAllowlist.allows(rules, f.subject) {
             record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
                               process: f.process, suggestedRule: f.suggested))
@@ -192,7 +192,7 @@ final class Watcher {
             burstPending = false
             lastBurst = Date()
             let before = processScanner.runnerPids
-            let findings = settings.isOn(.keychain) || settings.isOn(.scanners) ? processScanner.scan(enabled: settings.isOn) : []
+            let findings = [WatchDetector.keychain, .scanners, .cookies].contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
             // A new shell (Claude Code's `zsh -c …`) is watched from now on; look once more right away,
             // since its own child may already be running.
             if !processScanner.runnerPids.subtracting(before).isEmpty {
@@ -301,6 +301,7 @@ final class Watcher {
         case .autostart: return "\(e.title). If you didn't install something, open Keyling to see details."
         case .switches: return "\(e.title). If you didn't change this, open Keyling to see details."
         case .scanners: return "\(e.title). If you didn't start it, open Keyling to see details."
+        case .cookies: return "\(e.title). If you didn't start it, open Keyling to see details."
         case .unlockUse: return "\(e.title). If you don't know it, lock it from the menu bar."
         }
     }

@@ -22,6 +22,8 @@ protocol WatchProcessSource {
     func signer(_ pid: Int32) -> WatchSigner
     func isKeyling(_ pid: Int32, path: String) -> Bool
     func isClaudeCode(_ pid: Int32) -> Bool
+    /// A browser, by its code signature (team, or Apple's Safari and WebKit identifiers).
+    func isBrowser(_ pid: Int32) -> Bool
 }
 
 /// The kernel: sysctl KERN_PROC_ALL for the table (one call for every process), KERN_PROCARGS2 for
@@ -76,6 +78,12 @@ struct SystemProcessSource: WatchProcessSource {
     }
 
     func isClaudeCode(_ pid: Int32) -> Bool { Callers.isClaudeCode(pid: pid) }
+
+    func isBrowser(_ pid: Int32) -> Bool {
+        if Callers.satisfies(pid: pid, WatchBrowserFiles.browserRequirement) { return true }
+        guard Callers.satisfies(pid: pid, "anchor apple"), let identifier = WatchSignature.identifier(pid: pid) else { return false }
+        return WatchBrowserFiles.isAppleBrowser(identifier: identifier)
+    }
 }
 
 enum WatchProcArgs {
@@ -124,6 +132,19 @@ enum WatchSignature {
         if satisfies(code, appStore) { return .appStore }
         if satisfies(code, "anchor apple generic") { return .development }
         return .unknown
+    }
+
+    /// The signing identifier of the running code (e.g. com.apple.Safari). Check validity first.
+    static func identifier(pid: Int32) -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String
     }
 
     private static func satisfies(_ code: SecCode, _ text: String) -> Bool {
@@ -236,6 +257,7 @@ final class WatchProcessScanner {
                 let what = f.verb == "dump-keychain" ? "copy your whole keychain"
                     : f.verb == "export" ? "export keys from your keychain"
                     : f.verb == "unlock-keychain" ? "unlock your keychain"
+                    : f.service.map(Self.isBrowserKey) == true ? "read the key to your browser's cookies (\(WatchRedact.text(f.service!)))"
                     : "read a saved password" + (f.service.map { " (\(WatchRedact.text($0)))" } ?? "")
                 let title = f.runner.map { "\($0) tried to \(what)" } ?? "Keychain read from a terminal"
                 let detail = f.runner != nil
@@ -281,6 +303,19 @@ final class WatchProcessScanner {
                 }
             }
         }
+        if enabled(.cookies), let hit = WatchBrowserFiles.match(k.arguments), !source.isBrowser(k.entry.pid) {
+            let chain = self.chain(of: k.entry, byPid: byPid)
+            if !chain.contains(where: \.isKeyling) {
+                let proc = record(k, chain: chain)
+                out.append(Finding(detector: .cookies, severity: .alert,
+                                   title: "\(name) is reaching for \(hit.browser)'s \(hit.store)",
+                                   detail: "Its arguments name \(hit.browser)'s \(hit.store) file. Stealers copy these to log in as you elsewhere.",
+                                   process: proc,
+                                   subject: WatchSubject(detector: .cookies, program: k.path, arguments: proc.arguments),
+                                   suggested: WatchRule(detector: .cookies, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                                                        note: "browser file access I expected")))
+            }
+        }
         return out
     }
 
@@ -317,6 +352,9 @@ final class WatchProcessScanner {
                      arguments: WatchRedact.arguments(k.arguments), signer: source.signer(k.entry.pid).label,
                      chain: chain.prefix(6).map { $0.isClaudeCode ? "Claude Code" : $0.name })
     }
+
+    /// "Chrome Safe Storage" and the like: the key Chromium browsers encrypt cookies and passwords with.
+    static func isBrowserKey(_ service: String) -> Bool { service.hasSuffix(" Safe Storage") }
 
     /// The arguments after argv[0], as one string, for a rule that matches only this command.
     static func argumentText(_ args: [String]) -> String { String(args.dropFirst().joined(separator: " ").prefix(300)) }
