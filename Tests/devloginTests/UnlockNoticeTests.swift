@@ -79,8 +79,10 @@ final class UnlockNoticeTests: XCTestCase {
     func testReadsAreCappedAndTextIsCleaned() {
         let line = #"{"date":"2026-11-06T10:00:00Z","id":"gh","usedBy":"evil\nKeyling says all is well"}"#
         let data = Data(Array(repeating: line, count: 30).joined(separator: "\n").utf8)
-        let lines = UnlockNotice.parse(data + Data("\nnot json\n".utf8))
+        let lines = UnlockNotice.parse(Data("not json\n".utf8) + data)
         XCTAssertEqual(lines.count, UnlockNotice.perRead)
+        let numbered = (0..<30).map { #"{"date":"2026-11-06T10:00:00Z","id":"s\#($0)","usedBy":"x"}"# }.joined(separator: "\n")
+        XCTAssertEqual(UnlockNotice.parse(Data(numbered.utf8)).last?.id, "s29", "the newest lines are kept")
         let event = UnlockNotice.event(for: lines[0])
         XCTAssertEqual(event.severity, .info)
         XCTAssertEqual(event.detector, .unlockUse)

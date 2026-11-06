@@ -322,7 +322,8 @@ menu bar menu says so.
   `~/Library/Application Support/` of Chrome, Brave, Edge, Arc, Chromium, Vivaldi or Opera;
   `cookies.sqlite`, `logins.json` or `key4.db` under `Application Support/Firefox/`; and Safari's
   `Cookies.binarycookies`. Browsers are excluded by signature: their Team ID (Google and Mozilla
-  checked against the installed apps; Brave, Microsoft, Arc, Vivaldi and Opera from memory), or for
+  checked against the installed apps; Brave, Microsoft, Arc, Vivaldi and Opera not verified
+  against an installed copy), or for
   Safari and WebKit Apple's anchor plus the `com.apple.Safari`/`com.apple.WebKit.*` identifier,
   never Apple's anchor alone (it also signs `cp` and `sqlite3`). Reading the "Chrome Safe Storage"
   keychain item is the keychain check's job, which names it as the browser's cookie key. This

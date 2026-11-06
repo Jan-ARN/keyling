@@ -185,6 +185,9 @@ enum Proxy {
             throw ProxyRefusal(403, "locked", "blocked by Keyling: locked (\(error))")
         }
         guard let value = AgentServer.windows.use(key) else { throw locked }
+        // Another session's Touch ID may have opened it while this one waited.
+        let caller = session.caller
+        DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller) }
         return value
     }
 

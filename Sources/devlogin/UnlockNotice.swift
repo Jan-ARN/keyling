@@ -18,7 +18,7 @@ enum UnlockNotice {
     static let maxBytes = 64 * 1024
     /// Older lines are still logged, but no longer notify: the app was not running then.
     static let freshFor: TimeInterval = 300
-    /// At most this many lines per read, so a flood can't flood notifications.
+    /// At most this many lines per read (the newest), so a flood can't flood notifications.
     static let perRead = 20
 
     // MARK: Agent side
@@ -60,7 +60,7 @@ enum UnlockNotice {
     static func parse(_ data: Data) -> [Line] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return data.split(separator: UInt8(ascii: "\n")).prefix(perRead).compactMap { try? decoder.decode(Line.self, from: Data($0)) }
+        return data.split(separator: UInt8(ascii: "\n")).suffix(perRead).compactMap { try? decoder.decode(Line.self, from: Data($0)) }
     }
 
     /// The event for one line. The text is cleaned: any program running as Jan can write the inbox.

@@ -51,7 +51,8 @@ enum WatchBrowserFiles {
 
     /// Team IDs of the browsers that may touch their own files. Google and Mozilla are checked
     /// against the installed apps; Brave, Microsoft, The Browser Company, Vivaldi and Opera are
-    /// not installed here and unverified (a wrong one only costs a false alert).
+    /// not installed here and not verified against an installed copy: a wrong ID that belongs to
+    /// another developer would exempt that developer's programs from this check.
     static let browserTeams = ["EQHXZ8M8AV", "43AQ936H96", "KL8N8XSYF4", "UBF8T346G9", "S6N382Y83G", "4XF3XNRN6Y", "A2P9LX4JPN"]
 
     /// Signed by one of those teams. Safari and WebKit are Apple's, so they go by identifier:
