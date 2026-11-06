@@ -8,27 +8,9 @@ struct EmptyStateView: View {
     @State private var reveal = 0.0
 
     var body: some View {
-        // In a scroll view, so its text (measured at any width) never sets a minimum height for the
-        // window; centred while it fits.
-        GeometryReader { geo in
-            ScrollView {
-                content.frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .onAppear { withAnimation(.easeOut(duration: 1)) { reveal = 1 } }
-    }
-
-    /// The mascot's height at 180 pt wide, fixed so the scroll view can't stretch it.
-    private static let mascotHeight: CGFloat = {
-        let box = Sprites.robotKey.layoutBox(shadow: PixelSpriteView.shadowOffset)
-        return (180 * box.height / box.width).rounded()
-    }()
-
-    private var content: some View {
         VStack(spacing: 14) {
             PixelSpriteView(sprite: Sprites.robotKey, reveal: reveal, shadow: true)
-                .frame(width: 180, height: Self.mascotHeight)
+                .frame(width: 180)
                 .phaseAnimator([false, true]) { content, up in
                     content.offset(y: up ? -5 : 3)
                 } animation: { _ in .easeInOut(duration: 2.4) }
@@ -51,6 +33,8 @@ struct EmptyStateView: View {
             .padding(.top, 10)
         }
         .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { withAnimation(.easeOut(duration: 1)) { reveal = 1 } }
     }
 }
 

@@ -63,6 +63,8 @@ struct ContentView: View {
     @State private var selection: String?
     @State private var creating = false
     @State private var creatingSecret = false
+    /// Help has no sidebar row (it opens from the footer's ?), so it is its own state, not a selection.
+    @State private var showingHelp = false
     @State private var search = ""
     @State private var toast: String?
     @ObservedObject private var watch = WatchCenter.shared
@@ -71,8 +73,9 @@ struct ContentView: View {
 
     #if DEBUG
     /// Render tests open the window on one page.
-    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false) {
+    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false) {
         _selection = State(initialValue: selection)
+        _showingHelp = State(initialValue: help)
         _creating = State(initialValue: creating)
         _creatingSecret = State(initialValue: creatingSecret)
     }
@@ -110,7 +113,7 @@ struct ContentView: View {
         }
         .toolbar(removing: .title)
         .onChange(of: selection) { _, new in
-            if new != nil { creating = false; creatingSecret = false }
+            if new != nil { creating = false; creatingSecret = false; showingHelp = false }
         }
         .onAppear {
             store.reload()
@@ -181,7 +184,7 @@ struct ContentView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filtered.map(\.id))
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filteredSecrets.map(\.id))
         .safeAreaInset(edge: .bottom) {
-            StatusStrip(logins: store.accounts, secrets: store.secrets, helpOpen: selection == Self.help) {
+            StatusStrip(logins: store.accounts, secrets: store.secrets, helpOpen: showingHelp) {
                 Task.detached {
                     _ = Agent.lock()
                     await MainActor.run { store.reload() }
@@ -189,9 +192,10 @@ struct ContentView: View {
                 showToast("Locked")
             } onHelp: {
                 withAnimation(.easeOut(duration: 0.2)) {
+                    selection = nil
                     creating = false
                     creatingSecret = false
-                    selection = Self.help
+                    showingHelp = true
                 }
             }
         }
@@ -214,7 +218,6 @@ struct ContentView: View {
     }
 
     static let security = "security"
-    static let help = "help"
 
     /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
     /// created after the request, so this also runs on appear.
@@ -223,14 +226,15 @@ struct ContentView: View {
         watch.openRequests = 0
         creating = false
         creatingSecret = false
+        showingHelp = false
         selection = Self.security
     }
 
     @ViewBuilder
     private var detail: some View {
-        if selection == Self.help {
+        if showingHelp {
             HelpView()
-                .id(Self.help)
+                .id("help")
                 .transition(.opacity)
         } else if selection == Self.security {
             SecurityView(toast: showToast)
@@ -268,6 +272,7 @@ struct ContentView: View {
     private func startCreating() {
         withAnimation(.easeOut(duration: 0.2)) {
             selection = nil
+            showingHelp = false
             creatingSecret = false
             creating = true
         }
@@ -276,6 +281,7 @@ struct ContentView: View {
     private func startCreatingSecret() {
         withAnimation(.easeOut(duration: 0.2)) {
             selection = nil
+            showingHelp = false
             creating = false
             creatingSecret = true
         }

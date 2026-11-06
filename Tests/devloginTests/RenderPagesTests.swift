@@ -45,7 +45,7 @@ final class RenderPagesTests: XCTestCase {
             ("login", AnyView(ContentView(selection: "dev-owner")), true),
             ("new-secret", AnyView(ContentView(selection: nil, creatingSecret: true)), true),
             ("new-login", AnyView(ContentView(selection: nil, creating: true)), true),
-            ("help", AnyView(ContentView(selection: ContentView.help)), true),
+            ("help", AnyView(ContentView(selection: nil, help: true)), true),
         ]
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
         for (name, view, tall) in pages where only == nil || name == only {
@@ -88,6 +88,7 @@ final class RenderPagesTests: XCTestCase {
                 .environmentObject(store)
                 .tint(Theme.accent)
                 .preferredColorScheme(.dark)
+                .frame(minWidth: min(860, size.width), minHeight: min(580, size.height)) // as KeylingApp
             let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: -20000, y: -20000), size: size),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
@@ -107,10 +108,6 @@ final class RenderPagesTests: XCTestCase {
             window.setFrameOrigin(CGPoint(x: -20000, y: -20000))
             // Pixel tiles build up over 0.5 s and the split view settles after a few passes.
             RunLoop.main.run(until: Date().addingTimeInterval(1.2))
-            // A page whose minimum height beats the window's grows it: worth knowing, the app would do the same.
-            if window.contentMinSize.height > size.height {
-                print("RENDER \(name)-\(label): needs \(window.contentMinSize.height) pt of height")
-            }
             if label == "bottom", let content = window.contentView {
                 var scrolls: [NSView] = []
                 collect(in: content, into: &scrolls) { $0 is NSScrollView && "\(type(of: $0))" == "HostingScrollView" }
