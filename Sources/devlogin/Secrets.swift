@@ -467,6 +467,15 @@ enum SecretOps {
         try change(id, presence: presence, reason: { _ in "change when the \(id) token expires" }) { $0.expires = date }
     }
 
+    /// myapi and web-app only: prod adds hard denies and step-up for deletes; dev is looser.
+    static func setEnvironment(_ id: String, _ environment: String, presence: Presence = .touchID) throws {
+        guard ["prod", "dev"].contains(environment) else { throw CLIError("the environment is prod or dev") }
+        try change(id, presence: presence, reason: { _ in "use the \(environment) rules for \(id)" }) {
+            guard ["myapi", "web-app"].contains($0.profile ?? "") else { throw CLIError("\(id) is not a myapi secret") }
+            $0.environment = environment
+        }
+    }
+
     static func setRenewURL(_ id: String, _ url: String?, presence: Presence = .touchID) throws {
         let valid = try RenewURL.validated(url)
         try change(id, presence: presence, reason: { _ in "change where the \(id) token is renewed" }) { $0.renewURL = valid }

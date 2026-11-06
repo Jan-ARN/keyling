@@ -30,6 +30,7 @@ enum SecretCLI {
       keyling secret expires <id> <YYYY-MM-DD|90d|none>   (Touch ID)
       keyling secret renew-url <id> <https://github.com/…|none>   (Touch ID)
       keyling secret window <id> <minutes>              (Touch ID)
+      keyling secret environment <id> <prod|dev>        myapi and web-app: which rules apply (Touch ID)
       keyling repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
       keyling policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
       keyling exec <id>[,<id>…] -- <args…>
@@ -112,6 +113,12 @@ enum SecretCLI {
             let date = try Expiry.parse(args.positional[1])
             try SecretOps.setExpiry(args.positional[0], date)
             print("ok: \(args.positional[0]) " + (date.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
+        case "environment":
+            guard args.positional.count == 2, ["prod", "dev"].contains(args.positional[1]) else {
+                throw CLIError("usage: keyling secret environment <id> <prod|dev>")
+            }
+            try SecretOps.setEnvironment(args.positional[0], args.positional[1])
+            print("ok: \(args.positional[0]) now uses the \(args.positional[1]) rules")
         case "renew-url":
             guard args.positional.count == 2 else { throw CLIError("usage: keyling secret renew-url <id> <url|none>") }
             let url = args.positional[1] == "none" ? nil : args.positional[1]
