@@ -3,36 +3,77 @@ import SwiftUI
 
 // MARK: - Form building blocks
 
-/// Settings-style group: a title above one rounded surface holding divided rows.
+/// A titled card holding divided rows. The title is a small amber-ticked label above the card.
 struct FormSection<Content: View>: View {
     let title: String
+    let symbol: String?
     let footer: String?
     @ViewBuilder let content: Content
 
-    init(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, symbol: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.symbol = symbol
         self.footer = footer
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline)
-                .padding(.leading, 4)
+            SectionLabel(title: title, symbol: symbol)
             VStack(alignment: .leading, spacing: 0) { content }
-                .background(.background.opacity(0.65), in: .rect(cornerRadius: Theme.cardRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                        .strokeBorder(.separator, lineWidth: 0.5)
-                }
+                .card()
             if let footer {
                 Text(.init(footer))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
         }
+    }
+}
+
+/// `▍UNLOCKING`: the label above a card.
+struct SectionLabel: View {
+    let title: String
+    var symbol: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(Theme.accent)
+                .frame(width: 3, height: 11)
+            if let symbol {
+                Image(systemName: symbol).font(.caption2.weight(.semibold)).foregroundStyle(Theme.accent)
+            }
+            Text(title.uppercased())
+                .font(Theme.sectionFont)
+                .tracking(1.1)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 4)
+    }
+}
+
+extension View {
+    /// The one card surface: warm dark fill, a faint top light and a hairline edge.
+    func card(tint: Color? = nil) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.surface)
+                .overlay {
+                    if let tint {
+                        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                            .fill(LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [(tint ?? .white).opacity(tint == nil ? 0.12 : 0.45), Theme.stroke],
+                                             startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+        }
+        .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -67,7 +108,7 @@ struct FormRow<Content: View>: View {
 
 struct RowDivider: View {
     var body: some View {
-        Divider().padding(.leading, 14)
+        Rectangle().fill(Theme.stroke).frame(height: 0.5).padding(.leading, 14)
     }
 }
 
@@ -279,7 +320,7 @@ extension View {
             .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background((tint ?? .secondary).opacity(0.12), in: Capsule())
+            .background((tint ?? .secondary).opacity(0.14), in: Capsule())
     }
 }
 

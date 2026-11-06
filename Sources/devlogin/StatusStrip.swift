@@ -33,20 +33,20 @@ struct StatusStrip: View {
                     // The window that closes first: that is when the next Touch ID prompt can come.
                     UnlockCountdown(until: unlocked.compactMap(\.unlockedUntil).min()).monospacedDigit()
                 }
-                .foregroundStyle(.green)
+                .foregroundStyle(Theme.accent)
             }
             .font(.caption)
             Spacer(minLength: 4)
-            Button("Lock", action: onLockAll)
+            Button("Lock all", action: onLockAll)
                 .controlSize(.small)
                 .help("Lock every secret now (keyling lock)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.green.opacity(0.12), in: .rect(cornerRadius: 10))
+        .background(Theme.accent.opacity(0.12), in: .rect(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(.green.opacity(0.3), lineWidth: 0.5)
+                .strokeBorder(Theme.accent.opacity(0.35), lineWidth: 0.5)
         }
     }
 
@@ -54,13 +54,22 @@ struct StatusStrip: View {
         let forAgents = logins.filter(\.meta.agentAllowed).count
         return HStack(spacing: 7) {
             PixelSpriteView(sprite: Sprites.robot(awake: forAgents > 0)).frame(height: 13)
-            Text("\(forAgents) of \(logins.count) logins for agents · \(secrets.count) secrets")
+            Text(Self.summary(logins: logins.count, forAgents: forAgents, secrets: secrets.count))
                 .contentTransition(.numericText())
             Spacer()
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
-        .animation(.default, value: logins.count + secrets.count)
+        .help("Agents can fill a login when its \"Agents can fill this login\" switch is on.")
+        .animation(.default, value: logins.count + secrets.count + forAgents)
+    }
+
+    /// "3 secrets · 2 logins, agents may fill 1". Zero cases say so in words.
+    static func summary(logins: Int, forAgents: Int, secrets: Int) -> String {
+        let secretText = secrets == 0 ? "No secrets" : Plural.count(secrets, "secret")
+        guard logins > 0 else { return secretText + " · no logins" }
+        let agents = forAgents == 0 ? "none for agents" : forAgents == logins ? (logins == 1 ? "agents may fill it" : "agents may fill all") : "agents may fill \(forAgents)"
+        return "\(secretText) · \(Plural.count(logins, "login")), \(agents)"
     }
 }

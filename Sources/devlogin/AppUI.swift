@@ -9,6 +9,7 @@ struct KeylingApp: App {
             ContentView()
                 .environmentObject(store)
                 .tint(Theme.accent)
+                .preferredColorScheme(.dark)
                 .frame(minWidth: 860, minHeight: 580)
         }
         .windowToolbarStyle(.unified)
@@ -41,35 +42,6 @@ final class Store: ObservableObject {
     }
 }
 
-/// The whole visual system in one place. One brand accent (the icon's violet), one surface style,
-/// and environment colors used only as small status dots.
-enum Theme {
-    static let accent = Color(red: 0.47, green: 0.38, blue: 1.0)
-    static let cardRadius: CGFloat = 14
-    static let labelWidth: CGFloat = 112
-    static let titleFont = Font.system(size: 24, weight: .bold, design: .rounded)
-    static let pageWidth: CGFloat = 680
-    static let pagePadding: CGFloat = 32
-    static let sectionSpacing: CGFloat = 26
-    static let headerTile: CGFloat = 72
-}
-
-extension AccountEnvironment {
-    var tint: Color {
-        switch self {
-        case .dev: .green
-        case .prod: .red
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .dev: "Dev"
-        case .prod: "Prod"
-        }
-    }
-}
-
 // MARK: - Root
 
 struct ContentView: View {
@@ -97,7 +69,7 @@ struct ContentView: View {
 
     private var backdropTint: Color? {
         if creating || creatingSecret { return nil }
-        if let selectedSecret { return selectedSecret.unlocked ? .green : nil }
+        if let selectedSecret { return selectedSecret.unlocked ? Theme.accent : nil }
         return selected?.meta.environment.tint
     }
 
@@ -157,8 +129,9 @@ struct ContentView: View {
                 }
             }
             if search.isEmpty {
-                Section("Watch") {
+                Section("Keyling") {
                     SecurityRow().tag(Self.security)
+                    HelpRow().tag(Self.help)
                 }
             }
             if search.isEmpty || !filteredSecrets.isEmpty {
@@ -211,6 +184,7 @@ struct ContentView: View {
     }
 
     static let security = "security"
+    static let help = "help"
 
     /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
     /// created after the request, so this also runs on appear.
@@ -224,7 +198,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detail: some View {
-        if selection == Self.security {
+        if selection == Self.help {
+            HelpView()
+                .id(Self.help)
+                .transition(.opacity)
+        } else if selection == Self.security {
             SecurityView(toast: showToast)
                 .id(Self.security)
                 .transition(.opacity)

@@ -33,12 +33,12 @@ struct AccountDetail: View {
     var body: some View {
         DetailPage {
             header
-            FormSection("Login") { loginRows }
-            FormSection("What agents see",
+            FormSection("Login", symbol: "person.fill") { loginRows }
+            FormSection("What agents see", symbol: "eye",
                         footer: "Everything here except the password shows up in `keyling list`.") { contextRows }
-            FormSection("Agent access") { agentRows }
+            FormSection("Agent access", symbol: "sparkles") { agentRows }
             if let original, original == draft {
-                FormSection("Terminal") {
+                FormSection("Terminal", symbol: "terminal") {
                     CommandRow(command: "keyling fill \(original.id) email --target ios")
                     RowDivider()
                     CommandRow(command: "keyling fill \(original.id) password --target android")
@@ -81,7 +81,7 @@ struct AccountDetail: View {
                     if !idEdited { draft.id = slugify(name) }
                 }
         } chips: {
-            Chip(text: env.label, dot: env.tint)
+            EnvBadge(environment: env, large: true)
             if !draft.meta.role.isEmpty { Chip(text: draft.meta.role) }
             if draft.meta.platform != .both { Chip(text: draft.meta.platform.label, symbol: draft.meta.platform.symbol) }
             Chip(text: draft.meta.agentAllowed ? "Agents can fill" : "Agents locked out",
@@ -124,7 +124,7 @@ struct AccountDetail: View {
             }
         }
         if !password.allSatisfy(\.isASCII) {
-            RowNote(text: "Android can only type ASCII characters.", systemImage: "exclamationmark.triangle", color: .orange)
+            RowNote(text: "Android can only type ASCII characters.", systemImage: "exclamationmark.triangle", color: Theme.warning)
         }
     }
 
@@ -182,7 +182,7 @@ struct AccountDetail: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         if env == .prod && draft.meta.agentAllowed {
-            RowNote(text: "This is a production login.", systemImage: "exclamationmark.triangle", color: .orange)
+            RowNote(text: "This is a production login.", systemImage: "exclamationmark.triangle", color: Theme.warning)
                 .transition(.opacity)
         }
     }
@@ -197,7 +197,7 @@ struct AccountDetail: View {
                 Button("Revert", action: revert)
             }
             Button(original == nil ? "Add Login" : "Save", action: save)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.amber)
                 .keyboardShortcut(.defaultAction)
                 .overlay { PixelBurst(progress: saveBurst).allowsHitTesting(false) }
         }

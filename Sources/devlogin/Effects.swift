@@ -50,16 +50,15 @@ struct Shake: GeometryEffect {
     }
 }
 
-/// Quiet, slowly drifting gradient behind the detail pane, with a faint hint of the login's environment.
+/// Warm black behind the detail pane with a slow amber glow, and a faint hint of the selection's
+/// state (an environment, or amber while a secret is unlocked).
 struct Backdrop: View {
     let tint: Color?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let dark = scheme == .dark
-        let base = dark ? Color(red: 0.09, green: 0.085, blue: 0.13) : Color(red: 0.965, green: 0.96, blue: 0.985)
-        let brand = Theme.accent.opacity(dark ? 0.22 : 0.10)
-        let hint = (tint ?? Theme.accent).opacity(dark ? 0.12 : 0.07)
+        let base = Theme.background
+        let brand = Theme.accent.opacity(0.11)
+        let hint = (tint ?? Theme.accentDeep).opacity(0.09)
         TimelineView(.animation(minimumInterval: 1 / 20)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             MeshGradient(

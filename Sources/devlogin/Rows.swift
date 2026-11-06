@@ -27,7 +27,7 @@ struct AccountRow: View {
                     .foregroundStyle(.tertiary)
                     .help("Agents can't use this login")
             }
-            EnvironmentDot(environment: account.meta.environment)
+            EnvBadge(environment: account.meta.environment)
         }
         .padding(.vertical, 2)
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
@@ -51,18 +51,36 @@ struct SecretRow: View {
             if secret.expiryNeedsAttention {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.warning)
                     .help(secret.expires.map { "Expires \(Expiry.describe($0))" } ?? "")
             }
             if secret.unlocked {
                 UnlockCountdown(until: secret.unlockedUntil)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.green)
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Theme.accent)
                     .help("Unlocked right now")
             }
+            if let env = secret.environment { EnvBadge(environment: env) }
         }
         .padding(.vertical, 2)
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
+    }
+}
+
+struct HelpRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.16))
+                Image(systemName: "questionmark").font(.callout.weight(.bold)).foregroundStyle(Theme.accent)
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Help").fontWeight(.medium)
+                Text("Commands, tiers, real prompts").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 

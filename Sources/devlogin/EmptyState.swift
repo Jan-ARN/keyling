@@ -58,7 +58,7 @@ private struct StartCard: View {
             Spacer(minLength: 0)
             Group {
                 if prominent {
-                    Button(button, action: action).buttonStyle(.borderedProminent)
+                    Button(button, action: action).buttonStyle(.amber)
                 } else {
                     Button(button, action: action).buttonStyle(.bordered)
                 }
