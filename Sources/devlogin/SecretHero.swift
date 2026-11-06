@@ -4,18 +4,13 @@ import SwiftUI
 /// next use will do.
 struct SecretHero: View {
     let secret: SecretOps.Info
-    let onLockAll: () -> Void
+    let onLock: () -> Void
 
     private var tier: Tier { secret.policy.isProxy ? secret.policy.tierValue : .a }
 
     var body: some View {
         HStack(alignment: .center, spacing: 18) {
-            PixelSpriteView(sprite: secret.unlocked ? Sprites.robotKey : Sprites.robotKeyAsleep, shadow: secret.unlocked)
-                .frame(width: 84, height: 84)
-                .opacity(secret.unlocked ? 1 : 0.7)
-                .phaseAnimator(secret.unlocked ? [false, true] : [false]) { content, up in
-                    content.offset(y: up ? -3 : 1)
-                } animation: { _ in .easeInOut(duration: 1.6) }
+            MascotTile(awake: secret.unlocked, size: 84)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Image(systemName: secret.unlocked ? "lock.open.fill" : "lock.fill")
@@ -32,9 +27,9 @@ struct SecretHero: View {
             }
             Spacer(minLength: 8)
             if secret.unlocked {
-                Button("Lock all", action: onLockAll)
+                Button("Lock", action: onLock)
                     .controlSize(.large)
-                    .help("Closes every unlock window now, not just this one (keyling lock)")
+                    .help("Closes this secret's unlock window now")
             }
         }
         .padding(18)

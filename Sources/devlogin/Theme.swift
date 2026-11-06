@@ -31,6 +31,24 @@ enum Theme {
     static let headerTile: CGFloat = 72
 }
 
+/// The mascot's and app icon's colors, as CGColors for the pixel renderer (PixelArt.swift).
+enum MascotColors {
+    /// Tile behind the mascot: a warm amber, darker than the key's own gold so the key still reads.
+    static let tileTop = hex(0xf29a1e)
+    static let tileBottom = hex(0xc4620a)
+    /// The app icon's black body and the amber glow behind the mascot.
+    static let iconTop = hex(0x26211b)
+    static let iconBottom = hex(0x050505)
+    static let glow = hex(0xffb020)
+    /// The z's of a sleeping Keyling: its own outline colour.
+    static let snooze = hex(0x2a1a0e)
+
+    private static func hex(_ value: UInt32) -> CGColor {
+        CGColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
+                blue: CGFloat(value & 0xff) / 255, alpha: 1)
+    }
+}
+
 extension AccountEnvironment {
     var tint: Color {
         switch self {

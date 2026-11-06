@@ -30,7 +30,7 @@ struct SecretDetail: View {
     var body: some View {
         DetailPage {
             header
-            SecretHero(secret: secret) { run("Locked everything") { _ = Agent.lock() } }
+            SecretHero(secret: secret) { run("Locked \(secret.id)") { _ = Agent.lock(id: secret.id) } }
             if let expires = secret.expires, let note = expiryNote(expires) {
                 Banner(text: note, systemImage: "exclamationmark.triangle.fill",
                        color: Expiry.daysLeft(expires) < 0 ? Theme.prod : Theme.warning)

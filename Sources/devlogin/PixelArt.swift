@@ -309,20 +309,6 @@ struct PixelSpriteView: View, Animatable {
 
 // MARK: - Animated mascot
 
-/// Colours of the black-and-amber theme used here. Local on purpose: merge into Theme.swift
-/// (Theme.amber, Theme.amberDeep, Theme.ink) once it exists, and point these at it.
-enum MascotColors {
-    /// Tile behind the mascot: a warm amber, darker than the key's own gold so the key still reads.
-    static let tileTop = rgb(0xf29a1e)
-    static let tileBottom = rgb(0xc4620a)
-    /// The app icon's black body and the amber glow behind the mascot.
-    static let iconTop = rgb(0x26211b)
-    static let iconBottom = rgb(0x050505)
-    static let glow = rgb(0xffb020)
-    /// The z's of a sleeping Keyling: its own outline colour.
-    static let snooze = rgb(0x2a1a0e)
-}
-
 /// One frame of the mascot: which face, how far it is nudged, and where the z's are.
 struct MascotPose: Equatable {
     var awake: Bool
