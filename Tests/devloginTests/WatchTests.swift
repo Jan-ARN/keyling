@@ -23,6 +23,13 @@ final class WatchKeychainTests: XCTestCase {
     }
 
     func testLookupsWithoutRevealingAreIgnored() {
+        // Claude Code reading its own sign-in is quiet; a script under it reading the same item is not.
+        let claude = proc("2.1.318", claude: true)
+        XCTAssertNil(WatchRules.classifySecurity(["security", "find-generic-password", "-a", "me", "-w", "-s", "Claude Code-credentials"], chain: [claude] + terminal))
+        XCTAssertNil(WatchRules.classifySecurity(["security", "find-generic-password", "-a", "me", "-w", "-s", "Claude Code"], chain: [claude] + terminal))
+        XCTAssertEqual(WatchRules.classifySecurity(["security", "find-generic-password", "-w", "-s", "Claude Code-credentials"], chain: [proc("node"), claude] + terminal)?.severity, .alert)
+        XCTAssertEqual(WatchRules.classifySecurity(["security", "find-generic-password", "-w", "-s", "web-app"], chain: [claude] + terminal)?.severity, .alert)
+        XCTAssertNotNil(WatchRules.classifySecurity(["security", "find-generic-password", "-w", "-s", "Claude Code-credentials"], chain: [proc("Claude Code")] + terminal), "by name is not enough")
         XCTAssertNil(WatchRules.classifySecurity(["security", "find-generic-password", "-s", "x", "-a", "y"], chain: [proc("node")]))
         XCTAssertNil(WatchRules.classifySecurity(["security", "find-generic-password", "-s", "w"], chain: [proc("node")]), "a value of w is not -w")
         XCTAssertNil(WatchRules.classifySecurity(["security", "lock-keychain", "/x/signing.keychain-db"], chain: [proc("bash")]))

@@ -122,11 +122,22 @@ enum WatchRules {
             return nil
         }
         if chain.contains(where: \.isKeyling) { return nil }
+        if isClaudeCodeOwnLogin(verb: verb, service: service, chain: chain) { return nil }
         if let runner = chain.first(where: isScriptRunner) {
             return KeychainFinding(verb: verb, service: service, severity: .alert,
                                    runner: runner.isClaudeCode ? "Claude Code" : runner.name)
         }
         return KeychainFinding(verb: verb, service: service, severity: .info, runner: nil)
+    }
+
+    /// Claude Code reads its own sign-in from the keychain at start and on refresh. Only when the
+    /// signature-checked Claude Code itself is the direct parent: a script it runs (node, sh) that
+    /// reads the same item still alerts.
+    static let claudeCodeLoginItems: Set = ["Claude Code-credentials", "Claude Code"]
+
+    static func isClaudeCodeOwnLogin(verb: String, service: String?, chain: [WatchProc]) -> Bool {
+        guard readVerbs.contains(verb), let service, claudeCodeLoginItems.contains(service) else { return false }
+        return chain.first?.isClaudeCode == true
     }
 
     // MARK: Password dialogs from scripts

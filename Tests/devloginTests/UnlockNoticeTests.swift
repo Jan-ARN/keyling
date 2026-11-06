@@ -108,4 +108,23 @@ final class UnlockNoticeTests: XCTestCase {
         XCTAssertEqual(log?.events.count, 2, "the stale one is still logged")
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.unlockNotices))
     }
+
+    func testActionsRoundTripThroughUserInfo() {
+        let a = UnlockActions(id: "gh", pid: 4242, program: "python3")
+        XCTAssertEqual(UnlockActions(userInfo: a.userInfo), a)
+        XCTAssertEqual(UnlockActions(userInfo: UnlockActions(id: "gh", pid: nil, program: nil).userInfo)?.pid, nil)
+        XCTAssertNil(UnlockActions(userInfo: ["watch": true]))
+    }
+
+    func testStopOnlyHitsTheSameProgram() {
+        var killed: [pid_t] = []
+        let send: (pid_t, Int32) -> Int32 = { pid, _ in killed.append(pid); return 0 }
+        XCTAssertTrue(UnlockActions.stop(pid: 4242, program: "python3", nameOf: { _ in "python3" }, kill: send))
+        XCTAssertFalse(UnlockActions.stop(pid: 4242, program: "python3", nameOf: { _ in "Safari" }, kill: send))
+        XCTAssertFalse(UnlockActions.stop(pid: 4242, program: "python3", nameOf: { _ in nil }, kill: send))
+        XCTAssertFalse(UnlockActions.stop(pid: 1, program: "launchd", nameOf: { _ in "launchd" }, kill: send))
+        XCTAssertFalse(UnlockActions.stop(pid: getpid(), program: "x", nameOf: { _ in "x" }, kill: send))
+        XCTAssertFalse(UnlockActions.stop(pid: nil, program: "python3", kill: send))
+        XCTAssertEqual(killed, [4242])
+    }
 }

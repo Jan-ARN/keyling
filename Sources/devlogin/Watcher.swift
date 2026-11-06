@@ -16,6 +16,11 @@ struct WatchPaths {
 
 protocol WatchNotifier {
     func post(title: String, body: String)
+    func post(title: String, body: String, actions: UnlockActions)
+}
+
+extension WatchNotifier {
+    func post(title: String, body: String, actions: UnlockActions) { post(title: title, body: body) }
 }
 
 /// UserNotifications in the bundled app; a log line where there is no bundle (tests, DEBUG binary).
@@ -27,6 +32,21 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        let lock = UNNotificationAction(identifier: UnlockActions.lockAction, title: "Lock", options: [])
+        let stop = UNNotificationAction(identifier: UnlockActions.stopAction, title: "Lock & Stop App", options: [.destructive])
+        center.setNotificationCategories([UNNotificationCategory(identifier: UnlockActions.category, actions: [lock, stop],
+                                                                 intentIdentifiers: [])])
+    }
+
+    func post(title: String, body: String, actions: UnlockActions) {
+        guard bundled else { return AgentNotify.log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = PromptText.clean(title, cap: 80)
+        content.body = PromptText.clean(body)
+        content.sound = .default
+        content.categoryIdentifier = UnlockActions.category
+        content.userInfo = actions.userInfo
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     func post(title: String, body: String) {
@@ -46,7 +66,19 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if response.notification.request.content.userInfo["watch"] != nil {
+        let info = response.notification.request.content.userInfo
+        if let actions = UnlockActions(userInfo: info),
+           [UnlockActions.lockAction, UnlockActions.stopAction].contains(response.actionIdentifier) {
+            let stop = response.actionIdentifier == UnlockActions.stopAction
+            DispatchQueue.global(qos: .userInitiated).async {
+                Agent.lock(id: actions.id)
+                let stopped = stop && UnlockActions.stop(pid: actions.pid, program: actions.program)
+                let what = stopped ? "Locked \(actions.id) and stopped \(actions.program ?? "the app")"
+                    : stop ? "Locked \(actions.id); the app had already quit" : "Locked \(actions.id)"
+                AgentNotify.log(what)
+                DispatchQueue.main.async { self.post(title: "Keyling", body: what) }
+            }
+        } else if info["watch"] != nil {
             DispatchQueue.main.async { WatchCenter.shared.open() }
         }
         completionHandler()
@@ -233,7 +265,13 @@ final class Watcher {
         let first = lastChecked[.unlockUse] == nil
         lastChecked[.unlockUse] = Date()
         for line in lines {
-            record(UnlockNotice.event(for: line), notify: Date().timeIntervalSince(line.date) < UnlockNotice.freshFor)
+            let event = UnlockNotice.event(for: line)
+            record(event, notify: false)
+            if Date().timeIntervalSince(line.date) < UnlockNotice.freshFor {
+                notifier.post(title: "Keyling Watch", body: Self.notification(for: event),
+                              actions: UnlockActions(id: PromptText.clean(line.id, cap: 40), pid: line.pid,
+                                                     program: line.program.map { PromptText.clean($0, cap: 40) }))
+            }
         }
         if first || !lines.isEmpty { push() }
     }

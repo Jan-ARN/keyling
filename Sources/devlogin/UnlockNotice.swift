@@ -11,6 +11,9 @@ enum UnlockNotice {
         var id: String
         /// CallerInfo.usedBy, e.g. "python3 (started by node ← zsh ← Ghostty)".
         var usedBy: String
+        /// The program that used it, for "Lock & stop app". Checked again before anything is stopped.
+        var pid: Int32? = nil
+        var program: String? = nil
     }
 
     static let fileName = "unlock-notices.jsonl"
@@ -25,12 +28,23 @@ enum UnlockNotice {
 
     /// Called after a request was served from an open window. Notes the caller and, the first time
     /// it uses this window, adds a line. Runs off the request's path.
-    static func noteUse(_ key: WindowStore.Key, caller: CallerInfo, windows: WindowStore = AgentServer.windows,
+    static func noteUse(_ key: WindowStore.Key, caller: CallerInfo, pid: pid_t? = nil, windows: WindowStore = AgentServer.windows,
                         folder: String = Support.folder.path) {
         guard windows.noteCaller(key, caller.group) else { return }
         let settings = WatchFiles.load(WatchSettings.self, from: folder + "/watch-settings.json") ?? WatchSettings()
         guard settings.isOn(.unlockUse) else { return }
-        append(Line(date: Date(), id: key.id, usedBy: caller.usedBy), to: folder + "/" + fileName)
+        append(Line(date: Date(), id: key.id, usedBy: caller.usedBy, pid: pid, program: pid.flatMap(programName)),
+               to: folder + "/" + fileName)
+    }
+
+    /// An env-mode CLI execs the program right after the agent answers; give it a moment.
+    private static func programName(_ pid: pid_t) -> String? {
+        var name = ProcessName.of(pid)
+        for _ in 0..<5 where name == "keyling" || name == "devlogin" {
+            usleep(100_000)
+            name = ProcessName.of(pid)
+        }
+        return name
     }
 
     static func append(_ line: Line, to path: String) {
@@ -70,5 +84,47 @@ enum UnlockNotice {
         return WatchEvent(date: min(line.date, Date()), detector: .unlockUse, severity: .info,
                           title: "\(id) is being used by \(usedBy) while unlocked",
                           detail: "It did not open this unlock. If you don't know it, lock \(id) from the menu bar.")
+    }
+}
+
+/// The short name of a running process (proc_name), or nil when it is gone.
+enum ProcessName {
+    static func of(_ pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard pid > 1, proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+}
+
+/// What the notification's buttons act on.
+struct UnlockActions: Equatable {
+    var id: String
+    var pid: Int32?
+    var program: String?
+
+    static let category = "keyling.unlock-use"
+    static let lockAction = "lock"
+    static let stopAction = "lock-and-stop"
+
+    var userInfo: [String: Any] {
+        var info: [String: Any] = ["watch": true, "lockID": id]
+        if let pid, let program { info["pid"] = Int(pid); info["program"] = program }
+        return info
+    }
+
+    init(id: String, pid: Int32?, program: String?) { self.id = id; self.pid = pid; self.program = program }
+
+    init?(userInfo: [AnyHashable: Any]) {
+        guard let id = userInfo["lockID"] as? String else { return nil }
+        self.init(id: id, pid: (userInfo["pid"] as? Int).map(Int32.init), program: userInfo["program"] as? String)
+    }
+
+    /// Stops the program only while that pid is still the same program and not Keyling itself.
+    /// Anyone running as Jan can write the inbox, but could also kill the process themselves; the
+    /// name check keeps a reused pid from being hit.
+    static func stop(pid: Int32?, program: String?, nameOf: (pid_t) -> String? = ProcessName.of,
+                     kill send: (pid_t, Int32) -> Int32 = Darwin.kill) -> Bool {
+        guard let pid, let program, pid > 1, pid != getpid(), nameOf(pid) == program else { return false }
+        return send(pid, SIGKILL) == 0
     }
 }

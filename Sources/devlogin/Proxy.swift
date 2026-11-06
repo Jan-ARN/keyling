@@ -159,7 +159,7 @@ enum Proxy {
     private static func unlockedSecret(_ key: WindowStore.Key, session: SessionTable.Session, head: HTTPRequestHead) throws -> String {
         if let value = AgentServer.windows.use(key) {
             let caller = session.caller
-            DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller) }
+            DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
             return value
         }
         if session.policy.tierValue == .c {
@@ -187,7 +187,7 @@ enum Proxy {
         guard let value = AgentServer.windows.use(key) else { throw locked }
         // Another session's Touch ID may have opened it while this one waited.
         let caller = session.caller
-        DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller) }
+        DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
         return value
     }
 

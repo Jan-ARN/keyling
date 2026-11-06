@@ -117,7 +117,7 @@ enum AgentServer {
                     // The parent now: the CLI execs right after. Naming the chain checks signatures, so
                     // it happens after the reply, never in its way.
                     let parent = Callers.parent(of: peer.pid)
-                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: Callers.describe(from: parent)) }
+                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: Callers.describe(from: parent), pid: peer.pid) }
                 }
             }
         case "put":
