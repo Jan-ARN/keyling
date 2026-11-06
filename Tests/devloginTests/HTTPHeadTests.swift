@@ -214,4 +214,24 @@ final class ProxyLogTests: XCTestCase {
         XCTAssertLessThan(tail.joined().utf8.count, 4096)
         XCTAssertTrue(tail.allSatisfy { $0.contains("pid=1") }, "no cut-off first line")
     }
+
+    /// Servers that strip matrix parameters would route these past the policy (`users;x` as
+    /// `users`, `..;` as `..`).
+    func testRejectsMatrixParameters() {
+        for p in ["/api/users;x/5", "/api/orders/..;/users", "/api/login;/x", "/api/users/1/password;x", "/a;"] {
+            XCTAssertThrowsError(try HTTPHead.checkPath(p), p)
+        }
+        XCTAssertNoThrow(try HTTPHead.checkPath("/repos/a/b/labels/a%3Bb"), "gh sends ; encoded")
+    }
+
+    func testForwardingAndOverrideHeadersNeverGoUpstream() throws {
+        let raw = "GET /api/x HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 1.2.3.4\r\nForwarded: for=1.2.3.4\r\n"
+            + "X-Original-URL: /api/admin\r\nX-HTTP-Method: DELETE\r\nX-Real-IP: 1.2.3.4\r\nAccept: */*\r\n\r\n"
+        let h = try HTTPHead.parse(Array(raw.utf8), loopbackHost: true)
+        let out = String(decoding: HTTPHead.upstreamHead(h, authorization: nil, bodyLength: 0), as: UTF8.self).lowercased()
+        for name in ["x-forwarded-for", "forwarded:", "x-original-url", "x-http-method", "x-real-ip"] {
+            XCTAssertFalse(out.contains(name), name)
+        }
+        XCTAssertTrue(out.contains("accept: */*"))
+    }
 }
