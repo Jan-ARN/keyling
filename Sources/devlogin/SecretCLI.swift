@@ -267,7 +267,7 @@ enum SecretCLI {
         let reminder = try Expiry.check(record, id: id)
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
         let action = summary(policy, args)
-        var value = Agent.cached(id, digest: record.digest)
+        var value = Agent.cached(id, digest: record.digest, background: noPrompt)
         if value == nil {
             if noPrompt { throw CLIError("\(id) is locked; run `keyling unlock \(id)`") }
             value = try unlock(id, record: record, policy: policy, action: action) { false }

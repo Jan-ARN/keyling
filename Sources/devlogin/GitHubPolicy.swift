@@ -99,6 +99,11 @@ enum GitHubPolicy {
 
     static func decide(_ r: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern]) -> PolicyDecision {
         let segs = segments(r.path)
+        // These are decided on the body; a query string could say something else to GitHub.
+        if r.host == "api.github.com", r.method == "POST", r.query != nil,
+           segs == ["graphql"] || segs == privateRepoRoute || reviewRuleRoutes.contains(where: { $0.matches(method: r.method, segments: segs) }) {
+            return .deny(rule: "query-on-body-route", message: "blocked by Keyling: a query string on \(r.path); Keyling decides on the body")
+        }
         if r.host == "api.github.com", r.method == "POST", segs == privateRepoRoute { return privateRepoREST(r.body) }
         if let hit = hardDeny.first(where: { $0.matches(method: r.method, segments: segs) }) {
             return .deny(rule: "hard-deny:/" + hit.segments.joined(separator: "/"),

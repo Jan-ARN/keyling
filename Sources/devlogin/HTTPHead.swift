@@ -42,7 +42,9 @@ enum HTTPHead {
     private static let refusedHeaders: Set = ["upgrade", "expect", "content-encoding"]
     /// Never forwarded: hop-by-hop headers, credentials from the client, and framing we recompute.
     private static let droppedHeaders: Set = ["authorization", "connection", "keep-alive", "te", "trailer",
-                                              "transfer-encoding", "content-length", "host"]
+                                              "transfer-encoding", "content-length", "host",
+                                              "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
+                                              "x-original-url", "x-rewrite-url", "x-http-method", "x-real-ip"]
 
     /// Parses a head that ends with CRLF CRLF (included in `bytes`). `loopbackHost`: the Host
     /// must name this Mac literally (`localhost`, `127.0.0.1` or `[::1]`, any port), for
@@ -167,7 +169,9 @@ enum HTTPHead {
     static func checkPath(_ path: String) throws {
         guard path.hasPrefix("/") else { throw HTTPReject("path must start with /") }
         let slashOK = path.range(of: "%2f", options: .caseInsensitive) != nil && encodedSlashAllowed(path)
-        for bad in ["//", "/./", "/../", "\\", "#"] where path.contains(bad) {
+        // `;` too: servers that strip matrix parameters (Jersey, Tomcat) would route `users;x` as
+        // `users` and `..;` as `..` after the policy saw something else. gh sends `;` as %3B.
+        for bad in ["//", "/./", "/../", "\\", "#", ";"] where path.contains(bad) {
             throw HTTPReject("path contains \(bad)")
         }
         if path.hasSuffix("/.") || path.hasSuffix("/..") { throw HTTPReject("path ends with a dot segment") }

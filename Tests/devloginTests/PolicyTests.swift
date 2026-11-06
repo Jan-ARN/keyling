@@ -299,4 +299,16 @@ final class PolicyTests: XCTestCase {
         let decision = gh.check(ProxyRequest(method: "POST", host: "api.github.com", path: "/user/repos", body: forwarded), caller: .human)
         XCTAssertEqual(GitHubPolicy.isTrue(object["private"]), decision == .allow(rule: "repo-create-private"))
     }
+
+    /// Keyling decides these on the body; a query string could tell GitHub something else.
+    func testNoQueryWhereTheBodyDecides() {
+        func q(_ path: String, _ query: String, _ body: String) -> PolicyDecision {
+            gh.check(ProxyRequest(method: "POST", host: "api.github.com", path: path, body: Array(body.utf8), query: query),
+                     caller: .human, extraAllow: [])
+        }
+        XCTAssertTrue(isDenied(q("/repos/a/b/pulls/1/reviews", "event=APPROVE", #"{"event":"COMMENT"}"#)))
+        XCTAssertTrue(isDenied(q("/user/repos", "private=false", #"{"name":"x","private":true}"#)))
+        XCTAssertTrue(isDenied(q("/graphql", "query=mutation{x}", #"{"query":"{viewer{login}}"}"#)))
+        XCTAssertTrue(isDenied(check("GET", "/graphql/")), "GraphQL over GET, with a trailing slash")
+    }
 }

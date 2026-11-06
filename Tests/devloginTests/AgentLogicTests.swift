@@ -101,6 +101,19 @@ final class WindowStoreTests: XCTestCase {
         XCTAssertNil(store.use(key))
     }
 
+    /// A background poller can use an open window but never keeps it open.
+    func testBackgroundUseDoesNotExtend() {
+        let clock = FakeClock()
+        let store = WindowStore(now: { clock.now })
+        store.open(key, value: "v", idle: 900)
+        for _ in 0..<4 {
+            clock.advance(180)
+            XCTAssertEqual(store.use(key, extend: false), "v")
+        }
+        clock.advance(181)
+        XCTAssertNil(store.use(key, extend: false), "closes 15 min after the last real use")
+    }
+
     func testHardCap() {
         let clock = FakeClock()
         let store = WindowStore(now: { clock.now })

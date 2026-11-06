@@ -55,8 +55,12 @@ struct RoutePattern: Equatable {
         return RoutePattern(spec)
     }
 
+    /// Segments after the leading `/`. One trailing `/` is dropped: servers route `/api/users/`
+    /// like `/api/users`, so the policy must see them alike.
     static func split(_ path: String) -> [String] {
-        path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
+        var segs = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
+        if segs.count > 1, segs.last == "" { segs.removeLast() }
+        return segs
     }
 
     func matches(method: String, segments path: [String]) -> Bool {
