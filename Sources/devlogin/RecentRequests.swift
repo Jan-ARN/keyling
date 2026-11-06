@@ -60,7 +60,9 @@ private struct RequestRow: View {
                         .foregroundStyle(Theme.accent)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The path matters more than the rule's name: a long path takes the rule's room first.
+            .layoutPriority(1)
+            Spacer(minLength: 0)
             Text(entry.rule)
                 .font(.caption.monospaced())
                 .foregroundStyle(.tertiary)

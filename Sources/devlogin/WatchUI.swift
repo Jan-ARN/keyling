@@ -41,8 +41,14 @@ struct SecurityView: View {
 
     @ObservedObject var center = WatchCenter.shared
     let toast: (String) -> Void
-    @State private var tab = Tab.alerts
+    @State private var tab: Tab
     @State private var selected: UUID?
+
+    init(toast: @escaping (String) -> Void, tab: Tab = .alerts, selected: UUID? = nil) {
+        self.toast = toast
+        _tab = State(initialValue: tab)
+        _selected = State(initialValue: selected)
+    }
 
     var body: some View {
         ScrollView {
@@ -89,8 +95,9 @@ struct SecurityView: View {
                 Text(warnings == 0 ? "All quiet. Keyling watches for password stealers and warns you."
                                    : "\(center.summary). Read them before you type any password.")
                     .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if warnings > 0 {
                 Button("Mark all seen") { center.markAllSeen() }
             }
@@ -180,7 +187,7 @@ struct WatchEventDetail: View {
             }
             if let p = event.process {
                 FormSection("Program", footer: "Started by lists the programs above it, nearest first.") {
-                    FormRow("Name") { Text("\(p.name) (pid \(p.pid))") }
+                    FormRow("Name") { Text(verbatim: "\(p.name) (pid \(p.pid))") }
                     RowDivider()
                     FormRow("Path") { Text(p.path).font(.body.monospaced()).textSelection(.enabled).lineLimit(2) }
                     RowDivider()
@@ -229,7 +236,7 @@ struct WatchEventDetail: View {
                 }
             }
         } message: {
-            Text("Keyling ends this program right away (pid \(event.process?.pid ?? 0)). Unsaved work in it is lost.")
+            Text(verbatim: "Keyling ends this program right away (pid \(event.process?.pid ?? 0)). Unsaved work in it is lost.")
         }
     }
 }
@@ -264,8 +271,9 @@ struct ActivityList: View {
                 ForEach(Array(shown.prefix(300).enumerated()), id: \.element.id) { index, entry in
                     if index > 0 { RowDivider() }
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(entry.source.label)
+                        Text(entry.source.tag)
                             .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
                             .foregroundStyle(entry.warning ? .orange : .secondary)
                             .frame(width: 44, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
@@ -348,10 +356,10 @@ struct WatchingList: View {
                     HStack(spacing: 12) {
                         Image(systemName: secret.unlocked ? "lock.open.fill" : "lock.fill")
                             .foregroundStyle(secret.unlocked ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                            .frame(width: 18) // open and closed locks differ in width; the names stay in line
                         VStack(alignment: .leading, spacing: 2) {
                             Text(secret.id).fontWeight(.medium)
-                            Text("\(URL(fileURLWithPath: secret.policy.requestedPath).lastPathComponent) · "
-                                 + (secret.policy.windowSeconds == 0 ? "asks every time" : "stays open \(secret.policy.windowSeconds / 60) min after Touch ID"))
+                            Text(secret.programName + " · " + Self.windowText(secret.policy))
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -373,6 +381,15 @@ struct WatchingList: View {
                 }
             }
         }
+    }
+}
+
+extension WatchingList {
+    /// How long one Touch ID lasts, by tier: B and C don't use the idle window.
+    static func windowText(_ policy: SecretPolicy) -> String {
+        if policy.isProxy, policy.tierValue == .b { return "one Touch ID per 8 h" }
+        if policy.isProxy, policy.tierValue == .c { return "no Touch ID, pinned program only" }
+        return policy.windowSeconds == 0 ? "asks every time" : "stays open \(WindowText.short(policy.windowSeconds / 60)) after Touch ID"
     }
 }
 

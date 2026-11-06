@@ -139,3 +139,23 @@ final class MenuBarSummaryTests: XCTestCase {
         XCTAssertEqual(MenuBarLock.long(90 * 60), "1 h 30 min")
     }
 }
+
+final class SecretHeroTextTests: XCTestCase {
+    func testTimeLeft() {
+        XCTAssertEqual(SecretHero.leftText(30), "under a minute left")
+        XCTAssertEqual(SecretHero.leftText(13 * 60 + 20), "13 min left")
+        XCTAssertEqual(SecretHero.leftText(7 * 3600 + 39 * 60), "7 h 39 min left")
+    }
+}
+
+final class WatchingListTextTests: XCTestCase {
+    func testWindowTextFollowsTheTier() {
+        var p = SecretPolicy(id: "x", requestedPath: "/bin/x", binary: "/bin/x", binarySHA256: "", envVar: "X", windowSeconds: 900)
+        XCTAssertEqual(WatchingList.windowText(p), "stays open 15 min after Touch ID")
+        p.mode = "proxy"
+        p.tier = "B"
+        XCTAssertEqual(WatchingList.windowText(p), "one Touch ID per 8 h")
+        p.tier = "C"
+        XCTAssertEqual(WatchingList.windowText(p), "no Touch ID, pinned program only")
+    }
+}

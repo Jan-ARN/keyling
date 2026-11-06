@@ -14,6 +14,15 @@ struct ActivityEntry: Identifiable, Equatable {
             case .watch: "Watch"
             }
         }
+        /// The one-word tag in front of each row.
+        var tag: String {
+            switch self {
+            case .gh: "gh"
+            case .fills: "Fill"
+            case .secrets: "Secret"
+            case .watch: "Watch"
+            }
+        }
     }
 
     var id: String

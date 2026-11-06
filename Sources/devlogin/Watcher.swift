@@ -488,6 +488,11 @@ final class WatchCenter: ObservableObject {
         watcher.start()
     }
 
+    #if DEBUG
+    /// Render tests show fixed events without starting Watch.
+    func preview(_ s: Watcher.Snapshot) { update(s) }
+    #endif
+
     private func update(_ s: Watcher.Snapshot) {
         snapshot = s
         needsAttention = s.events.contains { $0.severity == .alert && !$0.seen && ($0.lastDate ?? $0.date) > lastOpened }
