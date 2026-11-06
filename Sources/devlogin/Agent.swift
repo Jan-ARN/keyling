@@ -53,6 +53,12 @@ enum Agent {
         (try? send(Request(op: "lock"), startIfNeeded: false))?.ids ?? []
     }
 
+    /// Closes only `id`'s window.
+    @discardableResult
+    static func lock(id: String) -> [String] {
+        (try? send(Request(op: "lock", id: id), startIfNeeded: false))?.ids ?? []
+    }
+
     static func unlockedIDs() -> [String] { Array(unlockedWindows().keys).sorted() }
 
     /// Unlocked ids with the time each window closes when unused.

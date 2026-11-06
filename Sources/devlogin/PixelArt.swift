@@ -6,6 +6,9 @@ struct PixelSprite {
     let width: Int
     let height: Int
     let pixels: [CGColor?]
+    /// The point (in sprite pixels) that layout puts in the middle. The box centre, unless
+    /// `opticallyCentred()` moved it.
+    private(set) var anchor: CGPoint
 
     func color(x: Int, y: Int) -> CGColor? { pixels[y * width + x] }
 
@@ -18,12 +21,59 @@ struct PixelSprite {
         pixels = rows.flatMap { row in
             (0..<w).map { x in x < row.count ? palette[row[x]] : nil }
         }
+        anchor = CGPoint(x: CGFloat(w) / 2, y: CGFloat(rows.count) / 2)
     }
 
     init(width: Int, height: Int, pixels: [CGColor?]) {
         self.width = width
         self.height = height
         self.pixels = pixels
+        anchor = CGPoint(x: CGFloat(width) / 2, y: CGFloat(height) / 2)
+    }
+
+    /// A lopsided sprite (the key: a heavy round bow on the left, a thin shaft low on the right)
+    /// looks off-centre when its box is centred. This anchors it halfway between the box centre
+    /// and the centre of mass of its pixels (sparkles left out), where the eye puts its middle.
+    func opticallyCentred(towardsMass weight: CGFloat = 0.5) -> PixelSprite {
+        var sumX: CGFloat = 0, sumY: CGFloat = 0, count: CGFloat = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                guard let c = color(x: x, y: y), !Sprites.isSparkle(c) else { continue }
+                sumX += CGFloat(x) + 0.5
+                sumY += CGFloat(y) + 0.5
+                count += 1
+            }
+        }
+        guard count > 0 else { return self }
+        var copy = self
+        let box = CGPoint(x: CGFloat(width) / 2, y: CGFloat(height) / 2)
+        copy.anchor = CGPoint(x: box.x + (sumX / count - box.x) * weight, y: box.y + (sumY / count - box.y) * weight)
+        return copy
+    }
+
+    /// The same sprite anchored like `other`, so different faces of one character never jump.
+    func anchored(like other: PixelSprite) -> PixelSprite {
+        var copy = self
+        copy.anchor = other.anchor
+        return copy
+    }
+
+    /// The box layout fits: symmetric around the anchor, plus `margin` sprite pixels on each side.
+    /// A drop shadow offset by `shadow` pixels counts as half weight, so sprite and shadow sit
+    /// centred together.
+    func layoutBox(margin: CGFloat = 0, shadow: CGFloat = 0) -> CGSize {
+        let c = CGPoint(x: anchor.x + shadow / 2, y: anchor.y + shadow / 2)
+        let halfW = max(c.x, CGFloat(width) + shadow - c.x) + margin
+        let halfH = max(c.y, CGFloat(height) + shadow - c.y) + margin
+        return CGSize(width: halfW * 2, height: halfH * 2)
+    }
+
+    /// Pixel size and top-left origin that fit the sprite into `size` with its anchor (and half
+    /// its shadow) in the middle.
+    func layout(in size: CGSize, margin: CGFloat = 0, shadow: CGFloat = 0) -> (pixel: CGFloat, origin: CGPoint) {
+        let box = layoutBox(margin: margin, shadow: shadow)
+        let s = min(size.width / box.width, size.height / box.height)
+        return (s, CGPoint(x: size.width / 2 - (anchor.x + shadow / 2) * s, y: size.height / 2 - (anchor.y + shadow / 2) * s))
     }
 
     /// Draws each pixel as a square in a top-left-origin coordinate space. `reveal` (0...1) lets pixels
@@ -60,10 +110,14 @@ enum Sprites {
 
     /// The app mascot, Keyling: a key whose round bow is a face with shiny eyes and rosy cheeks.
     /// Used for the icon, headers and empty states.
-    static let robotKey = PixelSprite(art: mascotArt(awake: true, sparkles: true), palette: gold)
+    /// Every face shares the sleeping one's anchor: it has no sparkles or eye shine to skew it.
+    static let robotKey = PixelSprite(art: mascotArt(awake: true, sparkles: true), palette: gold).anchored(like: robotKeyAsleep)
+
+    /// Awake, mid-blink: eyes shut, sparkles kept, so only the eyes change.
+    static let robotKeyBlink = PixelSprite(art: mascotArt(awake: false, sparkles: true), palette: gold).anchored(like: robotKeyAsleep)
 
     /// The same mascot asleep (eyes shut), for locked things and logins agents may not use.
-    static let robotKeyAsleep = PixelSprite(art: mascotArt(awake: false, sparkles: false), palette: gold)
+    static let robotKeyAsleep = PixelSprite(art: mascotArt(awake: false, sparkles: false), palette: gold).opticallyCentred()
 
     private static func mascotArt(awake: Bool, sparkles: Bool) -> [String] {
         let s0 = sparkles ? "..........s..." : ""
@@ -85,17 +139,23 @@ enum Sprites {
         ]
     }
 
-    /// A one-color Keyling for the menu bar (drawn as a template image). Eyes open while unlocked.
+    /// A one-color Keyling for the menu bar (drawn as a template image, one point per pixel):
+    /// a round face with a key shaft. Eyes open while unlocked, shut while locked.
     static func menuBarArt(awake: Bool) -> [String] {
         [
-            "..KKKK..........",
-            ".KKKKKK.........",
-            awake ? "KK.KK.KK........" : "KKKKKKKK........",
-            awake ? "KK.KK.KKKKKKKKKK" : "KK.KK.KKKKKKKKKK",
-            "KKKKKKKKKKKKKKKK",
-            "KKK..KKK....K.KK",
-            ".KKKKKK.....K.KK",
-            "..KKKK..........",
+            "....KKKKK................",
+            "..KKKKKKKKK..............",
+            ".KKKKKKKKKKK.............",
+            ".KKKKKKKKKKK.............",
+            awake ? "KKK..KKK..KKK............" : "KKKKKKKKKKKKK............",
+            (awake ? "KKK..KKK..KKK" : "KKK..KKK..KKK") + "KKKKKKKKKKKK",
+            "KKKKKKKKKKKKKKKKKKKKKKKKK",
+            "KKKK.KKK.KKKKKKKKKKKKKKKK",
+            "KKKKK...KKKKK....KK..KKKK",
+            ".KKKKKKKKKKK.....KK..KKKK",
+            ".KKKKKKKKKKK.........KKKK",
+            "..KKKKKKKKK..............",
+            "....KKKKK................",
         ]
     }
 
@@ -177,6 +237,9 @@ enum Sprites {
         return PixelSprite(width: size, height: size, pixels: pixels)
     }
 
+    /// The z's of a sleeping Keyling.
+    static let snooze = PixelSprite(art: ["ZZZZ", "..Z.", ".Z..", "ZZZZ"], palette: ["Z": MascotColors.snooze])
+
     /// Sparkle pixels float free, so they get no drop shadow.
     static func isSparkle(_ color: CGColor) -> Bool {
         color == gold["s"] || color == gold["W"]
@@ -216,22 +279,169 @@ struct PixelSpriteView: View, Animatable {
     }
 
     var body: some View {
+        let offset: CGFloat = shadow ? PixelSpriteView.shadowOffset : 0
+        let box = sprite.layoutBox(shadow: offset)
         Canvas { context, size in
-            let s = min(size.width / CGFloat(sprite.width), size.height / CGFloat(sprite.height))
-            let origin = CGPoint(x: (size.width - s * CGFloat(sprite.width)) / 2,
-                                 y: (size.height - s * CGFloat(sprite.height)) / 2)
-            if shadow {
-                sprite.draw(pixelSize: s, origin: CGPoint(x: origin.x + s * 0.6, y: origin.y + s * 0.6), reveal: reveal) { rect, color in
-                    guard !Sprites.isSparkle(color) else { return }
-                    context.fill(Path(rect), with: .color(.black.opacity(0.22)))
-                }
-            }
-            sprite.draw(pixelSize: s, origin: origin, reveal: reveal) { rect, color in
-                // Overlap by a hair so no seams show between pixels.
-                context.fill(Path(rect.insetBy(dx: -0.25, dy: -0.25)), with: .color(Color(cgColor: color)))
+            let (s, origin) = sprite.layout(in: size, shadow: offset)
+            PixelSpriteView.draw(sprite, in: context, pixel: s, origin: origin, reveal: reveal, shadow: shadow)
+        }
+        .aspectRatio(box.width / box.height, contentMode: .fit)
+    }
+
+    /// The drop shadow's offset, in sprite pixels.
+    static let shadowOffset: CGFloat = 0.6
+
+    static func draw(_ sprite: PixelSprite, in context: GraphicsContext, pixel s: CGFloat, origin: CGPoint,
+                     reveal: Double = 1, shadow: Bool) {
+        if shadow {
+            let o = CGPoint(x: origin.x + s * shadowOffset, y: origin.y + s * shadowOffset)
+            sprite.draw(pixelSize: s, origin: o, reveal: reveal) { rect, color in
+                guard !Sprites.isSparkle(color) else { return }
+                context.fill(Path(rect), with: .color(.black.opacity(0.22)))
             }
         }
-        .aspectRatio(CGFloat(sprite.width) / CGFloat(sprite.height), contentMode: .fit)
+        sprite.draw(pixelSize: s, origin: origin, reveal: reveal) { rect, color in
+            // Overlap by a hair so no seams show between pixels.
+            context.fill(Path(rect.insetBy(dx: -0.25, dy: -0.25)), with: .color(Color(cgColor: color)))
+        }
+    }
+}
+
+// MARK: - Animated mascot
+
+/// Colours of the black-and-amber theme used here. Local on purpose: merge into Theme.swift
+/// (Theme.amber, Theme.amberDeep, Theme.ink) once it exists, and point these at it.
+enum MascotColors {
+    /// Tile behind the mascot: a warm amber, darker than the key's own gold so the key still reads.
+    static let tileTop = rgb(0xf29a1e)
+    static let tileBottom = rgb(0xc4620a)
+    /// The app icon's black body and the amber glow behind the mascot.
+    static let iconTop = rgb(0x26211b)
+    static let iconBottom = rgb(0x050505)
+    static let glow = rgb(0xffb020)
+    /// The z's of a sleeping Keyling: its own outline colour.
+    static let snooze = rgb(0x2a1a0e)
+}
+
+/// One frame of the mascot: which face, how far it is nudged, and where the z's are.
+struct MascotPose: Equatable {
+    var awake: Bool
+    var blink = false
+    /// Sideways nudge in sprite pixels (the unlock wiggle).
+    var dx: CGFloat = 0
+    /// 0..<1 through the z's drift while asleep; nil draws none.
+    var snooze: Double?
+
+    static let wiggle: [CGFloat] = [-1, 1, -1, 1, 0]
+    static let wiggleStep = 0.09
+    static let blinkEvery = 4.5
+    static let blinkLength = 0.14
+    static let snoozeCycle = 3.2
+
+    /// The pose at `time`. Blinks every few seconds while awake, wiggles right after an unlock,
+    /// and lets z's drift up while asleep.
+    static func at(_ time: Date, awake: Bool, wiggleFrom: Date?) -> MascotPose {
+        let t = time.timeIntervalSinceReferenceDate
+        guard awake else { return MascotPose(awake: false, snooze: t.truncatingRemainder(dividingBy: snoozeCycle) / snoozeCycle) }
+        var pose = MascotPose(awake: true)
+        if let wiggleFrom {
+            let step = Int(time.timeIntervalSince(wiggleFrom) / wiggleStep)
+            if step >= 0, step < wiggle.count { pose.dx = wiggle[step] }
+        }
+        pose.blink = pose.dx == 0 && t.truncatingRemainder(dividingBy: blinkEvery) < blinkLength
+        return pose
+    }
+}
+
+/// Keyling, alive: blinks every few seconds while awake, z's drift up while asleep, and a short
+/// wiggle when it wakes (an unlock). With Reduce Motion on it holds still.
+/// `pose` pins one frame (for previews and tests).
+struct AnimatedMascot: View {
+    let awake: Bool
+    var animated = true
+    var pose: MascotPose?
+    var shadow = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var wiggleFrom: Date?
+
+    /// One spare sprite pixel on each side, so the wiggle and the z's never clip.
+    static let margin: CGFloat = 1
+
+    var body: some View {
+        let box = Sprites.robotKey.layoutBox(margin: Self.margin, shadow: PixelSpriteView.shadowOffset)
+        Group {
+            if let pose {
+                frame(pose)
+            } else if !animated || reduceMotion {
+                frame(MascotPose(awake: awake))
+            } else {
+                TimelineView(.periodic(from: .now, by: 0.05)) { timeline in
+                    frame(.at(timeline.date, awake: awake, wiggleFrom: wiggleFrom))
+                }
+            }
+        }
+        .aspectRatio(box.width / box.height, contentMode: .fit)
+        .onChange(of: awake) { was, now in
+            if now, !was { wiggleFrom = .now }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(awake ? "Keyling, awake" : "Keyling, asleep")
+    }
+
+    private func frame(_ pose: MascotPose) -> some View {
+        Canvas { context, size in
+            Self.draw(pose, in: context, size: size, shadow: shadow)
+        }
+    }
+
+    static func sprite(for pose: MascotPose) -> PixelSprite {
+        pose.awake ? (pose.blink ? Sprites.robotKeyBlink : Sprites.robotKey) : Sprites.robotKeyAsleep
+    }
+
+    static func draw(_ pose: MascotPose, in context: GraphicsContext, size: CGSize, shadow: Bool) {
+        let sprite = sprite(for: pose)
+        // Every pose is laid out like the awake key, so nothing jumps between frames.
+        let (s, base) = Sprites.robotKey.layout(in: size, margin: margin, shadow: PixelSpriteView.shadowOffset)
+        let origin = CGPoint(x: base.x + pose.dx * s, y: base.y)
+        PixelSpriteView.draw(sprite, in: context, pixel: s, origin: origin, shadow: shadow)
+        if let phase = pose.snooze { drawSnooze(phase, in: context, pixel: s, origin: origin) }
+    }
+
+    /// Two z's rising from the top right of the face into the empty space above the shaft,
+    /// stepping one sprite pixel at a time and fading as they go.
+    private static func drawSnooze(_ phase: Double, in context: GraphicsContext, pixel s: CGFloat, origin: CGPoint) {
+        let z = Sprites.snooze
+        for (strength, offset) in [(0.8, 0.0), (0.55, 0.5)] {
+            let p = (phase + offset).truncatingRemainder(dividingBy: 1)
+            let rise = CGFloat(Int(p * 3))
+            // From just above the shaft (rows 1-4) up to the spare row above the key, drifting right.
+            let at = CGPoint(x: origin.x + (15 + rise * 3) * s, y: origin.y + (1 - rise) * s)
+            let opacity = p < 0.67 ? strength : strength * (1 - (p - 0.67) / 0.33)
+            z.draw(pixelSize: s, origin: at) { rect, color in
+                context.fill(Path(rect.insetBy(dx: -0.25, dy: -0.25)), with: .color(Color(cgColor: color).opacity(opacity)))
+            }
+        }
+    }
+}
+
+/// The mascot on its amber tile, as in the secret header. Drop-in for the purple tile:
+/// `MascotTile(awake: unlocked)` instead of the ZStack in SecretHeader.
+struct MascotTile: View {
+    let awake: Bool
+    var animated = true
+    var pose: MascotPose?
+    var size: CGFloat = 72
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(colors: [Color(cgColor: MascotColors.tileTop), Color(cgColor: MascotColors.tileBottom)],
+                                     startPoint: .top, endPoint: .bottom))
+            AnimatedMascot(awake: awake, animated: animated, pose: pose)
+                .padding(size * 0.1)
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -273,7 +483,7 @@ enum IconRenderer {
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: rgb(0x000000, 0.35))
         ctx.addPath(squircle)
-        ctx.setFillColor(rgb(0x1b1446))
+        ctx.setFillColor(MascotColors.iconBottom)
         ctx.fillPath()
         ctx.restoreGState()
 
@@ -281,15 +491,21 @@ enum IconRenderer {
         ctx.addPath(squircle)
         ctx.clip()
         let bg = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                            colors: [rgb(0x7b5cff), rgb(0x3a2a9e), rgb(0x140f38)] as CFArray,
-                            locations: [0, 0.55, 1])!
-        ctx.drawLinearGradient(bg, start: CGPoint(x: 180, y: 100), end: CGPoint(x: 844, y: 924), options: [])
+                            colors: [MascotColors.iconTop, MascotColors.iconBottom] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(bg, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
 
-        // Soft cyan glow behind the mascot.
+        // The mascot: m-sized pixels, optically centred together with its one-pixel drop shadow.
+        let sprite = Sprites.robotKey
+        let m: CGFloat = 26
+        let anchor = CGPoint(x: sprite.anchor.x + 0.5, y: sprite.anchor.y + 0.5)
+        let origin = CGPoint(x: (512 - anchor.x * m).rounded(), y: (512 - anchor.y * m).rounded())
+        let mid = CGPoint(x: origin.x + anchor.x * m, y: origin.y + anchor.y * m)
+
+        // Soft amber glow behind the mascot, so its dark outline does not sink into the black.
         let glow = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                              colors: [rgb(0x5ef2ff, 0.35), rgb(0x5ef2ff, 0)] as CFArray, locations: [0, 1])!
-        ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 400, y: 470), startRadius: 0,
-                               endCenter: CGPoint(x: 400, y: 470), endRadius: 380, options: [])
+                              colors: [MascotColors.glow.copy(alpha: 0.38)!, MascotColors.glow.copy(alpha: 0)!] as CFArray,
+                              locations: [0, 1])!
+        ctx.drawRadialGradient(glow, startCenter: mid, startRadius: 0, endCenter: mid, endRadius: 400, options: [])
 
         // Pixel starfield and a dithered horizon, both snapped to the sprite's pixel grid.
         let p: CGFloat = 22
@@ -301,24 +517,20 @@ enum IconRenderer {
         }
         for row in 0..<6 {
             for col in 0..<38 where (col + row) % 2 == 0 && Int(rng.next() % 6) < 6 - row {
-                ctx.setFillColor(rgb(0x5ef2ff, 0.10))
+                ctx.setFillColor(MascotColors.glow.copy(alpha: 0.12)!)
                 ctx.fill(CGRect(x: CGFloat(col) * p + 100, y: 924 - CGFloat(row + 1) * p, width: p, height: p))
             }
         }
 
         // Glass-like top sheen.
         let sheen = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                               colors: [rgb(0xffffff, 0.22), rgb(0xffffff, 0)] as CFArray, locations: [0, 1])!
+                               colors: [rgb(0xffffff, 0.14), rgb(0xffffff, 0)] as CFArray, locations: [0, 1])!
         ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 420), options: [])
         ctx.restoreGState()
 
-        // The mascot, with a hard one-pixel drop shadow.
-        let sprite = Sprites.robotKey
-        let m: CGFloat = 26
-        let origin = CGPoint(x: (1024 - m * CGFloat(sprite.width)) / 2, y: (1024 - m * CGFloat(sprite.height)) / 2 + m)
         sprite.draw(pixelSize: m, origin: CGPoint(x: origin.x + m, y: origin.y + m)) { rect, color in
             guard !Sprites.isSparkle(color) else { return }
-            ctx.setFillColor(rgb(0x0a0720, 0.45))
+            ctx.setFillColor(rgb(0x000000, 0.55))
             ctx.fill(rect)
         }
         sprite.draw(pixelSize: m, origin: origin) { rect, color in
@@ -328,7 +540,7 @@ enum IconRenderer {
 
         // Thin inner border, like Apple's icons.
         ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 2, dy: 2), cornerWidth: 183, cornerHeight: 183, transform: nil))
-        ctx.setStrokeColor(rgb(0xffffff, 0.18))
+        ctx.setStrokeColor(rgb(0xffffff, 0.14))
         ctx.setLineWidth(4)
         ctx.strokePath()
     }

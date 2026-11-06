@@ -140,7 +140,8 @@ enum AgentServer {
             response.ids = open.keys.sorted()
             response.until = open.mapValues(\.timeIntervalSince1970)
         case "lock":
-            response.ids = windows.closeAll()
+            // With an id only that window closes; an agent that ignored the id would lock more, never less.
+            response.ids = request.id.map { windows.close(id: $0) } ?? windows.closeAll()
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
