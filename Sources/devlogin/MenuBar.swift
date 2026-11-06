@@ -70,7 +70,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     /// Asks the agent off the main thread; no agent means nothing is unlocked.
     private func poll() {
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let latest = Agent.unlockedWindows()
             DispatchQueue.main.async { [weak self] in
                 self?.windows = latest
