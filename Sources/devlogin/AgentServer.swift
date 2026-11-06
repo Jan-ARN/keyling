@@ -112,7 +112,7 @@ enum AgentServer {
             let (id, record, policy) = try record(request)
             if !policy.isProxy {
                 let key = WindowStore.Key(id: id, digest: record.digest)
-                response.value = windows.use(key)
+                response.value = windows.use(key, extend: request.noPrompt != true)
                 if response.value != nil {
                     // The parent now: the CLI execs right after. Naming the chain checks signatures, so
                     // it happens after the reply, never in its way.

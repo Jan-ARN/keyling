@@ -157,7 +157,8 @@ enum Proxy {
     /// The secret if the window is open (extending it), or after the lazy prompt. Background
     /// sessions get an immediate `403 locked`.
     private static func unlockedSecret(_ key: WindowStore.Key, session: SessionTable.Session, head: HTTPRequestHead) throws -> String {
-        if let value = AgentServer.windows.use(key) {
+        // Background sessions use an open window but don't keep it open.
+        if let value = AgentServer.windows.use(key, extend: !session.noPrompt) {
             let caller = session.caller
             DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
             return value

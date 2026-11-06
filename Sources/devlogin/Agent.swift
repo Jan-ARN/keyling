@@ -38,8 +38,8 @@ enum Agent {
     // MARK: Client
 
     /// The cached value of an env-mode secret, or nil when the window is closed or no agent runs.
-    static func cached(_ id: String, digest: String) -> String? {
-        (try? send(Request(op: "get", id: id, digest: digest), startIfNeeded: false))?.value
+    static func cached(_ id: String, digest: String, background: Bool = false) -> String? {
+        (try? send(Request(op: "get", id: id, digest: digest, noPrompt: background ? true : nil), startIfNeeded: false))?.value
     }
 
     /// Opens the window after the CLI's own Touch ID, starting the agent when needed.

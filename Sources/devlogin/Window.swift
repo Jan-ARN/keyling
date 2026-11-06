@@ -62,8 +62,9 @@ final class WindowStore {
         }
     }
 
-    /// The value if the window is open, extending it. nil (and forgotten) once it has closed.
-    func use(_ key: Key) -> String? {
+    /// The value if the window is open, extending it unless `extend` is false (background jobs:
+    /// a poller must not keep a window open all day). nil (and forgotten) once it has closed.
+    func use(_ key: Key, extend: Bool = true) -> String? {
         lock.withLock {
             guard var w = windows[key] else { return nil }
             let t = now()
@@ -71,8 +72,10 @@ final class WindowStore {
                 windows[key] = nil
                 return nil
             }
-            w.lastUse = t
-            windows[key] = w
+            if extend {
+                w.lastUse = t
+                windows[key] = w
+            }
             return w.value
         }
     }
