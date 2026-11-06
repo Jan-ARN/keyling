@@ -22,7 +22,7 @@ enum Proxy {
     /// Unix socket.
     static func handle(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID? = nil) {
         UnixSocket.setTimeout(fd, seconds: 30)
-        var log = ProxyLog.Line(pid: 0, caller: "-", method: "-", path: "-", status: 0, rule: "")
+        var log = ProxyLog.Line(pid: 0, caller: "-", method: "-", path: "-", status: 0, rule: "", profile: profile.name)
         defer { ProxyLog.write(log) }
         do {
             try serve(fd, profile: profile, listener: listener, log: &log)
@@ -65,6 +65,7 @@ enum Proxy {
     private static func serve(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID?, log: inout ProxyLog.Line) throws {
         let (session, pid) = try identify(fd, profile: profile, listener: listener)
         log.pid = pid
+        log.id = session.policy.id
         log.caller = session.caller.callerClass.rawValue
         let fixedHost = profile.upstream(session.policy)
 
@@ -239,7 +240,9 @@ struct ProxyRefusal: Error {
 }
 
 /// One line per proxied request in `<support>/proxy.log` (0600): time, pid, caller class,
-/// method, path without the query, status and the rule that decided. Never headers or bodies.
+/// method, path without the query, status, the rule that decided, then `profile=` and `id=` (the
+/// secret; `-` when the request was refused before its session was known). Never headers or bodies.
+/// Lines written before the last two fields existed simply end after the rule.
 enum ProxyLog {
     struct Line {
         var pid: pid_t
@@ -248,6 +251,8 @@ enum ProxyLog {
         var path: String
         var status: Int
         var rule: String
+        var profile: String = "-"
+        var id: String = "-"
     }
 
     static var path: String { Support.path("proxy.log") }
@@ -259,8 +264,15 @@ enum ProxyLog {
         var info = stat()
         if stat(path, &info) == 0, info.st_size > rotateAt { rename(path, path + ".1") }
         let fields = [ISO8601DateFormatter().string(from: Date()), "pid=\(line.pid)", line.caller, line.method,
-                      PromptText.clean(line.path, cap: 160), String(line.status), line.rule.isEmpty ? "-" : line.rule]
+                      PromptText.clean(line.path, cap: 160), String(line.status), line.rule.isEmpty ? "-" : line.rule,
+                      "profile=\(field(line.profile))", "id=\(field(line.id))"]
         AppendLog.write(fields.joined(separator: "  ") + "\n", to: path)
+    }
+
+    /// A tag value can't hold the field separator or a line break.
+    private static func field(_ value: String) -> String {
+        let clean = value.filter { !$0.isWhitespace }
+        return clean.isEmpty ? "-" : clean
     }
 
     /// The last `count` lines, for the app.
