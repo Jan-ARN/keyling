@@ -346,31 +346,35 @@ struct Banner: View {
     }
 }
 
-/// The floating glass bar with a page's buttons, and the reason it can't save yet (shakes on a failed try).
+/// The page's footer: a solid bar under the content (never over it) with the reason it can't save
+/// yet on the left (shakes on a failed try) and the buttons on the right.
 struct ActionBar<Buttons: View>: View {
     let message: String?
     let shake: Int
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let message {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 8)
-                    .modifier(Shake(animatableData: CGFloat(shake)))
-                    .transition(.opacity)
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 10) {
+                if let message {
+                    Label(message, systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .modifier(Shake(animatableData: CGFloat(shake)))
+                        .transition(.opacity)
+                }
+                Spacer(minLength: 12)
+                buttons
             }
-            buttons
+            .controlSize(.large)
+            .padding(.horizontal, Theme.pagePadding)
+            .padding(.vertical, 12)
+            .frame(maxWidth: Theme.pageWidth)
+            .frame(maxWidth: .infinity)
         }
-        .controlSize(.large)
-        .padding(8)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.horizontal, Theme.pagePadding)
-        .padding(.bottom, 18)
-        .frame(maxWidth: Theme.pageWidth, alignment: .trailing) // lines up with the page's right edge
-        .frame(maxWidth: .infinity)
+        .background(Theme.surface)
         .animation(.easeInOut(duration: 0.2), value: message)
     }
 }
