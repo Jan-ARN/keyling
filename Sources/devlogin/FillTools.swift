@@ -44,18 +44,26 @@ enum FillTools {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Runs `tool` with `args`, feeding `stdin`. Error output is scrubbed of `secret`.
+    /// What adb prints on its own when it starts or replaces its server. Not about the input.
+    static func isHarmlessToolLine(_ line: String) -> Bool {
+        let l = line.trimmingCharacters(in: .whitespaces)
+        return l.isEmpty || l.hasPrefix("* daemon not running") || l.hasPrefix("* daemon started")
+            || l.hasPrefix("adb server version") || l.hasPrefix("adb server is out of date")
+    }
+
+    /// Runs `tool` with `args`, feeding `stdin`, and returns its standard output. Error output is
+    /// scrubbed of `secret`. `afterInput` is added to errors that happen once the input was sent.
     @discardableResult
     static func run(_ tool: String, _ args: [String], stdin input: String, secret: String?, expectSilence: Bool = false,
-                    requirement: String? = nil) throws -> String {
+                    requirement: String? = nil, afterInput: String = "") throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
         p.environment = environment()
-        let inPipe = Pipe(), outPipe = Pipe()
+        let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
-        p.standardError = outPipe
+        p.standardError = errPipe
         try p.run()
         // The kernel's view of the code now running in that pid, so a swapped file can't slip in
         // between a check of the path and the exec.
@@ -64,28 +72,127 @@ enum FillTools {
             p.waitUntilExit()
             throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
         }
+        // Both pipes are drained at once, so a tool that fills one while we wait on the other can't stall.
+        let errBox = DataBox()
+        let reading = DispatchGroup()
+        reading.enter()
+        DispatchQueue.global().async {
+            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            reading.leave()
+        }
         inPipe.fileHandleForWriting.write(Data(input.utf8))
         try inPipe.fileHandleForWriting.close()
-        var output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        reading.wait()
         p.waitUntilExit()
-        if let secret, !secret.isEmpty { output = output.replacingOccurrences(of: secret, with: "•••") }
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let errors = String(decoding: errBox.data, as: UTF8.self)
+        // adb shell exits 0 even when `input` fails, so any output counts as a failure there,
+        // except the lines adb prints about its own server.
+        let complaints = ((expectSilence ? output : "") + "\n" + errors)
+            .split(separator: "\n").map(String.init).filter { !isHarmlessToolLine($0) }
+        var said = complaints.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let secret, !secret.isEmpty { said = said.replacingOccurrences(of: secret, with: "•••") }
         let name = URL(fileURLWithPath: tool).lastPathComponent
-        // adb shell exits 0 even when `input` fails, so any output counts as a failure there.
-        guard p.terminationStatus == 0, !expectSilence || trimmed.isEmpty else {
-            throw CLIError("\(name) failed: \(trimmed.isEmpty ? "exit \(p.terminationStatus)" : trimmed)")
+        guard p.terminationStatus == 0, !expectSilence || said.isEmpty else {
+            throw CLIError("\(name) failed: \(said.isEmpty ? "exit \(p.terminationStatus)" : said)" + afterInput)
         }
         return output
+    }
+
+    private final class DataBox: @unchecked Sendable { var data = Data() }
+
+    // MARK: Android
+
+    /// The shell script `adb shell` reads on stdin to type `value`, so the value never sits in this
+    /// Mac's argv. `input text` turns every `%s` inside one argument into a space and can't type a
+    /// space itself, so spaces go as key events and a `%` before an `s` ends one argument.
+    static func androidInputScript(_ value: String) -> String {
+        func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        var commands: [String] = []
+        for (i, word) in value.split(separator: " ", omittingEmptySubsequences: false).enumerated() {
+            if i > 0 { commands.append("input keyevent 62") }
+            var part = ""
+            for ch in word {
+                if ch == "s", part.hasSuffix("%") {
+                    commands.append("input text " + quoted(part))
+                    part = ""
+                }
+                part.append(ch)
+            }
+            if !part.isEmpty { commands.append("input text " + quoted(part)) }
+        }
+        return (commands.isEmpty ? "true" : commands.joined(separator: " && ")) + "\nexit\n"
+    }
+
+    struct AndroidDevice: Equatable {
+        var serial: String
+        var state: String
+    }
+
+    /// The rows of `adb devices`: `serial<TAB>state`. Lines about adb's own server are skipped.
+    static func parseAdbDevices(_ out: String) -> [AndroidDevice] {
+        out.split(separator: "\n").compactMap { line in
+            let parts = line.split(whereSeparator: { $0 == "\t" || $0 == " " })
+            guard parts.count >= 2, !line.hasPrefix("*"), !line.hasPrefix("List of") else { return nil }
+            return AndroidDevice(serial: String(parts[0]), state: String(parts[1]))
+        }
+    }
+
+    /// The one device to type into: the requested one if it is ready, else the only ready one.
+    static func pickAndroidDevice(_ devices: [AndroidDevice], requested: String?) throws -> String {
+        func why(_ d: AndroidDevice) -> String {
+            switch d.state {
+            case "unauthorized": "\(d.serial) is unauthorized: ask the user to accept the USB debugging prompt on the device"
+            case "offline": "\(d.serial) is offline: reconnect it or restart the emulator"
+            default: "\(d.serial) is \(d.state)"
+            }
+        }
+        let listed = devices.map { "\($0.serial) (\($0.state))" }.joined(separator: ", ")
+        if let requested {
+            guard let d = devices.first(where: { $0.serial == requested }) else {
+                throw CLIError("adb has no device \(requested)" + (devices.isEmpty ? "; nothing is connected" : "; connected: \(listed)"))
+            }
+            guard d.state == "device" else { throw CLIError(why(d)) }
+            return d.serial
+        }
+        let ready = devices.filter { $0.state == "device" }
+        if ready.count == 1 { return ready[0].serial }
+        if ready.isEmpty {
+            throw CLIError(devices.first.map(why) ?? "no Android device or emulator is connected (adb devices lists none)")
+        }
+        throw CLIError("several Android devices are connected (\(ready.map(\.serial).joined(separator: ", "))); pass --device <serial>")
+    }
+
+    /// A reason not to type when the device clearly shows no app window to type into. Nil when the
+    /// window looks like an app or the output can't be read.
+    static func androidFocusProblem(_ dumpsys: String) -> String? {
+        // Several displays list one focus each: one app window among them is enough.
+        let foci = dumpsys.split(separator: "\n").filter { $0.contains("mCurrentFocus=") }
+            .map { $0.components(separatedBy: "mCurrentFocus=").last ?? "" }
+        guard let focus = foci.first else { return nil }
+        if foci.contains(where: { f in !f.hasPrefix("null") && !["NotificationShade", "StatusBar", "Keyguard", "Application Not Responding",
+                                                                "Application Error"].contains(where: { f.contains($0) }) }) { return nil }
+        if focus.hasPrefix("null") {
+            return "nothing on the device has input focus (the screen may be off or the app still starting). Tap the field, then fill again."
+        }
+        for name in ["NotificationShade", "StatusBar", "Keyguard"] where focus.contains(name) {
+            return "the device shows the lock screen or the notification shade, not the app. Unlock or close it, tap the field, then fill again."
+        }
+        if focus.contains("Application Not Responding") || focus.contains("Application Error") {
+            return "the device shows an app-not-responding dialog. Close it, tap the field, then fill again."
+        }
+        return nil
     }
 
     // MARK: Pasteboard cleanup
 
     static let clearLaterCommand = "__clear-later"
-    static let clearDelay: UInt32 = 30
+    static let clearDelay: UInt32 = 120
 
-    /// Clears the simulator's and the Mac's pasteboard after 30 s if they still hold the value,
-    /// in a detached process so the CLI can return now.
-    static func clearLater(device: String, value: String) {
+    /// Clears the simulator's and the Mac's pasteboard after 120 s if they still hold the value,
+    /// in a detached process so the CLI can return now. False when that process didn't start.
+    @discardableResult
+    static func clearLater(device: String, value: String) -> Bool {
         let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -98,7 +205,7 @@ enum FillTools {
         let argv = [executable, clearLaterCommand, device, sha256(value)].map { strdup($0) } + [nil]
         let env = environment().map { strdup("\($0.key)=\($0.value)") } + [nil]
         var pid: pid_t = 0
-        posix_spawn(&pid, executable, &actions, &attributes, argv, env)
+        return posix_spawn(&pid, executable, &actions, &attributes, argv, env) == 0
     }
 
     static func clearLaterMain(_ args: [String]) -> Int32 {
@@ -122,6 +229,181 @@ enum FillTools {
 
 /// Paths and checks for the web-fill helper, which the app bundle runs on the CLI's behalf.
 enum WebFillChecks {
+    /// A stored server as web fill reads it. `scheme` and `port` are set only when the server names them.
+    struct ServerRule: Equatable {
+        var scheme: String?
+        var host: String
+        var port: Int?
+        var text: String
+    }
+
+    /// `team.example.com`, `localhost:3000`, `http://127.0.0.1:8080/login`, `[::1]:3000`. Nil for
+    /// anything without a host or with a scheme other than http(s).
+    static func serverRule(_ server: String) -> ServerRule? {
+        let text = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = text.lowercased()
+        guard !s.isEmpty else { return nil }
+        let named = s.contains("://")
+        guard let url = URL(string: named ? s : "https://" + s), let raw = url.host, !raw.isEmpty else { return nil }
+        let scheme = named ? url.scheme : nil
+        if let scheme, !["http", "https"].contains(scheme) { return nil }
+        return ServerRule(scheme: scheme, host: bare(raw), port: url.port, text: text)
+    }
+
+    private static func bare(_ host: String) -> String {
+        var h = host.lowercased()
+        if h.hasPrefix("["), h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        return h.hasSuffix(".") ? String(h.dropLast()) : h
+    }
+
+    /// This Mac: plain http is fine here without the server saying so.
+    static func isLoopback(_ host: String) -> Bool {
+        let h = bare(host)
+        return h == "localhost" || h.hasSuffix(".localhost") || h == "127.0.0.1" || h == "::1"
+    }
+
+    private static func isIPAddress(_ host: String) -> Bool {
+        let h = bare(host)
+        return h.contains(":") || h.range(of: #"^[0-9.]+$"#, options: .regularExpression) != nil
+    }
+
+    /// The page's host is one of the login's hosts, or a subdomain of a real domain among them. A
+    /// suffix alone is not enough: `evilexample.com` is not on `example.com`. IP addresses and
+    /// localhost names match only exactly.
+    static func hostMatches(_ host: String, _ expected: [String]) -> Bool {
+        let host = bare(host)
+        return expected.map(bare).contains { e in
+            host == e || (!isIPAddress(e) && !isLoopback(e) && host.hasSuffix("." + e))
+        }
+    }
+
+    /// scheme://host[:port] as the page shows it, for messages.
+    static func origin(of page: URL) -> String {
+        let host = page.host.map(bare) ?? "?"
+        return "\(page.scheme?.lowercased() ?? "?")://\(host.contains(":") ? "[\(host)]" : host)" + (page.port.map { ":\($0)" } ?? "")
+    }
+
+    /// Nil when the page may get this login's values, else what is wrong, in words for the agent.
+    /// A server that names a port or scheme needs exactly that; one without a scheme is https-only
+    /// except on this Mac (localhost, 127.0.0.1, [::1], *.localhost).
+    static func pageProblem(_ page: URL, servers: [String]) -> String? {
+        let rules = servers.compactMap(serverRule)
+        let names = rules.map(\.text).joined(separator: ", ")
+        guard let scheme = page.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let raw = page.host, !raw.isEmpty
+        else { return "this login is for \(names), but the page is not an http(s) page" }
+        let host = bare(raw)
+        let port = page.port ?? (scheme == "https" ? 443 : 80)
+        let sameHost = rules.filter { hostMatches(host, [$0.host]) }
+        guard let first = sameHost.first else { return "this login is for \(names), but the page is on \(origin(of: page))" }
+        func schemeFits(_ r: ServerRule) -> Bool { r.scheme.map { $0 == scheme } ?? (scheme == "https" || isLoopback(host)) }
+        func portFits(_ r: ServerRule) -> Bool { r.port.map { $0 == port } ?? true }
+        if sameHost.contains(where: { schemeFits($0) && portFits($0) }) { return nil }
+        let page = origin(of: page)
+        if !schemeFits(first) {
+            if let named = first.scheme {
+                return "this login's server \(first.text) is \(named) only, but the page is \(page). If this is the same app, ask the user to add \(page) as a server of this login in Keyling."
+            }
+            return "this login's server \(first.text) has no http://, so it only matches https pages, but the page is \(page). If the site really runs on plain http, ask the user to change the server to http://\(first.text) in Keyling."
+        }
+        return "this login's server \(first.text) names port \(first.port.map(String.init) ?? "?"), but the page is \(page). If this is the same app, ask the user to add \(page) as a server of this login in Keyling."
+    }
+
+    // MARK: Which Firefox
+
+    /// A Firefox started by WebDriver (the Firefox MCP): it carries -marionette or
+    /// -remote-debugging-port; the user's own Firefox doesn't.
+    struct FirefoxProcess: Equatable {
+        var pid: Int32
+        var parent: Int32
+        /// Seconds since it started.
+        var age: Int
+        /// The last folder of its -profile, e.g. `rust_mozprofileAbC123`.
+        var profile: String?
+
+        var label: String {
+            "\(pid)  started \(FirefoxProcess.describe(age: age)) ago" + (profile.map { "  profile \($0)" } ?? "")
+        }
+
+        static func describe(age: Int) -> String {
+            age < 120 ? "\(age) s" : age < 7200 ? "\(age / 60) min" : age < 172_800 ? "\(age / 3600) h" : "\(age / 86400) days"
+        }
+    }
+
+    /// `ps -axo pid=,ppid=,etime=,args=`: every process's parent, and the automated Firefoxes.
+    static func parsePs(_ text: String) -> (parents: [Int32: Int32], firefoxes: [FirefoxProcess]) {
+        var parents: [Int32: Int32] = [:]
+        var firefoxes: [FirefoxProcess] = []
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+            guard parts.count >= 3, let pid = Int32(parts[0]), let parent = Int32(parts[1]) else { continue }
+            parents[pid] = parent
+            guard parts.count == 4, parts[3].contains(".app/Contents/MacOS/firefox") else { continue }
+            let words = parts[3].split(separator: " ").map(String.init)
+            guard words.contains(where: { $0 == "-marionette" || $0 == "--marionette" || $0.hasPrefix("-remote-debugging-port")
+                    || $0.hasPrefix("--remote-debugging-port") })
+            else { continue }
+            var profile: String?
+            if let i = words.firstIndex(where: { $0 == "-profile" || $0 == "--profile" }) {
+                let path = words[(i + 1)...].prefix { !$0.hasPrefix("-") }.joined(separator: " ")
+                if !path.isEmpty { profile = URL(fileURLWithPath: path).lastPathComponent }
+            }
+            firefoxes.append(FirefoxProcess(pid: pid, parent: parent, age: elapsedSeconds(String(parts[2])) ?? 0, profile: profile))
+        }
+        return (parents, firefoxes)
+    }
+
+    /// ps's etime: `[[dd-]hh:]mm:ss`.
+    static func elapsedSeconds(_ s: String) -> Int? {
+        let dayParts = s.split(separator: "-")
+        guard (1...2).contains(dayParts.count) else { return nil }
+        let days = dayParts.count == 2 ? Int(dayParts[0]) : 0
+        let clock = dayParts.last!.split(separator: ":").map { Int($0) }
+        guard let days, (2...3).contains(clock.count), clock.allSatisfy({ $0 != nil }) else { return nil }
+        return days * 86400 + clock.reduce(0) { $0 * 60 + $1! }
+    }
+
+    /// Among several automated Firefoxes, the one started under the same agent as `caller`: its
+    /// closest shared ancestor with the caller sits deeper than any other's. Nil when that is not
+    /// one clear process below launchd.
+    static func ownFirefox(_ firefoxes: [FirefoxProcess], parents: [Int32: Int32], caller: Int32) -> FirefoxProcess? {
+        func chain(_ pid: Int32) -> [Int32] {
+            var out: [Int32] = []
+            var p: Int32? = pid
+            while let cur = p, cur > 1, out.count < 64, !out.contains(cur) {
+                out.append(cur)
+                p = parents[cur]
+            }
+            return out
+        }
+        // An app that launchd started (Terminal, tmux) is shared by every agent in it: no evidence.
+        let mine = chain(caller).filter { parents[$0] != 1 }
+        let ranked = firefoxes.compactMap { f -> (FirefoxProcess, Int)? in
+            chain(f.parent).lazy.compactMap { mine.firstIndex(of: $0) }.first.map { (f, $0) }
+        }
+        guard let best = ranked.map(\.1).min(), ranked.filter({ $0.1 == best }).count == 1 else { return nil }
+        return ranked.first { $0.1 == best }?.0
+    }
+
+    static func runningProcesses() throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-axo", "pid=,ppid=,etime=,args="]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        return text
+    }
+
+    static func severalFirefoxes(_ firefoxes: [FirefoxProcess]) -> String {
+        "several Firefox windows started by a Firefox MCP are running, and Keyling can't tell which is yours. "
+            + "Pass --device <pid> with one of these (yours is the one started when you first used the Firefox MCP; "
+            + "if unsure, ask the user):\n" + firefoxes.map { "  " + $0.label }.joined(separator: "\n")
+    }
+
     /// Firefox as Mozilla ships it: Apple-anchored Developer ID of Mozilla's team.
     static let firefoxRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"43AQ936H96\""
 
