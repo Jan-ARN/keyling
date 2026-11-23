@@ -1,0 +1,317 @@
+import Foundation
+
+/// Places where developer tools run commands on their own: Claude Code hooks, plugins and MCP
+/// servers, editor tasks that run when a folder opens, editor extensions, git config and ssh
+/// config. The 2026 npm worms (Mini Shai-Hulud, ChainDrop) persist here, not in LaunchAgents:
+/// a SessionStart hook runs again in every Claude Code session, a `folderOpen` task on every
+/// project open.
+///
+/// Only the lines that can start something are kept, so Claude Code rewriting `~/.claude.json`
+/// many times a minute, or a theme change in settings.json, stays quiet. The lines are compared
+/// like shell startup files: by hash, with added lines shown redacted.
+enum WatchDevHooks {
+    enum Kind: Equatable { case claudeSettings, mcp, editorTasks, extensions, gitConfig, sshConfig, authorizedKeys, wormFile,
+                                brewEnv, brewTrust, brewTaps }
+
+    /// Kinds whose first look on an existing install records silently (they came later).
+    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps]
+    /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew.
+    static let baselineVersion = 2
+
+    static func claudeSettings(home: String) -> [String] {
+        [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
+    }
+
+    static func editorUserDirs(home: String) -> [String] {
+        ["VSCodium", "Code", "Cursor", "Windsurf"].map { home + "/Library/Application Support/\($0)/User" }
+    }
+
+    static func extensionDirs(home: String) -> [String] {
+        [".vscode-oss", ".vscode", ".cursor", ".windsurf"].map { home + "/\($0)/extensions" }
+    }
+
+    /// Files in the home folder, checked by stat every 10 s.
+    static func homePaths(home: String) -> [String] {
+        claudeSettings(home: home) + [home + "/.claude.json", home + "/.gitconfig", home + "/.config/git/config", home + "/.ssh/config",
+                                      home + "/.ssh/authorized_keys", home + "/.cursor/mcp.json", home + "/.gemini/settings.json"]
+            + editorUserDirs(home: home).map { $0 + "/tasks.json" }
+    }
+
+    /// Everything whose stat change means "look again": the home files and the extension folders
+    /// (a folder's mtime moves when an extension is added).
+    static func pollPaths(home: String) -> [String] {
+        homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
+    }
+
+    /// Per repo under the code folder: what Claude Code and the editor run from a checkout. A
+    /// worm commits these into branches, so `git pull` can bring them.
+    static let repoFiles = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".vscode/tasks.json",
+                            ".cursor/mcp.json", ".gemini/settings.json"] + wormFiles
+
+    /// Loader files the 2026 npm worms (Mini Shai-Hulud, Miasma, Hades, ChainDrop) drop next to
+    /// the hook or task that runs them. No project has a reason to carry one of these names.
+    static let wormFiles = [".claude/setup.mjs", ".claude/router_runtime.js", ".vscode/setup.mjs", ".github/setup.js"]
+
+    static func kind(of path: String) -> Kind {
+        if wormFiles.contains(where: { path.hasSuffix("/" + $0) }) { return .wormFile }
+        if path.hasSuffix("/homebrew/brew.env") || path.hasSuffix("/.homebrew/brew.env") { return .brewEnv }
+        if path.hasSuffix("/.homebrew/trust.json") || path.hasSuffix("/homebrew/trust.json") { return .brewTrust }
+        if path.hasSuffix("/Library/Taps") { return .brewTaps }
+        if path.hasSuffix("/.ssh/authorized_keys") { return .authorizedKeys }
+        if path.hasSuffix("/.claude.json") || path.hasSuffix("/.mcp.json") || path.hasSuffix("/.cursor/mcp.json")
+            || path.hasSuffix("/.gemini/settings.json") { return .mcp }
+        if path.hasSuffix("/tasks.json") { return .editorTasks }
+        if path.hasSuffix("/extensions") { return .extensions }
+        if path.hasSuffix("/.gitconfig") || path.hasSuffix("/git/config") { return .gitConfig }
+        if path.hasSuffix("/.ssh/config") { return .sshConfig }
+        return .claudeSettings
+    }
+
+    // MARK: What can start something
+
+    /// The lines of `data` that matter for `path`; empty when nothing in it runs anything.
+    static func extract(_ data: Data, path: String) -> [String] {
+        switch kind(of: path) {
+        case .claudeSettings: claudeSettingsLines(data)
+        case .mcp: mcpLines(data)
+        case .editorTasks: taskLines(data)
+        case .gitConfig: WatchAutostart.lines(data)
+        // Only that a key is there, by its hash: the key text and its comment stay out of the log.
+        case .authorizedKeys: WatchAutostart.lines(data).map { "key #" + WatchAutostart.sha(Data($0.utf8)).prefix(8) }
+        case .wormFile: ["present, \(data.count) bytes"]
+        case .sshConfig: sshLines(data)
+        case .brewEnv: WatchAutostart.lines(data).filter { !$0.hasPrefix("#") }
+        case .brewTrust: WatchBrew.trustLines(data)
+        case .extensions, .brewTaps: []
+        }
+    }
+
+    static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]
+
+    /// Hook commands, the status line, helper commands, environment names, plugins and marketplaces.
+    static func claudeSettingsLines(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var out: [String] = []
+        if let hooks = json["hooks"] as? [String: Any] {
+            for (event, value) in hooks.sorted(by: { $0.key < $1.key }) {
+                out += commands(in: value).map { "hook \(event): \($0)" }
+            }
+        }
+        if let status = json["statusLine"] as? [String: Any], let command = status["command"] as? String {
+            out.append("statusLine: \(command)")
+        }
+        for key in claudeHelperKeys {
+            if let value = json[key] as? String { out.append("\(key): \(value)") }
+        }
+        if let env = json["env"] as? [String: Any] {
+            out += env.keys.sorted().map { "env \($0)" } // names only: values can be tokens
+        }
+        if let plugins = json["enabledPlugins"] as? [String: Any] {
+            out += plugins.filter { ($0.value as? Bool) == true }.keys.sorted().map { "plugin \($0)" }
+        }
+        if let markets = json["extraKnownMarketplaces"] as? [String: Any] {
+            for (name, value) in markets.sorted(by: { $0.key < $1.key }) {
+                out.append("marketplace \(name): \(compact(value))")
+            }
+        }
+        return out
+    }
+
+    /// Every `command` string under a hooks entry, at any depth.
+    static func commands(in value: Any) -> [String] {
+        if let dict = value as? [String: Any] {
+            var out: [String] = []
+            if let command = dict["command"] as? String { out.append(command) }
+            for (key, v) in dict.sorted(by: { $0.key < $1.key }) where key != "command" { out += commands(in: v) }
+            return out
+        }
+        if let array = value as? [Any] { return array.flatMap { commands(in: $0) } }
+        return []
+    }
+
+    /// MCP servers in `~/.claude.json` (top level and per project) or a repo's `.mcp.json`.
+    static func mcpLines(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        var out = servers(json["mcpServers"], label: nil)
+        if let projects = json["projects"] as? [String: Any] {
+            for (project, value) in projects.sorted(by: { $0.key < $1.key }) {
+                out += servers((value as? [String: Any])?["mcpServers"], label: project)
+            }
+        }
+        return out
+    }
+
+    static func servers(_ value: Any?, label: String?) -> [String] {
+        guard let servers = value as? [String: Any] else { return [] }
+        return servers.sorted(by: { $0.key < $1.key }).map { name, value in
+            let s = value as? [String: Any] ?? [:]
+            let what: String
+            if let command = s["command"] as? String {
+                what = ([command] + ((s["args"] as? [Any])?.map { "\($0)" } ?? [])).joined(separator: " ")
+            } else {
+                what = (s["url"] as? String) ?? compact(value)
+            }
+            return "mcp \(name)" + (label.map { " (\($0))" } ?? "") + ": \(what)"
+        }
+    }
+
+    /// tasks.json is JSONC, so it isn't parsed. Only a file with a task that runs on its own
+    /// (`"runOn": "folderOpen"`) matters; then all its lines are kept, so an added task shows.
+    static func taskLines(_ data: Data) -> [String] {
+        let text = String(decoding: data, as: UTF8.self)
+        return text.contains("folderOpen") ? WatchAutostart.lines(data) : []
+    }
+
+    /// Only the ssh options that run a command. The rest (hosts, users, key files) is not read out.
+    static let sshCommandOptions: Set = ["proxycommand", "localcommand", "knownhostscommand", "match", "include", "permitlocalcommand"]
+
+    static func sshLines(_ data: Data) -> [String] {
+        WatchAutostart.lines(data).filter { line in
+            let word = line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).first.map { $0.lowercased() } ?? ""
+            return sshCommandOptions.contains(word)
+        }
+    }
+
+    static func compact(_ value: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return "\(value)" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Installed extensions: one folder each, named `publisher.name-1.2.3[-platform]`. Two lines
+    /// per extension: `ext publisher.name` (new only when a new extension arrives) and
+    /// `publisher.name 1.2.3` (new on every update). So an update adds only a version line and
+    /// is recorded as info, a new extension alerts, and "That was me" is not undone by updates.
+    static func extensionLines(_ entries: [String]) -> [String] {
+        var out = Set<String>()
+        for folder in entries.map({ ($0 as NSString).lastPathComponent }) where !folder.hasPrefix(".") && folder != "extensions.json" {
+            let (key, version) = extensionKey(folder)
+            out.insert("ext " + key)
+            if let version { out.insert(key + " " + version) }
+        }
+        return out.sorted()
+    }
+
+    private static let extensionFolder = try! NSRegularExpression(pattern: #"^(.+?)-(\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.]+)*)$"#)
+
+    /// `ms-python.python-2024.1.0-darwin-arm64` → (`ms-python.python`, `2024.1.0-darwin-arm64`).
+    /// A folder without a dotted version keeps its whole name as the key.
+    static func extensionKey(_ folder: String) -> (key: String, version: String?) {
+        let range = NSRange(folder.startIndex..., in: folder)
+        guard let m = extensionFolder.firstMatch(in: folder, range: range),
+              let k = Range(m.range(at: 1), in: folder), let v = Range(m.range(at: 2), in: folder) else { return (folder.lowercased(), nil) }
+        return (folder[k].lowercased(), String(folder[v]))
+    }
+
+    /// An extension change that only updated known extensions: every added line is a version line.
+    static func isOnlyUpdate(_ c: WatchAutostartChange) -> Bool {
+        kind(of: c.path) == .extensions && c.kind == .changed && !c.shows.isEmpty && !c.shows.contains { $0.hasPrefix("ext ") }
+    }
+
+    /// Lines of a worktree's file that its repo's same file doesn't have. A worktree of a repo
+    /// that tracks `.claude/settings.json` has the same hooks; only what differs is news.
+    static func worktreeLines(_ lines: [String], parent: [String]?) -> [String] {
+        guard let parent else { return lines }
+        let known = Set(parent)
+        return lines.filter { !known.contains($0) }
+    }
+
+    static func isWorktree(_ path: String) -> Bool { path.contains("/.claude/worktrees/") }
+
+    // MARK: Collect
+
+    /// Path → the lines that matter, joined. A file with nothing that runs anything is left out,
+    /// so adding its first hook reads as "added". `codeRoot` is the folder holding the repos.
+    static func collect(files: WatchFileSource, home: String, codeRoot: String?) -> (current: [String: Data], scope: (String) -> Bool) {
+        // Each path with the repo file a worktree's copy is compared against.
+        var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)).map { ($0, nil) }
+        if let codeRoot {
+            for repo in files.list(codeRoot) ?? [] {
+                paths += repoFiles.map { (repo + "/" + $0, nil) }
+                // Claude Code keeps its worktrees inside the repo; each is a checkout of its own.
+                for worktree in files.list(repo + "/.claude/worktrees") ?? [] {
+                    paths += repoFiles.map { (worktree + "/" + $0, repo + "/" + $0) }
+                }
+            }
+        }
+        var current: [String: Data] = [:]
+        var linesOf: [String: [String]] = [:]
+        let lines = { (path: String) -> [String] in
+            if let cached = linesOf[path] { return cached }
+            let found = files.read(path).map { extract($0, path: path) } ?? []
+            linesOf[path] = found
+            return found
+        }
+        for (path, parent) in paths {
+            let own = worktreeLines(lines(path), parent: parent.map(lines))
+            if !own.isEmpty { current[path] = Data(own.joined(separator: "\n").utf8) }
+        }
+        for dir in extensionDirs(home: home) {
+            guard let entries = files.list(dir) else { continue }
+            let lines = extensionLines(entries)
+            if !lines.isEmpty { current[dir] = Data(lines.joined(separator: "\n").utf8) }
+        }
+        for prefix in WatchBrew.prefixes(files: files) {
+            let taps = WatchBrew.tapLines(prefix: prefix, files: files)
+            if !taps.isEmpty { current[prefix + "/Library/Taps"] = Data(taps.joined(separator: "\n").utf8) }
+        }
+        let homeSet = Set(homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home)
+                          + WatchBrew.prefixes(files: files).map { $0 + "/Library/Taps" })
+        let scope: (String) -> Bool = { path in
+            homeSet.contains(path) || (codeRoot.map { root in path.hasPrefix(root + "/") && repoFiles.contains { path.hasSuffix("/" + $0) } } ?? false)
+        }
+        return (current, scope)
+    }
+
+    // MARK: Describe
+
+    static func describe(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
+        let where_ = c.path.hasPrefix(Home.path + "/") ? "~/" + c.path.dropFirst(Home.path.count + 1) : c.path
+        let added = c.shows.prefix(5).joined(separator: " ⏎ ") + (c.shows.count > 5 ? " (+\(c.shows.count - 5) more)" : "")
+        if c.kind == .removed {
+            switch kind(of: c.path) {
+            case .brewEnv: return (.info, "\(where_) was removed", "Homebrew no longer reads its settings from there.")
+            case .brewTrust: return (.info, "Homebrew trusts no extra taps", "\(where_) is gone or empty.")
+            case .brewTaps: return (.info, "No more Homebrew taps", "All non-official taps were removed.")
+            default: return (.info, "\(where_) no longer starts anything", "Hooks, servers or tasks there were removed.")
+            }
+        }
+        if isOnlyUpdate(c) {
+            return (.info, "Editor extension updated", "In \(where_): \(added). Updates of extensions you have are not announced.")
+        }
+        switch kind(of: c.path) {
+        case .brewEnv:
+            return (.alert, "Homebrew's settings changed",
+                    "\(where_) now has: \(added). brew reads this file on every run, whoever starts it; a line here can turn off tap trust or checksums. If you didn't change it, remove the line.")
+        case .brewTrust:
+            return (.alert, "Homebrew now trusts \(c.shows.prefix(3).map { $0.replacingOccurrences(of: "trusted ", with: "") }.joined(separator: ", "))",
+                    "\(where_) added: \(added). Homebrew will load formulae or commands from that tap. If you didn't run `brew trust`, run `brew untrust` on it.")
+        case .brewTaps:
+            return (.alert, "New Homebrew tap: \(c.shows.prefix(3).joined(separator: ", "))",
+                    "Added: \(added). A tap is code from someone's GitHub repo that brew runs. If you didn't add it, run `brew untap` on it.")
+        case .claudeSettings:
+            return (.alert, "Claude Code runs something new",
+                    "\(where_) now has: \(added). Claude Code runs hooks, the status line and plugins on its own, in every session. Worms like Mini Shai-Hulud add a SessionStart hook here.")
+        case .mcp:
+            return (.alert, "New MCP server for Claude Code",
+                    "\(where_) now has: \(added). Claude Code starts these programs with your rights.")
+        case .editorTasks:
+            return (.alert, "Editor task that runs when a folder opens",
+                    "\(where_) has a folderOpen task. Added: \(added). Worms like ChainDrop plant these so they run on every project open.")
+        case .extensions:
+            return (.alert, "New editor extension", "In \(where_): \(added). Extensions run with your rights; GlassWorm spreads this way.")
+        case .gitConfig:
+            return (.alert, "Your git config has new lines",
+                    "\(where_) added: \(added). hooksPath, fsmonitor, sshCommand and `!` aliases run programs on every git command.")
+        case .authorizedKeys:
+            return (.alert, "A key may now log in to this Mac over ssh",
+                    "\(where_) added: \(added). With Remote Login on, whoever holds that key gets a shell as you. A trojanized editor extension did this in 2026.")
+        case .wormFile:
+            return (.alert, "A worm's loader file appeared",
+                    "\(where_) is a file name the 2026 npm worms drop next to a Claude Code hook or editor task. Don't open the folder in an editor or Claude Code. If it is a worm: remove unknown LaunchAgents before you revoke any GitHub token, since some wipe the home folder when the token stops working.")
+        case .sshConfig:
+            return (.alert, "Your ssh config runs a command",
+                    "\(where_) added: \(added). ProxyCommand and LocalCommand run on every ssh connection, including git push.")
+        }
+    }
+}

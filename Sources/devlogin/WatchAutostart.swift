@@ -15,6 +15,15 @@ struct WatchBaseline: Codable, Equatable {
     }
 
     var recorded = false
+    /// Dev-tool hooks (WatchDevHooks) came later: their first look records silently too.
+    var devHooksRecorded: Bool? = nil
+    /// WatchDevHooks.baselineVersion the dev-hook entries were recorded with; below it, the
+    /// kinds that came later record silently once.
+    var devHooksVersion: Int? = nil
+    /// Homebrew bin entries per prefix: name → what it is (WatchBrew.describeEntry). Paths only.
+    var brewBin: [String: [String: String]]? = nil
+    /// Homebrew hardening issues already reported (ids), so they are said once.
+    var brewHardening: [String]? = nil
     var files: [String: FileState] = [:]
     var switches: [String: WatchSwitchState] = [:]
 }
@@ -33,9 +42,30 @@ struct WatchAutostartChange: Equatable {
 protocol WatchFileSource {
     func list(_ dir: String) -> [String]?
     func read(_ path: String) -> Data?
+    /// The entry itself (lstat): a link is not followed.
+    func entry(_ path: String) -> WatchFileEntry
+}
+
+extension WatchFileSource {
+    func entry(_ path: String) -> WatchFileEntry { read(path) != nil ? .file : list(path) != nil ? .directory : .missing }
 }
 
 struct SystemFileSource: WatchFileSource {
+    func entry(_ path: String) -> WatchFileEntry {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return .missing }
+        switch info.st_mode & S_IFMT {
+        case S_IFLNK:
+            var buffer = [CChar](repeating: 0, count: 4096)
+            let n = readlink(path, &buffer, buffer.count - 1)
+            guard n > 0 else { return .missing }
+            return .link(String(decoding: buffer.prefix(n).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        case S_IFREG: return .file
+        case S_IFDIR: return .directory
+        default: return .missing
+        }
+    }
+
     func list(_ dir: String) -> [String]? {
         (try? FileManager.default.contentsOfDirectory(atPath: dir))?.map { (dir as NSString).appendingPathComponent($0) }
     }
@@ -151,16 +181,24 @@ enum WatchAutostart {
             return (.info, "\(name) was removed", "An autostart entry or startup file is gone.")
         case .added where !c.isText:
             return (.alert, "New autostart entry: \(name)",
-                    "It runs \(command(c.shows)) at every login. Installers add these, and so does malware.")
+                    "It runs \(command(c.shows)) at every login. Installers add these, and so does malware." + deadMan(c))
         case .changed where !c.isText:
             return (.alert, "Autostart entry changed: \(name)",
-                    "It now runs \(command(c.shows)) at every login.")
+                    "It now runs \(command(c.shows)) at every login." + deadMan(c))
         default:
             let first = c.kind == .added && c.path != crontabKey
             return (.alert, first ? "New shell startup file: \(name)" : "\(name) has new lines",
                     "Lines here run in every new terminal\(c.path == crontabKey ? " on a schedule" : ""). Added: "
                         + c.shows.prefix(5).joined(separator: " ⏎ ") + (c.shows.count > 5 ? " (+\(c.shows.count - 5) more)" : ""))
         }
+    }
+
+    /// Mini Shai-Hulud and Hades install a job that polls GitHub with the stolen token and wipes
+    /// the home folder once the token is revoked.
+    static func deadMan(_ c: WatchAutostartChange) -> String {
+        let text = (c.path + " " + c.shows.joined(separator: " ")).lowercased()
+        guard text.contains("gh-token-monitor") || text.contains("com.user.update-monitor") else { return "" }
+        return " This looks like a worm's dead-man switch: remove it BEFORE you revoke any GitHub token. It wipes the home folder when the token stops working."
     }
 
     static func command(_ args: [String]) -> String {
