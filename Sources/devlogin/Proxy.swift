@@ -29,7 +29,7 @@ enum Proxy {
         } catch let outcome as ProxyRefusal {
             log.status = outcome.status
             log.rule = outcome.rule
-            try? UnixSocket.writeAll(fd, HTTPHead.response(status: outcome.status, message: outcome.message))
+            try? UnixSocket.writeAll(fd, HTTPHead.response(status: outcome.status, message: outcome.clientMessage))
         } catch {
             // A failure after the response head went out is the end of that response, not a
             // second one: the client already has its status line.
@@ -56,7 +56,8 @@ enum Proxy {
             throw ProxyRefusal(403, "no-session", noSession)
         }
         guard let cdhash = session.policy.cdhash, peer.satisfies(CodeHash.requirement(cdhash: cdhash)) else {
-            throw ProxyRefusal(403, "cdhash", "blocked by Keyling: this is not the program that was trusted")
+            throw ProxyRefusal(403, "cdhash", "blocked by Keyling: this is not the program that was trusted; only the user can "
+                + "trust a new one (`keyling repin \(session.id)`)")
         }
         guard peer.isIntact else { throw ProxyRefusal(403, "code-integrity", "blocked by Keyling: the program is being debugged or invalid") }
         return (session, peer.pid)
@@ -118,9 +119,16 @@ enum Proxy {
         let key = WindowStore.Key(id: session.id, digest: session.digest)
         let secret = injects ? try unlockedSecret(key, session: session, head: head) : nil
         if case .stepUp(let rule, let detail) = decision {
-            guard !session.noPrompt else { throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID") }
-            let reason = PromptText.touchID(PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: detail),
-                                            by: session.caller.who ?? session.caller.label)
+            guard !session.noPrompt else {
+                throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
+            }
+            // Records with a fixed upstream (myapi, PostHog) name it, from the sealed policy: the
+            // same path means something else on prod than on dev.
+            var what = PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: detail)
+            if let host = profile.upstream(session.policy) {
+                what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
+            }
+            let reason = PromptText.touchID(what, by: session.caller.who ?? session.caller.label)
             do {
                 try AgentServer.broker.run("step-up:\(UUID().uuidString)") { try TouchID.confirm(reason) }
             } catch {
@@ -170,7 +178,8 @@ enum Proxy {
                                      opener: session.caller.group)
             return value
         }
-        let locked = ProxyRefusal(403, "locked", "blocked by Keyling: locked; run `keyling unlock \(session.id)`")
+        let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked; only the user can unlock it "
+            + "(`keyling unlock \(session.id)` or the Keyling app)")
         guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }
         let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
                                         window: session.policy.windowSeconds, by: session.caller.who ?? session.caller.label,
@@ -180,10 +189,9 @@ enum Proxy {
                 let value = try Secrets.open(session.record, reason: reason)
                 AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue,
                                          opener: session.caller.group)
-                AgentNotify.post("\(session.id) unlocked", body: "Asked by: \(session.caller.label)")
             }
         } catch {
-            throw ProxyRefusal(403, "locked", "blocked by Keyling: locked (\(error))")
+            throw ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))")
         }
         guard let value = AgentServer.windows.use(key) else { throw locked }
         // Another session's Touch ID may have opened it while this one waited.
@@ -246,6 +254,23 @@ struct ProxyRefusal: Error {
         self.status = status
         self.rule = rule
         self.message = message
+    }
+
+    /// What the client shows (gh prints it after "HTTP 403:"): "blocked by Keyling: " stays first,
+    /// then who has to act, worded like the CLI's errors. Rules from the policies are refusals.
+    var clientMessage: String { Self.clientMessage(status: status, rule: rule, message: message) }
+
+    static func clientMessage(status: Int, rule: String, message: String) -> String {
+        let prefix = "blocked by Keyling: "
+        guard message.hasPrefix(prefix), (400..<500).contains(status) else { return message }
+        let body = String(message.dropFirst(prefix.count))
+        let kind: ExitKind
+        if rule == "locked" || rule == "cdhash" || rule.hasSuffix(":background") || rule.hasSuffix(":not-confirmed") {
+            if case .retryLater = ExitKind.classify(message: body) { kind = ExitKind.classify(message: body) } else { kind = .needsUser }
+        } else {
+            kind = .refused
+        }
+        return prefix + kind.render(body)
     }
 }
 

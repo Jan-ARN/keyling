@@ -23,7 +23,7 @@ enum GhArgs {
         // word may be the one it runs: `gh auth --hostname x token` runs `auth token`.
         let later = Set(words.dropFirst())
         if command == "auth" {
-            if let hit = later.intersection(authRefused).sorted().first { return .refuse("gh auth \(hit) is handled by Keyling, not gh") }
+            if let hit = later.intersection(authRefused).sorted().first { return .refuse(authRefusal(hit)) }
             if later.contains("status"), args.contains(where: isShowToken) { return .refuse("refusing to print the token") }
         }
         if command == "alias", !later.isDisjoint(with: ["set", "import"]) {
@@ -50,6 +50,15 @@ enum GhArgs {
             return .noSession
         }
         return .session
+    }
+
+    /// What to do instead, since gh never holds the token under Keyling.
+    private static func authRefusal(_ sub: String) -> String {
+        switch sub {
+        case "git-credential", "setup-git": "gh auth \(sub) is off under Keyling: git over https would need the real token. Use an ssh remote (git@github.com:owner/repo.git)"
+        case "login", "refresh": "gh auth \(sub) is off under Keyling: the token lives in Keyling, and only the user replaces it (`keyling secret add gh …`)"
+        default: "gh auth \(sub) is off under Keyling: gh never holds the token, so there is none to print"
+        }
     }
 
     private static func isShowToken(_ arg: String) -> Bool {

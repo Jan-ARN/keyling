@@ -6,9 +6,9 @@ import Foundation
 /// mode: it only ever holds a capability, and Keyling's agent adds the real token per request.
 enum SecretCLI {
     #if DEBUG
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "debug-prompt"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "config", "debug-prompt"]
     #else
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "config"]
     #endif
 
     static let usage = """
@@ -37,15 +37,23 @@ enum SecretCLI {
           Runs the pinned program. Asks for Touch ID unless the window is open. Several ids (proxy
           profiles other than gh, all pinned to the same program) give it one session each, e.g.
           keyling exec posthog,discord -- ~/workspace/my-bot/my-bot serve (the program is node).
-          DEVLOGIN_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
-      keyling unlock <id> | lock
-          Open the window now, or close every window.
+          KEYLING_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
+      keyling unlock <id> | lock [<id>]
+          Open the window now, or close one window or all of them.
       keyling check-touch-id
           Shows one Touch ID prompt from the background agent (nothing is unlocked).
+      keyling config lazy-unlock [on|off]
+          on: a locked proxy secret (gh, PostHog, myapi…) asks for Touch ID at the first request that
+          needs it (offline calls never ask). off: it asks before the program starts. Alone: shows it.
     """
 
-    // Kept on purpose after the rename to Keyling: background jobs already set DEVLOGIN_NO_PROMPT.
-    private static var noPrompt: Bool { ProcessInfo.processInfo.environment["DEVLOGIN_NO_PROMPT"] == "1" }
+    static var lazyUnlockPath: String { Support.path("lazy-unlock") }
+
+    // DEVLOGIN_NO_PROMPT is kept after the rename to Keyling: background jobs already set it.
+    private static var noPrompt: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["KEYLING_NO_PROMPT"] == "1" || env["DEVLOGIN_NO_PROMPT"] == "1"
+    }
 
     static func run(_ raw: [String]) throws {
         switch raw[0] {
@@ -54,10 +62,16 @@ enum SecretCLI {
             guard raw.count == 2 else { throw CLIError("usage: keyling unlock <id>") }
             try unlockCommand(raw[1])
         case "lock":
-            let closed = Agent.lock()
-            print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
+            guard raw.count <= 2 else { throw CLIError("usage: keyling lock [<id>]") }
+            if raw.count == 2 {
+                guard try SecretOps.all().contains(where: { $0.id == raw[1] }) else { throw CLIError("no secret named \(raw[1])") }
+                print(Agent.lock(id: raw[1]).isEmpty ? "ok: \(raw[1]) was not unlocked" : "ok: locked \(raw[1])")
+            } else {
+                let closed = Agent.lock()
+                print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
+            }
         case "repin":
-            let args = try ArgList(Array(raw.dropFirst()))
+            let args = try ArgList(Array(raw.dropFirst()), allowed: ["exec"])
             guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]") }
             let policy = try repinAndUnlock(id, program: args.options["exec"])
             print("ok: \(id) now trusts \(policy.binary) and is unlocked")
@@ -71,11 +85,13 @@ enum SecretCLI {
             // The installed agent (bundled, windowless) raises the prompt, so this proves what
             // lazy unlock and step-up rely on. Decrypts nothing.
             try Agent.checkTouchID()
-            print("ok: the agent can show Touch ID. Turn on lazy unlock with: touch \"\(Support.path("lazy-unlock"))\"")
+            print("ok: the agent can show Touch ID. Lazy unlock is \(lazyUnlock ? "on" : "off (turn it on: keyling config lazy-unlock on)")")
+        case "config":
+            try config(Array(raw.dropFirst()))
         #if DEBUG
         case "debug-prompt":
             try Agent.debugPrompt()
-            print("ok: the agent showed Touch ID. Turn on lazy unlock with: touch \"\(Support.path("lazy-unlock"))\"")
+            print("ok: the agent showed Touch ID. Lazy unlock is \(lazyUnlock ? "on" : "off (turn it on: keyling config lazy-unlock on)")")
         #endif
         default: try secret(Array(raw.dropFirst()))
         }
@@ -83,9 +99,32 @@ enum SecretCLI {
 
     // MARK: secret …
 
+    /// `keyling config lazy-unlock [on|off]`. The setting is the presence of a file the agent and
+    /// the CLI check; anyone who can write the support folder could toggle it anyway.
+    private static func config(_ raw: [String]) throws {
+        guard raw.first == "lazy-unlock", raw.count <= 2, raw.count == 1 || ["on", "off"].contains(raw[1]) else {
+            throw CLIError("usage: keyling config lazy-unlock [on|off]", kind: .usage)
+        }
+        if raw.count == 2 {
+            if raw[1] == "on" {
+                try Support.ensureFolder()
+                guard FileManager.default.createFile(atPath: lazyUnlockPath, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                    throw CLIError("could not write \(lazyUnlockPath)")
+                }
+            } else if FileManager.default.fileExists(atPath: lazyUnlockPath) {
+                try FileManager.default.removeItem(atPath: lazyUnlockPath)
+            }
+        }
+        print("lazy-unlock: \(lazyUnlock ? "on" : "off")")
+    }
+
     private static func secret(_ raw: [String]) throws {
-        guard let sub = raw.first else { throw CLIError(usage) }
-        let args = try ArgList(Array(raw.dropFirst()))
+        guard let sub = raw.first else { throw CLIError("usage: keyling secret <add|list|remove|setup-gh|expires|renew-url|window|environment> …", kind: .usage) }
+        // `keyling secret repin` is the same command as `keyling repin`.
+        if sub == "repin" { return try run(["repin"] + raw.dropFirst()) }
+        let args = try ArgList(Array(raw.dropFirst()), allowed: sub == "setup-gh" ? ["user"]
+            : sub == "add" ? ["exec", "env", "profile", "window", "expires", "renew-url", "upstream", "environment", "tier", "port",
+                              "origin-port", "projects"] : [])
         switch sub {
         case "list":
             for s in try SecretOps.all() { print(listLine(s)) }
@@ -132,12 +171,8 @@ enum SecretCLI {
             guard args.positional.count == 2 else { throw CLIError("usage: keyling secret window <id> <minutes>") }
             let policy = try SecretOps.setWindow(args.positional[0], minutes: try minutes(args.positional[1]))
             print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) idle min after Touch ID")
-        case "repin":
-            guard let id = args.positional.first else { throw CLIError(usage) }
-            let policy = try repinAndUnlock(id, program: args.options["exec"])
-            print("ok: \(id) now trusts \(policy.binary) and is unlocked")
         default:
-            throw CLIError(usage)
+            throw CLIError("unknown command 'secret \(sub)'. Run `keyling help secret`.", kind: .usage)
         }
     }
 
@@ -190,21 +225,20 @@ enum SecretCLI {
         var items: [(id: String, record: SecretRecord, policy: SecretPolicy, profile: ProxyProfile)] = []
         for (id, record, policy) in records {
             guard policy.isProxy, let profile = policy.profile.flatMap(ProxyProfile.named), profile.name != ProxyProfile.github.name else {
-                throw CLIError("\(id) can't be combined: only proxy secrets other than gh's go together")
+                throw CLIError("\(id) can't be combined: only proxy secrets other than gh's go together", kind: .usage)
             }
             items.append((id, record, policy, profile))
         }
         guard let first = items.first else { throw CLIError("no secret named") }
         guard items.allSatisfy({ $0.policy.binary == first.policy.binary && $0.policy.cdhash == first.policy.cdhash }) else {
-            throw CLIError("\(items.map(\.id).joined(separator: ", ")) trust different programs; add them for the same one")
+            throw CLIError("\(items.map(\.id).joined(separator: ", ")) trust different programs; add them for the same one", kind: .usage)
         }
-        guard Set(items.map(\.profile.name)).count == items.count else { throw CLIError("two secrets of the same profile in one exec") }
+        guard Set(items.map(\.profile.name)).count == items.count else {
+            throw CLIError("two secrets of the same profile in one exec", kind: .usage)
+        }
         for item in items {
-            guard pinHolds(item.policy) else {
-                throw CLIError("\(item.policy.requestedPath) changed since it was approved (an update, or tampering). "
-                    + "If you updated it, run `keyling repin \(item.id)` in a terminal yourself.")
-            }
-            if let refusal = item.profile.refuseArgs(args) { throw CLIError(refusal) }
+            guard pinHolds(item.policy) else { throw changed(item.policy.requestedPath, id: item.id) }
+            if let refusal = item.profile.refuseArgs(args) { throw CLIError(refusal, kind: .refused) }
             if let reminder = try Expiry.check(item.record, id: item.id) { Expiry.remindOncePerDay(reminder, id: item.id) }
         }
         var grants: [ExecEnv.Grant] = []
@@ -231,7 +265,7 @@ enum SecretCLI {
         let base = ProcessInfo.processInfo.environment
         switch GhArgs.check(args, allowedHosts: profile.injectHosts.union(profile.passHosts)) {
         case .refuse(let why):
-            throw CLIError(why)
+            throw CLIError(why, kind: .refused)
         case .noSession:
             // No token is involved, so run what the path points at now: after `brew upgrade gh`
             // the pinned Cellar folder is gone until the next networked call repins.
@@ -248,7 +282,7 @@ enum SecretCLI {
         let capability = Capability.make()
         let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt)
         if !open {
-            if noPrompt { throw CLIError("\(id) is locked; run `keyling unlock \(id)`") }
+            if noPrompt { throw lockedInBackground(id) }
             if !lazyUnlock {
                 _ = try unlock(id, record: record, policy: policy, action: summary(policy, args)) {
                     Agent.isOpen(id, digest: record.digest)
@@ -260,20 +294,17 @@ enum SecretCLI {
     }
 
     private static func execWithEnv(_ id: String, record: SecretRecord, policy: SecretPolicy, args: [String]) throws {
-        guard pinHolds(policy) else {
-            throw CLIError("\(policy.requestedPath) changed since it was approved (an update, or tampering). "
-                + "If you updated it, run `keyling repin \(id)` in a terminal yourself.")
-        }
+        guard pinHolds(policy) else { throw changed(policy.requestedPath, id: id) }
         let reminder = try Expiry.check(record, id: id)
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
         let action = summary(policy, args)
         var value = Agent.cached(id, digest: record.digest, background: noPrompt)
         if value == nil {
-            if noPrompt { throw CLIError("\(id) is locked; run `keyling unlock \(id)`") }
+            if noPrompt { throw lockedInBackground(id) }
             value = try unlock(id, record: record, policy: policy, action: action) { false }
                 ?? Agent.cached(id, digest: record.digest)
         }
-        guard let value else { throw CLIError("\(id) is locked") }
+        guard let value else { throw CLIError("\(id) is locked: the window closed right after Touch ID", kind: .retryLater(seconds: nil)) }
         UsageLog.write(id: id, action: action)
         replace(with: policy.binary, args: args, env: ExecEnv.plain(ProcessInfo.processInfo.environment, envVar: policy.envVar, value: value))
     }
@@ -286,7 +317,19 @@ enum SecretCLI {
         exit(1)
     }
 
-    private static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
+    static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: lazyUnlockPath) }
+
+    /// KEYLING_NO_PROMPT and the window is closed. Keeps "is locked": scripts look for it.
+    private static func lockedInBackground(_ id: String) -> CLIError {
+        CLIError("\(id) is locked and this call may not ask (KEYLING_NO_PROMPT). The user unlocks it with "
+            + "`keyling unlock \(id)` or in the Keyling app.", kind: .needsUser)
+    }
+
+    /// The pinned program is no longer the approved one. Only the user may trust the new one.
+    private static func changed(_ path: String, id: String) -> CLIError {
+        CLIError("\(path) changed since it was approved (an update, or tampering). Only the user can trust it again, "
+            + "with `keyling repin \(id)` in their own terminal.", kind: .needsUser)
+    }
 
     private static func summary(_ policy: SecretPolicy, _ args: [String]) -> String {
         PromptText.clean(([URL(fileURLWithPath: policy.binary).lastPathComponent] + args.prefix(2)).joined(separator: " "), cap: 60)
@@ -315,9 +358,12 @@ enum SecretCLI {
         // Checked first, so even a background caller never hears "run repin" about a swap.
         guard BrewReceipt.isUpgrade(from: before.binary, to: now) else {
             throw CLIError("\(before.requestedPath) now runs \(now), which is not a Homebrew upgrade of \(before.binary). "
-                + "Check it before you run `keyling repin \(id)` in a terminal yourself.")
+                + "The user has to check it before trusting it with `keyling repin \(id)` in their own terminal.", kind: .needsUser)
         }
-        if noPrompt { throw CLIError("\(id) changed, run `keyling repin \(id)`") }
+        if noPrompt {
+            throw CLIError("\(id) was updated and this call may not ask (KEYLING_NO_PROMPT). The user trusts the new version "
+                + "with `keyling repin \(id)`.", kind: .needsUser)
+        }
         _ = try repinAndUnlock(id, program: nil, automatic: true)
         let record = try Secrets.load(id)
         return (record, try record.decodedPolicy())
@@ -338,7 +384,7 @@ enum SecretCLI {
         let satisfied = { automatic && repinDone(id) != nil }
         do { try admitPrompt(id, satisfied: satisfied) } catch is AlreadyOpen {
             if let policy = repinDone(id) { return policy }
-            throw CLIError("\(id): another caller's repin did not finish; try again")
+            throw CLIError("\(id): another caller's repin did not finish", kind: .retryLater(seconds: Int(PromptBroker.spacing)))
         }
         if satisfied(), let policy = repinDone(id) {
             Agent.promptEnd(id, approved: true)
@@ -364,7 +410,7 @@ enum SecretCLI {
     private static func unlockCommand(_ id: String) throws {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
-        guard pinHolds(policy) else { throw CLIError("\(policy.requestedPath) changed; run `keyling repin \(id)`") }
+        guard pinHolds(policy) else { throw changed(policy.requestedPath, id: id) }
         if let reminder = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("keyling: \(reminder)\n".utf8)) }
         _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
         print("ok: \(id) is unlocked for \(policy.windowSeconds / 60) idle min")
@@ -386,10 +432,12 @@ enum SecretCLI {
                 }
                 usleep(UInt32(min(max(until.timeIntervalSinceNow, 0.05), 0.25) * 1_000_000))
             case .refuse(let message):
-                throw CLIError("\(id): \(message). Run `keyling unlock \(id)` later.")
+                // The broker's cooldown after repeated denials ("not asking again for 30 s").
+                let seconds = ExitKind.seconds(in: message)
+                throw CLIError("\(id): \(message)", kind: seconds == nil ? .needsUser : .retryLater(seconds: seconds))
             }
         }
-        throw CLIError("\(id): timed out waiting for another Touch ID prompt")
+        throw CLIError("\(id): another Touch ID prompt is still open", kind: .retryLater(seconds: Int(PromptBroker.spacing)))
     }
 
     private struct AlreadyOpen: Error {}
@@ -419,7 +467,8 @@ enum SecretCLI {
             value = try Secrets.open(record, reason: reason)
         } catch {
             Agent.promptEnd(id, approved: false)
-            throw error
+            // Denied, timed out, or the fingerprints changed: each is the user's to resolve.
+            throw (error as? CLIError)?.kind == nil ? CLIError(String(describing: error), kind: .needsUser) : error
         }
         do {
             try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers.label)")
@@ -433,7 +482,7 @@ enum SecretCLI {
     // MARK: Input
 
     private static func minutes(_ s: String) throws -> Int {
-        guard let m = Int(s), (0...24 * 60).contains(m) else { throw CLIError("minutes must be 0…1440") }
+        guard let m = Int(s), (0...24 * 60).contains(m) else { throw CLIError("minutes must be 0…1440", kind: .usage) }
         return m
     }
 
@@ -441,22 +490,22 @@ enum SecretCLI {
     private static func profileOptions(_ args: ArgList) throws -> ProfileOptions? {
         guard let name = args.options["profile"] else {
             let extra = ["upstream", "environment", "tier", "port", "origin-port", "projects"].filter { args.options[$0] != nil }
-            if let first = extra.first { throw CLIError("--\(first) needs --profile") }
+            if let first = extra.first { throw CLIError("--\(first) needs --profile", kind: .usage) }
             return nil
         }
         func number(_ key: String) throws -> Int? {
             try args.options[key].map { text in
-                guard let n = Int(text) else { throw CLIError("--\(key) must be a number") }
+                guard let n = Int(text) else { throw CLIError("--\(key) must be a number", kind: .usage) }
                 return n
             }
         }
         let tier = try args.options["tier"].map { text in
-            guard let t = Tier(rawValue: text.uppercased()) else { throw CLIError("--tier must be A, B or C") }
+            guard let t = Tier(rawValue: text.uppercased()) else { throw CLIError("--tier must be A, B or C", kind: .usage) }
             return t
         }
         let projects = try args.options["projects"].map { text in
             try text.split(separator: ",").map { part in
-                guard let n = Int(part.trimmingCharacters(in: .whitespaces)), n > 0 else { throw CLIError("--projects is a comma-separated list of project numbers") }
+                guard let n = Int(part.trimmingCharacters(in: .whitespaces)), n > 0 else { throw CLIError("--projects is a comma-separated list of project numbers", kind: .usage) }
                 return n
             }
         }
@@ -469,7 +518,7 @@ enum SecretCLI {
         if isatty(0) == 1 {
             var buffer = [CChar](repeating: 0, count: 8192)
             guard readpassphrase(prompt, &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil else {
-                throw CLIError("no token entered")
+                throw CLIError("no token entered", kind: .usage)
             }
             value = String(cString: buffer)
             buffer.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
@@ -477,7 +526,7 @@ enum SecretCLI {
             value = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
         }
         value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { throw CLIError("no token on stdin") }
+        guard !value.isEmpty else { throw CLIError("no token on stdin", kind: .usage) }
         return value
     }
 }
@@ -537,12 +586,17 @@ private struct ArgList {
     var positional: [String] = []
     var options: [String: String] = [:]
 
-    init(_ raw: [String]) throws {
+    /// A misspelled option must fail: `repin gh --exce /path` would otherwise repin the default path.
+    init(_ raw: [String], allowed: Set<String>) throws {
         var it = raw.makeIterator()
         while let arg = it.next() {
             if arg.hasPrefix("--") {
+                let name = String(arg.dropFirst(2))
+                guard allowed.contains(name) else {
+                    throw CLIError("unknown option \(arg)" + (allowed.isEmpty ? "" : " (known: " + allowed.sorted().map { "--" + $0 }.joined(separator: ", ") + ")"))
+                }
                 guard let value = it.next() else { throw CLIError("missing value for \(arg)") }
-                options[String(arg.dropFirst(2))] = value
+                options[name] = value
             } else {
                 positional.append(arg)
             }

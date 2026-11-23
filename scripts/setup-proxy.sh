@@ -47,6 +47,6 @@ echo "       for those. Check once that a windowless agent can show the prompt:"
 echo "         keyling check-touch-id"
 echo "       If no Touch ID prompt appears, those writes fail (everything else still works); tell Claude."
 echo "       If it appears, you can also let the agent unlock on the first request (fewer prompts):"
-echo "         touch \"$HOME/Library/Application Support/DevLogin/lazy-unlock\""
+echo "         keyling config lazy-unlock on"
 echo
 "$KEYLING" secret list
