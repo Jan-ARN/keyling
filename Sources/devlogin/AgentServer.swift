@@ -100,6 +100,16 @@ enum AgentServer {
         return (id, record, try record.decodedPolicy())
     }
 
+    /// For `status` only, which the CLI polls 4 times a second while Touch ID is up: served from
+    /// the record cache, so a poll reads attributes and never the bytes. It only reports whether
+    /// a window is open; every op that hands out a value or opens a window uses record().
+    private static func cachedDigest(_ request: Agent.Request) throws -> (String, String) {
+        guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
+        let record = try Secrets.cachedLoad(id)
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again") }
+        return (id, digest)
+    }
+
     /// No app name: macOS shows it already, in the dialog's title.
     static func checkReason(by who: String?) -> String {
         PromptText.touchID("test Touch ID from the background helper", by: who, context: "unlocks nothing")
@@ -125,11 +135,13 @@ enum AgentServer {
             guard let value = request.value else { throw CLIError("bad put") }
             windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue,
                          opener: Callers.describe(pid: peer.pid).group)
+            // No banner after a Touch ID Jan just gave; one when nothing asked (tier C, no prompt pending).
+            let prompted = policy.tierValue != .c && broker.isBusy
             broker.end(id, approved: true)
-            AgentNotify.post("\(id) unlocked", body: request.note ?? "")
+            if !prompted { AgentNotify.post("\(id) unlocked", body: request.note ?? "") }
         case "status":
-            let (id, record, _) = try record(request)
-            response.windowOpen = windows.isOpen(.init(id: id, digest: record.digest))
+            let (id, digest) = try cachedDigest(request)
+            response.windowOpen = windows.isOpen(.init(id: id, digest: digest))
         case "session-open":
             (response.windowOpen, response.port) = try openSession(request, peer: peer)
         case "prompt-begin":

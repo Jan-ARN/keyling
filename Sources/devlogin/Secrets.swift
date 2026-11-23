@@ -190,7 +190,10 @@ enum Secrets {
     /// Kept on purpose after the rename to Keyling: the keychain service of every stored secret.
     static let service = "dev-login-secret"
     /// Swapped for a file store in the DEBUG harness and a memory store in tests.
-    static var store: RecordStore = DebugSeams.harness ? FileRecordStore() : KeychainRecordStore()
+    static var store: RecordStore = DebugSeams.harness ? FileRecordStore() : KeychainRecordStore() {
+        didSet { cache.clear() }
+    }
+    static let cache = RecordCache()
 
     // MARK: Sealing
 
@@ -274,16 +277,77 @@ enum Secrets {
 
     static func ids() throws -> [String] { try store.ids() }
 
+    /// Always reads the record's bytes. Use it wherever the record decides something: opening a
+    /// session, unsealing, changing or removing it.
     static func load(_ id: String) throws -> SecretRecord {
-        guard let data = try store.data(id) else { throw CLIError("no secret '\(id)' (run `keyling secret list`)") }
+        guard let data = try store.data(id) else { throw missing(id) }
         return try JSONDecoder().decode(SecretRecord.self, from: data)
     }
 
+    /// For display and status polls only: reads attributes, and the bytes only of records that
+    /// are new or changed since the last call. Reading bytes is what can make macOS ask for the
+    /// keychain password, so a refresh loop must not do it every tick.
+    static func cachedAll() throws -> [(id: String, record: SecretRecord)] {
+        try cache.all(store: store) { id in try load(id) }
+    }
+
+    /// One record, same rules; reads no other record's bytes (an old record of another secret
+    /// could otherwise raise a dialog from the agent's status poll).
+    static func cachedLoad(_ id: String) throws -> SecretRecord {
+        guard let record = try cache.one(id, store: store, load: { try load($0) }) else { throw missing(id) }
+        return record
+    }
+
+    private static func missing(_ id: String) -> CLIError { CLIError("no secret '\(id)' (run `keyling secret list`)") }
+
     static func save(_ record: SecretRecord, id: String) throws {
+        defer { cache.forget(id) }
         try store.save(JSONEncoder().encode(record), id: id)
     }
 
-    static func delete(_ id: String) throws { try store.delete(id) }
+    static func delete(_ id: String) throws {
+        defer { cache.forget(id) }
+        try store.delete(id)
+    }
+}
+
+/// Decoded records keyed by (id, stamp). Shared by the app's refresh and the agent's socket
+/// threads, so every access holds the lock. A record whose bytes can't be read or decoded is
+/// left out of the cache and its error is thrown, so the next call tries again.
+final class RecordCache {
+    private let lock = NSLock()
+    private var entries: [String: (stamp: RecordStamp, record: SecretRecord)] = [:]
+
+    func all(store: RecordStore, load: (String) throws -> SecretRecord) throws -> [(id: String, record: SecretRecord)] {
+        let stamps = try store.stamps()
+        let known = lock.withLock { entries }
+        var fresh: [String: (stamp: RecordStamp, record: SecretRecord)] = [:]
+        for (id, stamp) in stamps {
+            if let hit = known[id], hit.stamp == stamp {
+                fresh[id] = hit
+            } else {
+                fresh[id] = (stamp, try load(id))
+            }
+        }
+        // Ids that disappeared are dropped by replacing the whole table.
+        lock.withLock { entries = fresh }
+        return fresh.keys.sorted().map { ($0, fresh[$0]!.record) }
+    }
+
+    func one(_ id: String, store: RecordStore, load: (String) throws -> SecretRecord) throws -> SecretRecord? {
+        guard let stamp = try store.stamps()[id] else {
+            forget(id)
+            return nil
+        }
+        if let hit = lock.withLock({ entries[id] }), hit.stamp == stamp { return hit.record }
+        let record = try load(id)
+        lock.withLock { entries[id] = (stamp, record) }
+        return record
+    }
+
+    func forget(_ id: String) { lock.withLock { entries[id] = nil } }
+    func clear() { lock.withLock { entries.removeAll() } }
+    var count: Int { lock.withLock { entries.count } }
 }
 
 /// Confirms Jan is present: Touch ID for changes, and for opening a record. Injected so tests
@@ -334,10 +398,10 @@ enum SecretOps {
         var unlockedUntil: Date? = nil
     }
 
+    /// For display: served from the record cache (see Secrets.cachedAll).
     static func all() throws -> [Info] {
         let open = Agent.unlockedWindows()
-        return try Secrets.ids().map { id in
-            let record = try Secrets.load(id)
+        return try Secrets.cachedAll().map { id, record in
             return Info(id: id, policy: try record.decodedPolicy(), expires: record.effectiveExpiry,
                         renewURL: record.effectiveRenewURL, unlocked: open[id] != nil, unlockedUntil: open[id] ?? nil)
         }
