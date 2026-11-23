@@ -41,7 +41,7 @@ iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 cp Info.plist "$APP/Contents/"
 # Hardened runtime: blocks DYLD_INSERT_LIBRARIES and unsigned code from being loaded into the app,
 # which holds keychain access and the Accessibility permission.
-step "Signing… (asks for the signing keychain password)"
+step "Signing… (asks to unlock the signing keychain, then to use the key: choose Always Allow there)"
 codesign --force --options runtime --sign "$IDENTITY" --identifier "$BUNDLE_ID" "$APP" >>"$LOG" 2>&1 || fail "Signing failed (wrong password, or the prompt was cancelled)"
 printf '\033[1A\033[2K'; step "✓ Signed"
 
