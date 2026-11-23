@@ -173,7 +173,7 @@ on every call.
     caps, and extra context (the gh command, the old gh in a repin) is cut first. Claude Code is named by its code signature, not by its process name. Other
     callers are shown by name only when Apple or an Apple-issued developer identity signed them;
     anything else reads `“name” (unverified)`.
-- `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
+- `KEYLING_NO_PROMPT=1` or `DEVLOGIN_NO_PROMPT=1` (background jobs) never prompts. A locked call fails fast with
   `… is locked; run keyling unlock gh`.
 - `gh --version`, `help`, `completion` and `-h` run with no session and never prompt.
 - Step-up prompts are always raised by the agent, so merge, dispatch and release writes depend on
@@ -224,7 +224,7 @@ shadow a record.
     adb (`--device host:port`) is refused. The running adb must be signed by Google (Developer
     ID, team EQHXZ8M8AV), checked by pid before it gets the password, so a swapped adb file
     gets nothing.
-  - Web fill types only into a Firefox signed by Mozilla, only on the login's server, and checks
+  - Web fill types only into a Firefox signed by Mozilla, only on one of the login's servers (or a subdomain), and checks
     focus, field and host again right before typing.
   - The iOS pasteboard is cleared after 30 s.
 - **Posing as the agent.** agent.sock accepts only this exact build: Jan's signature *and* the
@@ -297,17 +297,44 @@ menu bar menu says so.
   check (unsigned, ad-hoc, development certificate), Keyling opens its windows with the
   Accessibility API. A password field (`AXSecureTextField`) in one of them raises an alert.
   The same scan reads the arguments of every new process. It flags `osascript` with
-  `hidden answer`, or `display dialog` together with "password", before the dialog appears.
+  `hidden answer`, or `display dialog` together with "password", before the dialog appears,
+  and `dscl … -authonly`, which stealers use to test the password typed into their dialog.
 - **Keychain grabbing.** It flags `security find-generic-password` or `find-internet-password`
-  with `-w` or `-g`, and `dump-keychain`, `export` and `unlock-keychain`, when node, python,
-  ruby, perl, osascript, curl or Claude Code is among its parents. When Jan types the command in
-  a terminal, it is logged as info only. Keyling's own calls are ignored.
+  with `-w` or `-g`, and `dump-keychain`, `export`, `unlock-keychain`, the partition-list verbs,
+  `security -i` (its commands are read from stdin), and adding or deleting a browser's
+  "… Safe Storage" key, unless Jan typed it in a terminal (then it is logged as info only).
+  The same check flags a copy tool (`cp`, `ditto`, `zip`, `curl`, …) whose arguments name a
+  keychain file, and `gh auth token` run outside the wrapper.
+  "Typed" means every shell between the command and the terminal app is one somebody types
+  into: no `-c` command string (an editor task, `bash -c "$(curl …)"`), no pipe on stdin
+  (`curl … | bash`, the ClickFix paste), no script from a temporary folder or Downloads.
+  Editor terminals count by name: the plain helper of VS Code, VSCodium, Cursor and Windsurf,
+  never the `(Plugin)` extension host. That covers script runners (node, python, ruby,
+  perl, osascript, curl, Claude Code) and also compiled programs, background jobs and an
+  editor's extension host (`Code Helper (Plugin)`, which is not a terminal). Keyling's own calls
+  are ignored.
 - **New autostart entries.** FSEvents watches `~/Library/LaunchAgents`, `/Library/LaunchAgents`
   and `/Library/LaunchDaemons`. Shell startup files (`.zshrc`, `.zprofile`, `.zshenv`,
   `.bash_profile`, `.profile` and similar) are compared every 10 s. The crontab is compared
   every 5 min. Alerts name the program a plist starts, or the lines that were added. The
   baseline (`watch-baseline.json`) keeps only hashes of startup-file lines, never their text.
   The first run records it silently.
+- **Dev-tool hooks** (`WatchDevHooks.swift`), where the 2026 npm worms persist: Claude Code's
+  hooks, status line, helper commands, `env` names, plugins and marketplaces in
+  `~/.claude/settings*.json`; MCP servers in `~/.claude.json`; `folderOpen` tasks in the editors'
+  user `tasks.json`; installed extensions (folder names) for VSCodium, VS Code, Cursor and
+  Windsurf; `~/.gitconfig`; only the command-running lines of `~/.ssh/config` (ProxyCommand,
+  LocalCommand, KnownHostsCommand, Match, Include); new keys in `~/.ssh/authorized_keys` (by
+  hash); and MCP servers in `~/.cursor/mcp.json` and `~/.gemini/settings.json`. The same per-repo
+  files (`.claude/settings*.json`, `.mcp.json`, `.vscode/tasks.json`, `.cursor/mcp.json`,
+  `.gemini/settings.json`) are checked every 5 min, since a pulled branch can bring a hook, in
+  each folder directly under `~/workspace` and in its `.claude/worktrees/*`; nested repos are
+  not scanned. The worms' loader file names (`.claude/setup.mjs`, `.claude/router_runtime.js`,
+  `.vscode/setup.mjs`, `.github/setup.js`) alert when they appear there. A LaunchAgent named
+  like the worms' token monitor says so and warns to remove it before revoking a GitHub token:
+  it wipes the home folder when the token stops working. Only lines that can start something are compared, so routine
+  edits (theme, Claude Code's counters in `.claude.json`) stay quiet. Home files are checked by
+  stat every 10 s.
 - **Safety switches.** At launch and every 10 min Keyling reads SIP, Gatekeeper, FileVault and
   Developer Mode, by absolute path with no shell. It alerts when one moves to the unsafe side
   (Developer Mode turned on counts). The firewall and XProtect updates are shown for
@@ -315,7 +342,8 @@ menu bar menu says so.
 - **Secret scanners.** It flags trufflehog, gitleaks, detect-secrets, ggshield, noseyparker and
   kingfisher, by process name, path or script name, and says when one runs from a temporary
   folder. It also flags a recursive `grep`, `find` or `rg` that looks for `ghp_`,
-  `github_pat_`, `AKIA`, `npm_` or `xox` and was started by node or python.
+  `github_pat_`, `AKIA`, `npm_` or `xox` and was started by node or python, by Claude Code aimed
+  at the home folder's key places, or by anything other than Jan in a terminal.
 
 - **Browser cookie theft.** The same process scan flags a program whose arguments name a
   browser's cookie or saved-password store: `Cookies` or `Login Data` under
@@ -344,7 +372,8 @@ menu bar menu says so.
 arguments, service names or file hash. That file is data and can be edited. It starts with one
 entry: my-bot, a node script under `~/workspace/my-bot`, may read its own `my-bot-posthog`
 and `my-bot-discord-*` items. The event log keeps the last 500 events in `watch-events.json`
-(0600). Arguments and added lines are redacted for token prefixes and `*TOKEN*=`-style values.
+(0600). Arguments and added lines are redacted for token prefixes and `*TOKEN*=`-style values,
+and the password after `security … -p/-k/-P` and in `dscl -authonly` is never stored.
 
 **Limits.**
 
@@ -358,6 +387,76 @@ and `my-bot-discord-*` items. The event log keeps the last 500 events in `watch-
   Keychain API directly instead of `security`, draw a convincing window from a signed app, or
   kill Keyling (it runs as Jan). Watch catches the common off-the-shelf stealers and worms, not a
   targeted attack.
+
+## Keychain reads and prompts
+
+- Every keychain call first checks whether the login keychain is locked (a check that never
+  prompts) and fails with a plain message instead of letting macOS ask. The app shows a banner
+  with an Unlock button; that button is the only place Keyling opens the unlock dialog.
+- The app's refresh and the agent's `status` read item names and modification stamps only, and
+  serve sealed records from an in-process cache keyed by that stamp. Anything that hands out a
+  value, opens a window or changes a record re-reads the keychain.
+- A login saved by a build signed with another certificate cannot be edited or deleted by this
+  build (macOS answers -25244) and prompts twice per read. After one successful read Keyling
+  saves a copy it owns under the service `keyling-login` and uses that from then on. A copy is
+  only trusted when its partition list names Keyling's team. Deleting such a login hides the old
+  item (marker under `keyling-login-hidden`) and tells the user to remove "dev-login / <id>" in
+  Keychain Access; until then the old item still holds the old password. A planted marker can
+  hide a login, nothing more. Sealed secret records do not get this treatment.
+
+## Fill
+
+- Web fill compares the page's whole origin with each stored server. A named port or scheme must
+  match. A server without a scheme matches only https, except localhost, 127.0.0.1, [::1] and
+  *.localhost. Subdomains count only for real domains.
+- One fill runs at a time. A caller that stops waiting leaves a note, and the helper then types
+  nothing. While typing, the focus is checked every 8 characters and typing stops if it moved.
+- `--device` for web accepts only a Firefox started by WebDriver.
+- An iOS password leaves the pasteboard after 120 s, or at once if the fill fails. The Simulator
+  still syncs its pasteboard to the Mac during that time.
+- Android types into exactly one ready device and refuses when the lock screen or notification
+  shade is in front. Each fill is logged after it ends, with its outcome.
+
+## CLI contract
+
+Exit 64 for usage errors, 69 when only the user can act (do not retry), 75 for temporary
+conditions ("Try again in N s"), 77 for policy refusals (never retry), 1 otherwise. `keyling
+doctor` checks the setup without prompting or reading keychain data; `keyling status` is its
+short form. Lazy unlock is set with `keyling config lazy-unlock on|off`.
+
+## Watch: quiet for routine use, installers and Homebrew
+
+**Cut down on 16 Nov 2026.** Two weeks of events held about 130 alerts and no attack; Jan was about
+to stop reading them. Watch now alerts only where a false alarm is unlikely:
+
+- **Keychain:** a named read alerts only for a browser's "Safe Storage" key, the GitHub and Claude Code
+  logins, Keyling's own items and my-bot's keys. A tool reading its own item by name (wrangler) is
+  quiet. Dumping, exporting, unlocking and partition-list changes always alert.
+- **Keychain files:** only a copy tool naming one of the user's keychain files. A path passed to
+  `security`, and the System keychain (certificates only), are quiet.
+- **Installers:** only a download that is run (piped to a shell or interpreter, `bash -c "$(curl …)"`,
+  `eval`, `source`, `bash <(…)`). `x=$(curl …)` and `curl … | while read` are quiet.
+- **Off in Jan's settings:** "New apps using an unlock", "Keys saved in plain text", "Secret scanners".
+  Accepted gap: a worm running trufflehog, and a foreign script reading some other tool's named item,
+  no longer alert.
+
+- Verified Claude Code, or a terminal, using an open unlock through plain shells is logged
+  without a banner; anything with a script runner in between still gets one. "<id> unlocked" is
+  only announced when no Touch ID prompt preceded it. Unlock notices are silent.
+- Findings that arrive together make one banner, led by the worst. Banners can be paused for an
+  hour or until tomorrow; fake password windows, keychain or cookie grabs, worm loaders and
+  Homebrew tampering still show.
+- A worktree's hook file that matches the repo's own raises nothing. Editor extensions are keyed
+  by publisher.name: an update of a known extension is info only, which is also what a
+  compromised update looks like.
+- Watch alerts when an installer is piped from a host other than Homebrew's own (and says so when
+  the host only looks like brew.sh), on new taps and `brew trust` entries, on tools in Homebrew's
+  bin folder that stop pointing into the Cellar, and on changes to brew.env. It notes once when
+  brew.env lacks `HOMEBREW_CASK_OPTS=--require-sha` or `HOMEBREW_NO_INSTALL_UPGRADE=1`, or sets
+  `HOMEBREW_NO_REQUIRE_TAP_TRUST`.
+- Not caught: `curl … | sudo bash`, an installer whose `curl` ended between two scans, and a plain
+  file replaced by another plain file in Homebrew's bin folder (including `brew` itself). Watch
+  cannot stop an installer before it runs.
 
 ## Testing
 
