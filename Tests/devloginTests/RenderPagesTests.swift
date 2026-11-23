@@ -33,6 +33,8 @@ final class RenderPagesTests: XCTestCase {
         _ = NSApplication.shared
         let store = Store(preview: Self.accounts, secrets: Self.secrets)
         WatchCenter.shared.preview(Self.snapshot)
+        AndroidReleaseModel.shared.preview(checkouts: ReleaseFixtures.checkouts, history: ReleaseFixtures.history,
+                                           present: ReleaseFixtures.present)
         let alert = Self.snapshot.events[0].id
 
         let pages: [(String, AnyView, Bool)] = [
@@ -46,6 +48,7 @@ final class RenderPagesTests: XCTestCase {
             ("new-secret", AnyView(ContentView(selection: nil, creatingSecret: true)), true),
             ("new-login", AnyView(ContentView(selection: nil, creating: true)), true),
             ("help", AnyView(ContentView(selection: nil, help: true)), true),
+            ("tool-android-release", AnyView(ContentView(selection: Tool.androidRelease.tag)), true),
         ]
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
         for (name, view, tall) in pages where only == nil || name == only {
@@ -56,6 +59,8 @@ final class RenderPagesTests: XCTestCase {
             try render(Self.security(tab: tab), store: store, name: "security-\(Self.slug(tab.rawValue))", tall: true, dir: dir)
         }
         try render(Self.security(tab: .alerts, selected: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
+        // A finished, signed and checked build (the shared model above shows the idle page).
+        try render(Self.tool(ReleaseFixtures.finished()), store: store, name: "tool-android-release-signed", tall: true, dir: dir)
         // A sidebar dragged wide leaves less room than the minimum window: the hero stacks its Lock button.
         let hero = VStack(spacing: 16) {
             SecretHero(secret: Self.secrets[0]) {}
@@ -72,6 +77,16 @@ final class RenderPagesTests: XCTestCase {
             List { Text("Sidebar") }.navigationSplitViewColumnWidth(min: 240, ideal: 270)
         } detail: {
             SecurityView(toast: { _ in }, tab: tab, selected: selected).background { Backdrop(tint: nil) }
+        }
+        .toolbar(removing: .title))
+    }
+
+    /// A tool page in the real window, on a model of its own.
+    private static func tool(_ model: AndroidReleaseModel) -> AnyView {
+        AnyView(NavigationSplitView {
+            List { Text("Sidebar") }.navigationSplitViewColumnWidth(min: 240, ideal: 270)
+        } detail: {
+            AndroidReleaseView(model: model, toast: { _ in }).background { Backdrop(tint: nil) }
         }
         .toolbar(removing: .title))
     }
@@ -192,6 +207,7 @@ final class RenderPagesTests: XCTestCase {
         var owner = AccountMeta()
         owner.email = "dev-owner@example.com"
         owner.role = "owner"
+        owner.servers = ["dev-owner.example.com", "api.example.dev"]
         owner.agentAllowed = true
         var prod = AccountMeta()
         prod.email = "support-readonly@example.com"

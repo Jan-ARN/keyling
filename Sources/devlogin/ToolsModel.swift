@@ -1,0 +1,101 @@
+import SwiftUI
+
+/// The Tools section of the sidebar: small jobs Keyling runs for Jan. A plain list; a second tool
+/// is one more case here and one more page in `ToolPage`.
+enum Tool: String, CaseIterable, Identifiable {
+    case androidRelease = "android-release"
+
+    var id: String { rawValue }
+    /// The sidebar selection tag, like "secret:<id>" for secrets.
+    var tag: String { "tool:\(rawValue)" }
+
+    init?(tag: String?) {
+        guard let tag, tag.hasPrefix("tool:") else { return nil }
+        self.init(rawValue: String(tag.dropFirst("tool:".count)))
+    }
+
+    var title: String {
+        switch self {
+        case .androidRelease: "Android release"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .androidRelease: "shippingbox.fill"
+        }
+    }
+}
+
+/// A tool's symbol on an amber tile, as Watch's shield sits on its tile.
+struct ToolTile: View {
+    let symbol: String
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(Theme.accent.opacity(0.16))
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.45))
+                .foregroundStyle(Theme.accent)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct ToolRow: View {
+    let tool: Tool
+    @ObservedObject var release = AndroidReleaseModel.shared
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ToolTile(symbol: tool.symbol, size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tool.title).fontWeight(.medium).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if running {
+                Circle()
+                    .fill(Theme.accent)
+                    .frame(width: 8, height: 8)
+                    .phaseAnimator([1.0, 0.35]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.8) }
+                    .help("Building")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var running: Bool {
+        switch tool {
+        case .androidRelease: release.isRunning
+        }
+    }
+
+    private var subtitle: String {
+        switch tool {
+        case .androidRelease:
+            if release.isRunning { return release.phase?.title ?? "Starting…" }
+            guard let last = release.history.first else { return "Build and sign my-app" }
+            switch last.outcome {
+            case .signed: return last.passed ? "\(last.version.name ?? "?") signed" : "\(last.version.name ?? "?"): a check failed"
+            case .failed: return "Last build failed"
+            case .cancelled: return "Last build cancelled"
+            }
+        }
+    }
+}
+
+/// The detail page for a tool.
+struct ToolPage: View {
+    let tool: Tool
+    var release = AndroidReleaseModel.shared
+    let toast: (String) -> Void
+
+    var body: some View {
+        switch tool {
+        case .androidRelease: AndroidReleaseView(model: release, toast: toast)
+        }
+    }
+}

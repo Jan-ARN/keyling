@@ -21,6 +21,9 @@ final class Store: ObservableObject {
     @Published var accounts: [Account] = []
     @Published var secrets: [SecretOps.Info] = []
     @Published var error: String?
+    /// The login keychain is locked: nothing can be read until the user unlocks it.
+    @Published var keychainLocked = false
+    private var loadedOnce = false
     /// Render tests hold fixed data: reload never reads the keychain.
     private var frozen = false
 
@@ -37,16 +40,35 @@ final class Store: ObservableObject {
 
     func reload() {
         guard !frozen else { return }
+        // Runs every few seconds: it must neither make macOS ask for the keychain password nor
+        // raise an alert each time. A locked keychain shows as a banner with an Unlock button.
+        let locked = LoginKeychain.isLocked
+        if locked != keychainLocked { keychainLocked = locked }
+        guard !locked else { return }
         do {
-            accounts = try Keychain.list()
-            // Refreshed every few seconds; a failed read must not raise an alert each time.
-            if let latest = try? SecretOps.all(), latest != secrets { secrets = latest }
-        } catch { self.error = "\(error)" }
+            let latest = try Keychain.list()
+            if latest != accounts { accounts = latest }
+            loadedOnce = true
+        } catch {
+            if !loadedOnce { loadedOnce = true; self.error = "\(error)" }
+        }
+        if let latest = try? SecretOps.all(), latest != secrets { secrets = latest }
+    }
+
+    /// The one keychain dialog Keyling opens on purpose: the user pressed Unlock.
+    func unlockKeychain() {
+        LoginKeychain.unlockAskingUser()
+        reload()
     }
 
     func perform(_ action: () throws -> Void) -> Bool {
         do {
             try action()
+            reload()
+            return true
+        } catch let error as KeychainError where error.removedFromKeyling {
+            // The login is gone from Keyling; the message only says what to clean up by hand.
+            self.error = "\(error)"
             reload()
             return true
         } catch {
@@ -135,6 +157,20 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: toast)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if store.keychainLocked {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.fill")
+                    Text("Your login keychain is locked, so Keyling can't read logins or secrets.")
+                    Spacer()
+                    Button("Unlock…") { store.unlockKeychain() }
+                }
+                .font(.callout)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.yellow.opacity(0.25))
+            }
+        }
         .alert("Keychain error", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: {
@@ -171,6 +207,15 @@ struct ContentView: View {
                     }
                 } header: {
                     SidebarHeader(title: "Secrets", count: store.secrets.count)
+                }
+            }
+            if search.isEmpty {
+                Section {
+                    ForEach(Tool.allCases) { tool in
+                        ToolRow(tool: tool).tag(tool.tag)
+                    }
+                } header: {
+                    SidebarHeader(title: "Tools", count: Tool.allCases.count)
                 }
             }
         }
@@ -239,6 +284,10 @@ struct ContentView: View {
         } else if selection == Self.security {
             SecurityView(toast: showToast)
                 .id(Self.security)
+                .transition(.opacity)
+        } else if let tool = Tool(tag: selection) {
+            ToolPage(tool: tool, toast: showToast)
+                .id(tool.tag)
                 .transition(.opacity)
         } else if creatingSecret {
             NewSecretView(toast: showToast) { id in
