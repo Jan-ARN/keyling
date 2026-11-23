@@ -24,6 +24,12 @@ protocol WatchProcessSource {
     func isClaudeCode(_ pid: Int32) -> Bool
     /// A browser, by its code signature (team, or Apple's Safari and WebKit identifiers).
     func isBrowser(_ pid: Int32) -> Bool
+    /// File descriptor 0 is a pipe: a shell fed by `curl … |`.
+    func stdinIsPipe(_ pid: Int32) -> Bool
+}
+
+extension WatchProcessSource {
+    func stdinIsPipe(_ pid: Int32) -> Bool { false }
 }
 
 /// The kernel: sysctl KERN_PROC_ALL for the table (one call for every process), KERN_PROCARGS2 for
@@ -70,6 +76,17 @@ struct SystemProcessSource: WatchProcessSource {
     }
 
     func signer(_ pid: Int32) -> WatchSigner { WatchSignature.of(pid: pid) }
+
+    /// False when the list can't be read (a root shell under sudo, or the process is gone).
+    func stdinIsPipe(_ pid: Int32) -> Bool {
+        let stride = Int32(MemoryLayout<proc_fdinfo>.stride)
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return false }
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed / stride) + 8)
+        let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count) * stride)
+        guard got > 0 else { return false }
+        return fds.prefix(Int(got / stride)).contains { $0.proc_fd == 0 && $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }
+    }
 
     func isKeyling(_ pid: Int32, path: String) -> Bool {
         guard path == WatchSignature.ownPath else { return false }
@@ -162,6 +179,8 @@ final class WatchProcessScanner {
         var path: String
         var arguments: [String]
         var isRunner = false
+        /// Claude Code's signature, checked while the process was alive (see `isClaudeCode(_:)`).
+        var claudeCode: Bool? = nil
     }
 
     struct Finding {
@@ -172,6 +191,7 @@ final class WatchProcessScanner {
         var process: WatchProcess
         var subject: WatchSubject
         var suggested: WatchRule?
+        var critical = false
     }
 
     private let source: WatchProcessSource
@@ -207,7 +227,13 @@ final class WatchProcessScanner {
             var k = Known(entry: e, path: source.path(e.pid) ?? e.comm, arguments: source.arguments(e.pid) ?? [e.comm])
             let name = WatchRules.base(k.path)
             // `claude` too, so the shells Claude Code starts are seen right after they fork.
+            // Claude Code's binary is named after its version (~/.local/share/claude/versions/2.1.319).
             k.isRunner = WatchRules.isScriptRunner(WatchProc(name: name)) || WatchRules.shells.contains(name) || name == "claude"
+                || k.path.contains("/claude/versions/")
+            // Checked at first sight, while it surely runs: the Claude desktop app starts short-lived
+            // `claude` processes (claude ← disclaimer ← Claude) that may be gone by the time their
+            // `security` child is judged, and a gone process fails the signature check.
+            if Self.mayBeClaudeCode(name: name, path: k.path) { k.claudeCode = source.isClaudeCode(e.pid) }
             known[e.key] = k
             fresh.append(k)
         }
@@ -251,12 +277,16 @@ final class WatchProcessScanner {
             let chain = self.chain(of: k.entry, byPid: byPid)
             if let f = WatchRules.classifySecurity(k.arguments, chain: chain) {
                 let proc = record(k, chain: chain)
-                let runner = chain.first(where: WatchRules.isScriptRunner)
+                // For a rule: the script runner, or else the program that started it.
+                let runner = chain.first(where: WatchRules.isScriptRunner) ?? (f.severity == .alert ? chain.first : nil)
                 let subject = WatchSubject(detector: .keychain, program: k.path, arguments: proc.arguments, verb: f.verb,
-                                           service: f.service, ancestors: chain.map { .init(name: $0.name, script: $0.script) })
+                                           service: f.service, ancestors: chain.map { .init(name: WatchRules.ruleName($0), script: $0.script) })
                 let what = f.verb == "dump-keychain" ? "copy your whole keychain"
                     : f.verb == "export" ? "export keys from your keychain"
                     : f.verb == "unlock-keychain" ? "unlock your keychain"
+                    : f.verb == WatchRules.commandMode ? "run keychain commands that don't show in its arguments"
+                    : f.verb.hasSuffix("partition-list") ? "change which programs may read keychain items"
+                    : WatchRules.writeVerbs.contains(f.verb) ? "replace the key to your browser's cookies (\(WatchRedact.text(f.service ?? "")))"
                     : f.service.map(Self.isBrowserKey) == true ? "read the key to your browser's cookies (\(WatchRedact.text(f.service!)))"
                     : "read a saved password" + (f.service.map { " (\(WatchRedact.text($0)))" } ?? "")
                 let title = f.runner.map { "\($0) tried to \(what)" } ?? "Keychain read from a terminal"
@@ -266,38 +296,76 @@ final class WatchProcessScanner {
                 // Info events (typed in a terminal) never notify, so they suggest nothing: a rule
                 // without a runner would also cover a stealer reading the same item.
                 let rule = f.severity == .info ? nil
-                    : WatchRule(detector: .keychain, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                    : WatchRule(detector: .keychain, program: WatchRules.versionWildcard(k.path), argumentsContain: [Self.argumentText(proc.arguments)],
                                 verbs: [f.verb], services: f.service.map { [$0] },
-                                ancestorName: runner?.name, ancestorScriptPrefix: runner?.script, note: "keychain read I expected")
+                                ancestorName: runner.map(WatchRules.ruleName),
+                                ancestorScriptPrefix: runner?.script.map(WatchRules.versionWildcard), note: "keychain read I expected")
                 out.append(Finding(detector: .keychain, severity: f.severity, title: title, detail: detail, process: proc, subject: subject,
                                    suggested: rule))
             }
         }
 
+        if WatchRules.isPasswordCheck(me), !firstScan, enabled(.passwordPrompts) {
+            let chain = self.chain(of: k.entry, byPid: byPid)
+            if !chain.contains(where: \.isKeyling) {
+                let proc = record(k, chain: chain)
+                out.append(Finding(detector: .passwordPrompts, severity: .alert,
+                                   title: "A program is testing a login password",
+                                   detail: "dscl -authonly checks whether a password is right. Stealers run it on what was typed into their fake password box. If you just typed your password into a window, change it.",
+                                   process: proc,
+                                   subject: WatchSubject(detector: .passwordPrompts, program: k.path, arguments: proc.arguments),
+                                   suggested: nil))
+            }
+        }
+
+        if !firstScan, enabled(.keychain), WatchRules.copiesKeychainFile(me) || WatchRules.asksForGitHubToken(me) {
+            let chain = self.chain(of: k.entry, byPid: byPid)
+            if !chain.contains(where: \.isKeyling) {
+                let proc = record(k, chain: chain)
+                let typed = WatchRules.isInteractive(chain, home: home)
+                let token = WatchRules.asksForGitHubToken(me)
+                out.append(Finding(detector: .keychain, severity: typed ? .info : .alert,
+                                   title: token ? "gh was asked for your GitHub token" : "\(name) is reaching for your keychain file",
+                                   detail: token
+                                       ? "Something ran `gh auth token`, the first thing npm worms do. With Keyling set up gh has no token to give, but something asked."
+                                       : "Its arguments name a keychain file. Stealers copy the whole keychain and open it elsewhere with your login password.",
+                                   process: proc,
+                                   subject: WatchSubject(detector: .keychain, program: k.path, arguments: proc.arguments),
+                                   suggested: typed ? nil
+                                       : WatchRule(detector: .keychain, program: WatchRules.versionWildcard(k.path), argumentsContain: [Self.argumentText(proc.arguments)],
+                                                   note: token ? "token read I expected" : "keychain file access I expected")))
+            }
+        }
+
         if enabled(.scanners) {
-            if let scanner = WatchRules.scannerName(me) {
+            // The daily scan's own trufflehog, and the copy of itself it starts (its updater
+            // wrapper runs the real scan as a child, even with --no-update).
+            if let scanner = WatchRules.scannerName(me), !WatchRules.asksOnlyForHelp(me),
+               !KeyScan.isOwnScan(k.entry.pid), !KeyScan.isOwnScan(k.entry.ppid) {
                 let chain = self.chain(of: k.entry, byPid: byPid)
                 let proc = record(k, chain: chain)
                 let temporary = WatchRules.isTemporaryPlace(k.path, home: home)
-                out.append(Finding(detector: .scanners, severity: .alert,
+                // `keyling scan` typed in a terminal is Jan; the same command from a script or an agent is not.
+                let typed = chain.first?.isKeyling == true && WatchRules.isInteractive(Array(chain.dropFirst()))
+                out.append(Finding(detector: .scanners, severity: typed ? .info : .alert,
                                    title: "\(scanner) is searching for secrets",
                                    detail: (temporary ? "It runs from a temporary folder, the way worms download it. " : "")
                                        + "Secret scanners find tokens in your files. Worms like Shai-Hulud use them to steal keys.",
                                    process: proc,
                                    subject: WatchSubject(detector: .scanners, program: k.path, arguments: proc.arguments),
-                                   suggested: WatchRule(detector: .scanners, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                                   suggested: WatchRule(detector: .scanners, program: WatchRules.versionWildcard(k.path), argumentsContain: [Self.argumentText(proc.arguments)],
                                                         note: "scanner I run myself")))
-            } else if !firstScan, ["find", "grep", "egrep", "rg", "ag", "ggrep"].contains(name) {
+            } else if !firstScan, WatchRules.scannerName(me) == nil, let tool = WatchRules.searchTool(me) {
                 let chain = self.chain(of: k.entry, byPid: byPid)
-                if let severity = WatchRules.classifyTokenSearch(me, chain: chain) {
+                if let severity = WatchRules.classifyTokenSearch(me, chain: chain, home: home) {
                     let proc = record(k, chain: chain)
                     out.append(Finding(detector: .scanners, severity: severity,
-                                       title: "\(name) is searching for tokens",
-                                       detail: "It looks for GitHub, AWS, npm or Slack tokens"
-                                           + (severity == .alert ? ", started by a script. Worms do this before they steal keys." : "."),
+                                       title: "\(tool) is searching for tokens",
+                                       detail: "It looks for GitHub, AWS, npm, Slack, PostHog or Anthropic tokens"
+                                           + (severity == .alert ? ", started by a script or an AI agent. Worms do this before they steal keys." : "."),
                                        process: proc,
                                        subject: WatchSubject(detector: .scanners, program: k.path, arguments: proc.arguments),
-                                       suggested: WatchRule(detector: .scanners, program: k.path,
+                                       suggested: WatchRule(detector: .scanners, program: WatchRules.versionWildcard(k.path),
                                                             argumentsContain: [Self.argumentText(proc.arguments)],
                                                             note: "search I ran")))
                 }
@@ -312,9 +380,13 @@ final class WatchProcessScanner {
                                    detail: "Its arguments name \(hit.browser)'s \(hit.store) file. Stealers copy these to log in as you elsewhere.",
                                    process: proc,
                                    subject: WatchSubject(detector: .cookies, program: k.path, arguments: proc.arguments),
-                                   suggested: WatchRule(detector: .cookies, program: k.path, argumentsContain: [Self.argumentText(proc.arguments)],
+                                   suggested: WatchRule(detector: .cookies, program: WatchRules.versionWildcard(k.path), argumentsContain: [Self.argumentText(proc.arguments)],
                                                         note: "browser file access I expected")))
             }
+        }
+        if !firstScan, enabled(.installs) {
+            out += installerFindings(k, me: me, byPid: byPid, now: Date())
+            out += brewFindings(k, byPid: byPid)
         }
         return out
     }
@@ -329,12 +401,131 @@ final class WatchProcessScanner {
             let name = WatchRules.base(k.path)
             var p = WatchProc(pid: parent.pid, name: name, path: k.path, arguments: k.arguments)
             p.isKeyling = source.isKeyling(parent.pid, path: k.path)
-            p.isClaudeCode = !p.isKeyling && source.isClaudeCode(parent.pid)
+            p.isClaudeCode = !p.isKeyling && isClaudeCode(parent, path: k.path)
             if WatchRules.isInterpreter(name) || WatchRules.isPython(name) { p.script = script(of: k) }
+            if WatchRules.shells.contains(name) { p.stdinIsPipe = source.stdinIsPipe(parent.pid) }
             out.append(p)
             ppid = parent.ppid
         }
         return out
+    }
+
+    /// Binaries that can be Claude Code: `claude` (the CLI and the copy the desktop app bundles in
+    /// …/claude-code/<version>/…/claude.app) and the CLI's version-named binary. Only a name filter
+    /// to decide what to check early; the signature decides.
+    static func mayBeClaudeCode(name: String, path: String) -> Bool {
+        name == "claude" || path.contains("/claude/versions/") || path.hasSuffix("/claude.app/Contents/MacOS/claude")
+    }
+
+    /// The signature verdict for a process, remembered per pid and start time. The early verdict
+    /// counts while the process still runs the same binary (or is gone); a new binary under the
+    /// same pid (exec) is checked again.
+    private func isClaudeCode(_ entry: WatchProcEntry, path: String) -> Bool {
+        if let cached = known[entry.key]?.claudeCode {
+            let now = source.path(entry.pid)
+            if now == nil || now == known[entry.key]?.path { return cached }
+        }
+        let verdict = source.isClaudeCode(entry.pid)
+        known[entry.key]?.claudeCode = verdict
+        return verdict
+    }
+
+    // MARK: Installers and Homebrew
+
+    /// curl/wget fetches per parent pid, for the shell that runs what they fetched.
+    private var recentFetches: [Int32: (sources: [WatchRules.InstallerSource], at: Date)] = [:]
+    /// Hosts reported in the last minute, so `curl | sh` seen from both ends (and from the
+    /// `sh -c` around it) alerts once.
+    private var reportedInstalls: [String: Date] = [:]
+
+    /// `curl … | while read x; do …; done` and `curl … | { … }` run the right-hand side in a copy
+    /// of the shell itself: same arguments as its parent, and it runs the parent's script, not
+    /// what curl fetched. A real `curl | sh` starts a new shell with its own arguments.
+    private func isForkOfParent(_ k: Known, byPid: [Int32: WatchProcEntry]) -> Bool {
+        guard let parent = byPid[k.entry.ppid].flatMap({ known[$0.key] }) else { return false }
+        return parent.arguments == k.arguments && WatchRules.base(parent.path) == WatchRules.base(k.path)
+    }
+
+    private func installerFindings(_ k: Known, me: WatchProc, byPid: [Int32: WatchProcEntry], now: Date) -> [Finding] {
+        recentFetches = recentFetches.filter { now.timeIntervalSince($0.value.at) < 30 }
+        reportedInstalls = reportedInstalls.filter { now.timeIntervalSince($0.value) < 60 }
+        var sources: [WatchRules.InstallerSource] = []
+        let isShell = WatchRules.shells.contains(me.name)
+        // Only a shell's children pair a fetch with a script: Claude Code runs each command as its
+        // own `zsh -c`, and a curl in one must not pair with a long command in the next.
+        let parentIsShell = byPid[k.entry.ppid].flatMap { known[$0.key] }.map { WatchRules.shells.contains(WatchRules.base($0.path)) } ?? false
+        if !WatchRules.fetchedSources(me).isEmpty {
+            guard parentIsShell else { return [] }
+            recentFetches[k.entry.ppid] = (WatchRules.fetchedSources(me), now)
+            // `curl … | sh`: the shell on the other end of the pipe may already be known.
+            let pipedShell = known.values.contains { o in
+                o.entry.ppid == k.entry.ppid && o.entry.pid != k.entry.pid && WatchRules.shells.contains(WatchRules.base(o.path))
+                    && abs(o.entry.started - k.entry.started) < 5 && source.stdinIsPipe(o.entry.pid)
+                    && !isForkOfParent(o, byPid: byPid)
+            }
+            if pipedShell { sources = WatchRules.fetchedSources(me) }
+        } else if isShell {
+            if let command = WatchRules.commandString(k.arguments) {
+                sources = WatchRules.installerSources(in: command)
+                // `bash -c "$(curl …)"` typed: curl ran first, the shell gets the whole script.
+                if sources.isEmpty, WatchRules.looksLikeScript(command), let fetched = recentFetches[k.entry.ppid] { sources = fetched.sources }
+            } else if source.stdinIsPipe(k.entry.pid), !isForkOfParent(k, byPid: byPid) {
+                let sibling = known.values.first { o in
+                    o.entry.ppid == k.entry.ppid && o.entry.pid != k.entry.pid && ["curl", "wget"].contains(WatchRules.base(o.path))
+                        && abs(o.entry.started - k.entry.started) < 5
+                }
+                if let sibling { sources = WatchRules.fetchedSources(WatchProc(name: WatchRules.base(sibling.path), arguments: sibling.arguments)) }
+                else if let fetched = recentFetches[k.entry.ppid] { sources = fetched.sources }
+            }
+        }
+        var out: [Finding] = []
+        for s in sources where !WatchRules.isAllowedInstaller(s) {
+            guard reportedInstalls[s.host] == nil else { continue }
+            reportedInstalls[s.host] = now
+            let chain = self.chain(of: k.entry, byPid: byPid)
+            if chain.contains(where: \.isKeyling) { continue }
+            let proc = record(k, chain: chain)
+            // Typed or pasted, it still alerts: pasting a fake brew command is how the attack starts.
+            let typed = WatchRules.isInteractive(chain, home: home)
+            let lookalike = WatchRules.brewLookalike(s.host)
+            let host = PromptText.clean(s.host, cap: 80)
+            out.append(Finding(detector: .installs, severity: .alert,
+                               title: lookalike ? "Installer from \(host), which only looks like Homebrew" : "A shell ran an installer from \(host)",
+                               detail: (typed ? "A command typed or pasted into a terminal" : "A program")
+                                   + " downloaded a script from \(host) and ran it."
+                                   + (lookalike ? " This is not brew.sh: fake Homebrew pages from search results spread password stealers this way. Stop it, and don't type your password into anything it asks."
+                                                : " Fake install pages spread password stealers this way. If you didn't mean to install from \(host), stop it and don't type your password into anything it asks."),
+                               process: proc,
+                               subject: WatchSubject(detector: .installs, program: nil, arguments: ["installer-host:" + s.host]),
+                               suggested: lookalike ? nil
+                                   : WatchRule(detector: .installs, argumentsContain: ["installer-host:" + s.host], note: "installer host I trust"),
+                               critical: lookalike))
+        }
+        return out
+    }
+
+    private func brewFindings(_ k: Known, byPid: [Int32: WatchProcEntry]) -> [Finding] {
+        guard let command = WatchRules.brewCommand(k.arguments), ["trust", "install", "upgrade", "reinstall"].contains(command.verb) else { return [] }
+        let chain = self.chain(of: k.entry, byPid: byPid)
+        // brew's bash front end starts its Ruby half: judge the outer one only.
+        if chain.contains(where: { WatchRules.brewCommand($0.arguments) != nil }) || chain.contains(where: \.isKeyling) { return [] }
+        let typed = WatchRules.isInteractive(chain, home: home)
+        guard let severity = WatchRules.classifyBrew(command, typed: typed, claudeCode: WatchRules.startedByClaudeCode(chain)) else { return [] }
+        let proc = record(k, chain: chain)
+        let what = PromptText.clean(command.operands.joined(separator: " "), cap: 120)
+        let subject = WatchSubject(detector: .installs, program: nil, arguments: ["brew", command.verb] + command.operands, verb: command.verb)
+        if command.verb == "trust" {
+            return [Finding(detector: .installs, severity: severity,
+                            title: typed ? "You trusted \(what) in Homebrew" : "Something trusted \(what) in Homebrew",
+                            detail: typed ? "Homebrew will now load it from its tap. If that was you, all is well."
+                                          : "A program, not you in a terminal, told Homebrew to load \(what) from a non-official tap. Run `brew untrust \(what)` unless you asked for it.",
+                            process: proc, subject: subject,
+                            suggested: typed ? nil : WatchRule(detector: .installs, argumentsContain: ["brew trust " + command.operands.joined(separator: " ")],
+                                                              verbs: ["trust"], note: "brew trust I expected"))]
+        }
+        return [Finding(detector: .installs, severity: severity, title: "brew \(command.verb) started by \(chain.first.map(WatchRules.ruleName) ?? "a background program")",
+                        detail: "Homebrew \(command.verb == "install" ? "installed" : "upgraded") \(what.isEmpty ? "packages" : what) for a program, not for you in a terminal.",
+                        process: proc, subject: subject, suggested: nil)]
     }
 
     /// The script an interpreter runs, made absolute with the process's working folder and real path.

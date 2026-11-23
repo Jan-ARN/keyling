@@ -4,7 +4,7 @@ import Foundation
 
 /// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse
+    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs
 
     var id: String { rawValue }
 
@@ -17,6 +17,8 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .scanners: "Secret scanners"
         case .cookies: "Browser cookie theft"
         case .unlockUse: "New apps using an unlock"
+        case .plaintextKeys: "Keys saved in plain text"
+        case .installs: "Installers and Homebrew"
         }
     }
 
@@ -25,9 +27,9 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .passwordPrompts:
             "Password boxes from scripts or unsigned programs. Stealers fake the macOS password dialog to get your login password."
         case .keychain:
-            "Scripts that read passwords out of your keychain with the security tool, which is how stealers empty it."
+            "Programs other than you in a terminal that read passwords out of your keychain with the security tool, which is how stealers empty it."
         case .autostart:
-            "New login programs and changed shell startup files, which let malware run again at every login or terminal."
+            "New login programs, changed shell startup files, and new Claude Code hooks, MCP servers, editor tasks and extensions, git or ssh config commands. Malware uses these to run again at every login, terminal or session."
         case .switches:
             "macOS protections such as SIP, Gatekeeper and FileVault. Malware or a bad guide may turn them off."
         case .scanners:
@@ -36,6 +38,10 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
             "Programs other than the browser that name its cookie or saved-password files. Stealers copy them to log in as you."
         case .unlockUse:
             "A note when a program other than the one you unlocked a secret for starts using it while it is unlocked."
+        case .plaintextKeys:
+            "A daily offline trufflehog scan of old Claude Code chats, shell history, downloads and .env files. Malware finds keys there with a plain search, no Touch ID needed."
+        case .installs:
+            "Installer commands piped from the internet into a shell, new Homebrew taps and trusted entries, tools in Homebrew's bin folder replaced by something outside Homebrew, and Homebrew's safety settings."
         }
     }
 }
@@ -72,6 +78,17 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     var seen: Bool = false
     /// What "That was me" would allow. Nil when there is nothing precise to allow.
     var suggestedRule: WatchRule? = nil
+    /// Set by checks whose finding is a stealer's or worm's own move (a loader file, a dead-man
+    /// switch, a Homebrew tool swapped for something else, a lookalike brew site). See `rank`.
+    var critical: Bool? = nil
+
+    /// 3: breaks through a snooze (fake password boxes, keychain or cookie grabs by code, and
+    /// events marked critical); 2: other alerts; 1: info, which never makes a banner.
+    var rank: Int {
+        guard severity == .alert else { return 1 }
+        if critical == true || [.passwordPrompts, .keychain, .cookies].contains(detector) { return 3 }
+        return 2
+    }
 
     /// Two events are the same when they say the same thing about the same program or file.
     var coalesceKey: String {
@@ -180,7 +197,7 @@ enum WatchAllowlist {
 
     static func matches(_ rule: WatchRule, _ s: WatchSubject) -> Bool {
         guard rule.detector == s.detector else { return false }
-        if let program = rule.program, program != s.program { return false }
+        if let program = rule.program, !pathMatches(program, s.program ?? "", prefix: false) { return false }
         if let needles = rule.argumentsContain {
             let joined = s.arguments.joined(separator: " ")
             if !needles.allSatisfy({ joined.contains($0) }) { return false }
@@ -192,7 +209,7 @@ enum WatchAllowlist {
         if let name = rule.ancestorName {
             let prefix = rule.ancestorScriptPrefix
             let found = s.ancestors.contains { a in
-                a.name == name && (prefix == nil || (a.script.map { $0.hasPrefix(prefix!) } ?? false))
+                a.name == name && (prefix == nil || (a.script.map { pathMatches(prefix!, $0, prefix: true) } ?? false))
             }
             if !found { return false }
         }
@@ -201,6 +218,26 @@ enum WatchAllowlist {
     }
 
     static func allows(_ rules: [WatchRule], _ s: WatchSubject) -> Bool { rules.contains { matches($0, s) } }
+
+    /// A rule path with a `*` folder (where a version number was) matches any one folder there,
+    /// never a deeper or shallower path. Without `*` it is the old exact (or prefix) match.
+    static func pathMatches(_ pattern: String, _ path: String, prefix: Bool) -> Bool {
+        let parts = pattern.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.contains("*") else { return prefix ? path.hasPrefix(pattern) : path == pattern }
+        let have = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard prefix ? have.count >= parts.count : have.count == parts.count else { return false }
+        for (i, p) in parts.enumerated() {
+            let h = have[i]
+            if p == "*" {
+                if h.isEmpty || h == "." || h == ".." { return false }
+            } else if prefix && i == parts.count - 1 {
+                if !h.hasPrefix(p) { return false }
+            } else if p != h {
+                return false
+            }
+        }
+        return true
+    }
 
     static func glob(_ pattern: String, _ value: String) -> Bool {
         pattern.hasSuffix("*") ? value.hasPrefix(String(pattern.dropLast())) : pattern == value
@@ -212,7 +249,7 @@ enum WatchAllowlist {
 /// Keeps tokens and passwords out of everything Watch stores or shows.
 enum WatchRedact {
     private static let tokenPattern = try! NSRegularExpression(
-        pattern: #"(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|npm_|xox[abposr]-|sk-|AKIA|ASIA)[A-Za-z0-9_\-]{6,}"#)
+        pattern: #"(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|glsa_|phx_|npm_|xox[abposr]-|sk-|AKIA|ASIA)[A-Za-z0-9_\-]{6,}"#)
     private static let assignment = try! NSRegularExpression(
         pattern: #"(?i)\b([A-Z0-9_]*(TOKEN|SECRET|KEY|PASS|PASSWORD|AUTH|CREDENTIAL)[A-Z0-9_]*)\s*=\s*("[^"]*"|'[^']*'|\S+)"#)
 
@@ -223,15 +260,25 @@ enum WatchRedact {
         return out
     }
 
-    /// Also hides the value after options that carry a password (`security add-generic-password -w x`).
+    /// `security` verbs whose `-p`, `-k` or `-P` value is a password: stealers pass the login
+    /// password they phished to `unlock-keychain -p`.
+    private static let passwordVerbs: Set = ["unlock-keychain", "create-keychain", "set-keychain-password", "import",
+                                             "set-key-partition-list", "set-generic-password-partition-list",
+                                             "set-internet-password-partition-list"]
+
+    /// Also hides the value after options that carry a password (`security add-generic-password -w x`,
+    /// `security unlock-keychain -p x`) and the password in `dscl . -authonly user x`.
     static func arguments(_ args: [String]) -> [String] {
         var out: [String] = []
         var hideNext = false
+        let isAdd = args.contains { $0.hasPrefix("add-") }
+        let takesPassword = args.first.map { ($0 as NSString).lastPathComponent } == "security" && args.contains(where: passwordVerbs.contains)
+        let authonly = args.firstIndex { $0 == "-authonly" || $0 == "authonly" }
         for (i, a) in args.enumerated() {
-            if hideNext { out.append("•••"); hideNext = false; continue }
+            if hideNext || (authonly.map { i >= $0 + 2 } ?? false) { out.append("•••"); hideNext = false; continue }
             out.append(String(text(a).prefix(400)))
-            let isAdd = args.contains { $0.hasPrefix("add-") }
             if isAdd, i > 0, a == "-w" || a == "-p" || a == "-P" { hideNext = true }
+            if takesPassword, i > 0, a == "-p" || a == "-k" || a == "-P" || a == "-o" { hideNext = true }
         }
         return out
     }
@@ -241,7 +288,43 @@ enum WatchRedact {
 
 struct WatchSettings: Codable, Equatable {
     var off: Set<WatchDetector> = []
+    /// Banners are paused until then. Events are still recorded, and rank-3 alerts still show.
+    var snoozedUntil: Date? = nil
     func isOn(_ d: WatchDetector) -> Bool { !off.contains(d) }
+
+    func isSnoozed(at now: Date = Date()) -> Bool { snoozedUntil.map { $0 > now } ?? false }
+}
+
+/// "Pause banners": for the UI, a CLI command and the Watcher. The setting lives in
+/// watch-settings.json, so a CLI in another process can set it and the app picks it up.
+enum WatchSnooze {
+    enum Choice: String, CaseIterable { case hour, tomorrow }
+
+    /// One hour from now, or 8:00 tomorrow.
+    static func until(_ choice: Choice, now: Date = Date(), calendar: Calendar = .current) -> Date {
+        switch choice {
+        case .hour: return now.addingTimeInterval(3600)
+        case .tomorrow:
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86400)
+            return calendar.date(bySettingHour: 8, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+        }
+    }
+
+    /// Writes the snooze (nil ends it) into the settings file, keeping the other settings.
+    static func set(_ until: Date?, paths: WatchPaths = .support) {
+        var settings = WatchFiles.load(WatchSettings.self, from: paths.settings) ?? WatchSettings()
+        settings.snoozedUntil = until
+        WatchFiles.save(settings, to: paths.settings)
+    }
+
+    /// For a status line: "Banners paused until 09:30", or nil when not paused.
+    static func describe(_ settings: WatchSettings, now: Date = Date()) -> String? {
+        guard let until = settings.snoozedUntil, until > now else { return nil }
+        let f = DateFormatter()
+        f.dateStyle = Calendar.current.isDate(until, inSameDayAs: now) ? .none : .short
+        f.timeStyle = .short
+        return "Banners paused until \(f.string(from: until)). Fake password windows and keychain grabs still show."
+    }
 }
 
 /// Small JSON files in the support folder, written 0600.

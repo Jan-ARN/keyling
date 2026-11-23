@@ -17,7 +17,7 @@ struct SecurityRow: View {
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Security").fontWeight(.medium)
+                Text("Watch").fontWeight(.medium)
                 Text(center.summary + (center.snapshot.settings.off.isEmpty ? "" : " · some checks off"))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -91,7 +91,7 @@ struct SecurityView: View {
             }
             .frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Security").font(Theme.titleFont)
+                Text("Watch").font(Theme.titleFont)
                 Text(warnings == 0 ? "All quiet. Keyling watches for password stealers and warns you."
                                    : "\(center.summary). Read them before you type any password.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -101,6 +101,13 @@ struct SecurityView: View {
             if warnings > 0 {
                 Button("Mark all seen") { center.markAllSeen() }
             }
+            Menu(center.snoozeText == nil ? "Pause banners" : "Banners paused") {
+                Button("For 1 hour") { center.snooze(.hour) }
+                Button("Until tomorrow") { center.snooze(.tomorrow) }
+                if center.snoozeText != nil { Button("Show banners again") { center.snooze(nil) } }
+            }
+            .fixedSize()
+            .help(center.snoozeText ?? "Events are still recorded. Fake password windows and keychain grabs always show.")
         }
     }
 }

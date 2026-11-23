@@ -43,7 +43,7 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
         let content = UNMutableNotificationContent()
         content.title = PromptText.clean(title, cap: 80)
         content.body = PromptText.clean(body)
-        content.sound = .default
+        // No sound: a new caller on an open unlock is worth a glance, not an interruption.
         content.categoryIdentifier = UnlockActions.category
         content.userInfo = actions.userInfo
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
@@ -61,7 +61,7 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound, .list])
+        completionHandler(notification.request.content.sound == nil ? [.banner, .list] : [.banner, .sound, .list])
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -144,16 +144,24 @@ final class Watcher {
         queue.async { [self] in
             load()
             checkAutostart(silent: !baseline.recorded)
+            checkDevHooks(silent: baseline.devHooksRecorded != true)
             checkSwitches()
             baseline.recorded = true
+            baseline.devHooksRecorded = true
             WatchFiles.save(baseline, to: paths.baseline)
             rcSignature = WatchStat.signature(WatchAutostart.rcFiles(home: home))
+            devHookSignature = WatchStat.signature(WatchDevHooks.pollPaths(home: home))
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
-            every(300, leeway: 30) { [weak self] in self?.checkAutostart(silent: false) }
+            every(300, leeway: 30) { [weak self] in
+                self?.checkAutostart(silent: false)
+                self?.checkDevHooks(silent: false) // repos: a git pull can bring a hook
+            }
             every(600, leeway: 60) { [weak self] in self?.checkSwitches() }
+            every(3600, leeway: 300) { [weak self] in self?.scanKeysIfDue() }
+            queue.asyncAfter(deadline: .now() + 120) { [weak self] in self?.scanKeysIfDue() }
             folderStream = WatchFolderStream(paths: WatchAutostart.launchDirs(home: home) + [WatchAutostart.btmDir(home: home)], queue: queue) { [weak self] in
                 self?.checkAutostart(silent: false)
             }
@@ -174,6 +182,7 @@ final class Watcher {
         log = WatchFiles.load(WatchEventLog.self, from: paths.events) ?? WatchEventLog()
         baseline = WatchFiles.load(WatchBaseline.self, from: paths.baseline) ?? WatchBaseline()
         settings = WatchFiles.load(WatchSettings.self, from: paths.settings) ?? WatchSettings()
+        settingsSignature = WatchStat.signature([paths.settings])
         if let saved = WatchFiles.load([WatchRule].self, from: paths.allowlist) {
             rules = saved
         } else {
@@ -186,16 +195,14 @@ final class Watcher {
 
     /// Process table and windows, every 2 s (and in short bursts after a watched script forks).
     func scanProcesses() {
-        let watchesProcesses = [WatchDetector.passwordPrompts, .keychain, .scanners, .cookies].contains(where: settings.isOn)
+        let watchesProcesses = [WatchDetector.passwordPrompts, .keychain, .scanners, .cookies, .installs].contains(where: settings.isOn)
         guard watchesProcesses else { return }
+        defer { flushBanners() }
         // The scan also refreshes the table the window check uses.
         let findings = processScanner.scan(enabled: settings.isOn)
         let now = Date()
-        for d in [WatchDetector.keychain, .scanners, .cookies] where settings.isOn(d) { lastChecked[d] = now }
-        for f in findings where !WatchAllowlist.allows(rules, f.subject) {
-            record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                              process: f.process, suggestedRule: f.suggested))
-        }
+        for d in [WatchDetector.keychain, .scanners, .cookies, .installs] where settings.isOn(d) { lastChecked[d] = now }
+        record(findings)
         if settings.isOn(.passwordPrompts) {
             lastChecked[.passwordPrompts] = now
             let table = processScanner.table
@@ -224,16 +231,14 @@ final class Watcher {
             burstPending = false
             lastBurst = Date()
             let before = processScanner.runnerPids
-            let findings = [WatchDetector.keychain, .scanners, .cookies].contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
+            let findings = [WatchDetector.keychain, .scanners, .cookies, .installs].contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
             // A new shell (Claude Code's `zsh -c …`) is watched from now on; look once more right away,
             // since its own child may already be running.
             if !processScanner.runnerPids.subtracting(before).isEmpty {
                 queue.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.followUp() }
             }
-            for f in findings where !WatchAllowlist.allows(rules, f.subject) {
-                record(WatchEvent(date: Date(), detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                                  process: f.process, suggestedRule: f.suggested))
-            }
+            record(findings)
+            flushBanners()
             forkWatch?.watch(processScanner.runnerPids)
             if !findings.isEmpty { push() }
         }
@@ -241,13 +246,29 @@ final class Watcher {
 
     private func followUp() {
         let findings = processScanner.scan(enabled: settings.isOn)
-        for f in findings where !WatchAllowlist.allows(rules, f.subject) {
-            record(WatchEvent(date: Date(), detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                              process: f.process, suggestedRule: f.suggested))
-        }
+        record(findings)
+        flushBanners()
         forkWatch?.watch(processScanner.runnerPids)
         if !findings.isEmpty { push() }
     }
+
+    /// `brew trust` entries typed in a terminal in the last 15 minutes: the trust.json change
+    /// they cause is then info, not an alert.
+    private var typedTrust: [String: Date] = [:]
+
+    private func record(_ findings: [WatchProcessScanner.Finding]) {
+        let now = Date()
+        for f in findings {
+            if f.detector == .installs, f.subject.verb == "trust", f.severity == .info {
+                for name in f.subject.arguments.dropFirst(2) { typedTrust[name.lowercased()] = now }
+            }
+            guard !WatchAllowlist.allows(rules, f.subject) else { continue }
+            record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
+                              process: f.process, suggestedRule: f.suggested, critical: f.critical ? true : nil))
+        }
+    }
+
+    private var devHookSignature: [String] = []
 
     private func pollStartupFiles() {
         let now = WatchStat.signature(WatchAutostart.rcFiles(home: home))
@@ -255,25 +276,130 @@ final class Watcher {
             rcSignature = now
             checkAutostart(silent: false)
         }
+        let hooks = WatchStat.signature(WatchDevHooks.pollPaths(home: home))
+        if hooks != devHookSignature {
+            devHookSignature = hooks
+            checkDevHooks(silent: false)
+        }
+    }
+
+    private var keyScanRunning = false
+
+    /// Once a day, off the Watch queue: trufflehog takes minutes. A key not in the last report
+    /// alerts once; `keyling scan` from a terminal also writes the report, so keys Jan already saw
+    /// there don't alert again.
+    func scanKeysIfDue(now: Date = Date()) {
+        guard settings.isOn(.plaintextKeys), !keyScanRunning, KeyScan.trufflehog() != nil else { return }
+        let previous = KeyScan.loadReport()
+        if let previous { lastChecked[.plaintextKeys] = previous.date }
+        if let previous, now.timeIntervalSince(previous.date) < 24 * 3600 { return }
+        keyScanRunning = true
+        DispatchQueue.global(qos: .background).async { [weak self] in
+            let located = Result { try KeyScan.scan() }
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                keyScanRunning = false
+                switch located {
+                case .failure(let error):
+                    // Tried today; try again tomorrow rather than every hour.
+                    KeyScan.save(KeyScan.Report(date: Date(), findings: previous?.findings ?? [], error: "\(error)"))
+                case .success(let found):
+                    let report = KeyScan.report(found, denied: KeyScan.lastDenied)
+                    KeyScan.save(report)
+                    record(keyEvents(new: report, old: previous))
+                    flushBanners()
+                }
+                lastChecked[.plaintextKeys] = Date()
+                push()
+            }
+        }
+    }
+
+    private func record(_ events: [WatchEvent]) { for e in events { record(e) } }
+
+    /// Keys that weren't in the last report: one alert for one key, one summary alert for several,
+    /// so a noisy scan can't flood the list.
+    func keyEvents(new: KeyScan.Report, old: KeyScan.Report?) -> [WatchEvent] {
+        let known = Set(old?.findings.map(\.fingerprint) ?? [])
+        let short = { (path: String) in path.hasPrefix(self.home + "/") ? "~" + path.dropFirst(self.home.count) : path }
+        let fresh = new.keys.filter { !known.contains($0.fingerprint) }
+        if fresh.count > 1 {
+            var kinds: [String: Int] = [:]
+            for key in fresh { kinds[key.detector, default: 0] += 1 }
+            let list = kinds.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+                .map { $0.value > 1 ? "\($0.value) \($0.key)" : $0.key }.joined(separator: ", ")
+            let files = Set(fresh.flatMap { $0.places.map(\.file) })
+            let first = fresh[0].places[0].file
+            let inClaude = fresh.contains { $0.places.contains { KeyScan.isClaudeHistory($0.file, home: self.home) } }
+            return [WatchEvent(date: new.date, detector: .plaintextKeys, severity: .alert,
+                               title: "\(fresh.count) new keys saved in plain text",
+                               detail: "\(list), in \(short(first))" + (files.count > 1 ? " and \(files.count - 1) other file\(files.count == 2 ? "" : "s")" : "")
+                                   + ". Run `keyling scan` to list them. Rotate the real ones"
+                                   + (inClaude ? ", then run `keyling scan --redact` to blank the copies in Claude Code's history." : ", then move them into Keyling."),
+                               file: first)]
+        }
+        return fresh.map { key in
+            let first = key.places[0]
+            let more = key.places.count - 1
+            let inClaude = key.places.contains { KeyScan.isClaudeHistory($0.file, home: self.home) }
+            return WatchEvent(date: new.date, detector: .plaintextKeys, severity: .alert,
+                              title: "\(key.detector) key saved in plain text",
+                              detail: "In \(short(first.file)), line \(first.line)" + (more > 0 ? ", and \(more) other place\(more == 1 ? "" : "s")" : "")
+                                  + " (key #\(key.fingerprint)). Rotate it if it is real"
+                                  + (inClaude ? ", then run `keyling scan --redact` to blank the copies in Claude Code's history." : ", then move it into Keyling."),
+                              file: first.file)
+        }
     }
 
     /// Lines the agent left in the inbox: each is a new caller of an open unlock. Read even when
     /// the check is off, so the inbox stays empty; only fresh lines notify.
+    /// Claude Code (signature-checked) running the secret's client through shells, and a command
+    /// typed in a terminal, are recorded without a banner (`Line.routine`, set by the agent).
+    /// Several fresh callers in one read make one banner, with the buttons for the first.
     func readUnlockNotices() {
+        refreshSettings()
         let lines = UnlockNotice.take(from: paths.unlockNotices)
         guard settings.isOn(.unlockUse) else { return }
         let first = lastChecked[.unlockUse] == nil
         lastChecked[.unlockUse] = Date()
+        var loud: [(UnlockNotice.Line, WatchEvent)] = []
         for line in lines {
             let event = UnlockNotice.event(for: line)
             record(event, notify: false)
-            if Date().timeIntervalSince(line.date) < UnlockNotice.freshFor {
-                notifier.post(title: "Keyling Watch", body: Self.notification(for: event),
-                              actions: UnlockActions(id: PromptText.clean(line.id, cap: 40), pid: line.pid,
-                                                     program: line.program.map { PromptText.clean($0, cap: 40) }))
-            }
+            if Date().timeIntervalSince(line.date) < UnlockNotice.freshFor, line.routine != true { loud.append((line, event)) }
+        }
+        if let (line, event) = loud.first, !settings.isSnoozed() {
+            let more = loud.count > 1 ? " (and \(loud.count - 1) more)" : ""
+            notifier.post(title: "Keyling Watch", body: Self.notification(for: event) + more,
+                          actions: UnlockActions(id: PromptText.clean(line.id, cap: 40), pid: line.pid,
+                                                 program: line.program.map { PromptText.clean($0, cap: 40) }))
         }
         if first || !lines.isEmpty { push() }
+    }
+
+    private var settingsSignature: [String] = []
+
+    /// Picks up a snooze (or other setting) a CLI wrote into watch-settings.json.
+    private func refreshSettings() {
+        let now = WatchStat.signature([paths.settings])
+        guard now != settingsSignature else { return }
+        let changed = !settingsSignature.isEmpty
+        settingsSignature = now
+        guard changed, let saved = WatchFiles.load(WatchSettings.self, from: paths.settings), saved != settings else { return }
+        settings = saved
+        push()
+    }
+
+    // MARK: Snooze
+
+    /// Banners off until `until` (nil: on again). Events are still recorded; rank-3 alerts still show.
+    func snooze(until: Date?) {
+        queue.async { [self] in
+            settings.snoozedUntil = until
+            WatchFiles.save(settings, to: paths.settings)
+            settingsSignature = WatchStat.signature([paths.settings])
+            push()
+        }
     }
 
     func checkAutostart(silent: Bool) {
@@ -297,10 +423,75 @@ final class Watcher {
                 record(WatchEvent(date: Date(), detector: .autostart, severity: d.severity, title: d.title, detail: d.detail,
                                   file: change.path == WatchAutostart.crontabKey ? nil : change.path,
                                   suggestedRule: change.kind == .removed ? nil
-                                      : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made")))
+                                      : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made"),
+                                  critical: WatchAutostart.deadMan(change).isEmpty ? nil : true))
             }
+            flushBanners()
         }
         push()
+    }
+
+    /// Claude Code hooks and MCP servers, editor tasks and extensions, git and ssh config. Same
+    /// baseline, switch and allowlist as autostart entries.
+    func checkDevHooks(silent: Bool) {
+        guard settings.isOn(.autostart) else { return }
+        let (current, scope) = WatchDevHooks.collect(files: files, home: home, codeRoot: home + "/workspace")
+        let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
+                                         scope: scope)
+        baseline.files = result.files
+        // Kinds added in a later version (extension keys, Homebrew) learn silently once.
+        let quietKinds = (baseline.devHooksVersion ?? 1) < WatchDevHooks.baselineVersion ? WatchDevHooks.laterKinds : []
+        baseline.devHooksVersion = WatchDevHooks.baselineVersion
+        let binChanges = checkBrewBin(silent: silent || !quietKinds.isEmpty)
+        WatchFiles.save(baseline, to: paths.baseline)
+        guard !silent else { return }
+        let now = Date()
+        typedTrust = typedTrust.filter { now.timeIntervalSince($0.value) < 900 }
+        for change in result.changes {
+            let kind = WatchDevHooks.kind(of: change.path)
+            if quietKinds.contains(kind) { continue }
+            // A worktree going away removes nothing that could run.
+            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) { continue }
+            let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
+            if WatchAllowlist.allows(rules, subject) { continue }
+            var d = WatchDevHooks.describe(change)
+            let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
+            // `brew trust x` typed in a terminal a moment ago: Jan knows.
+            if kind == .brewTrust, change.kind != .removed,
+               change.shows.allSatisfy({ typedTrust[WatchBrew.trustedName($0).lowercased()] != nil }) {
+                d.severity = .info
+            }
+            record(WatchEvent(date: now, detector: isBrew ? .installs : .autostart, severity: d.severity, title: d.title, detail: d.detail,
+                              file: kind == .brewTaps ? nil : change.path,
+                              suggestedRule: change.kind == .removed || d.severity == .info ? nil
+                                  : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made"),
+                              critical: kind == .wormFile ? true : nil))
+        }
+        for (prefix, change) in binChanges {
+            let event = WatchBrew.event(for: change, prefix: prefix, now: now)
+            let subject = WatchSubject(detector: .installs, program: prefix + "/bin/" + change.name, arguments: [change.now])
+            if WatchAllowlist.allows(rules, subject) { continue }
+            record(event)
+        }
+        flushBanners()
+        if !result.changes.isEmpty || !binChanges.isEmpty { push() }
+    }
+
+    /// /opt/homebrew/bin (and /usr/local/bin under an Intel Homebrew): a link that leaves the
+    /// Cellar, or a plain file where a link was. Updates the baseline; returns what to say.
+    private func checkBrewBin(silent: Bool) -> [(String, WatchBrew.BinChange)] {
+        guard settings.isOn(.installs) else { return [] }
+        var stored = baseline.brewBin ?? [:]
+        var out: [(String, WatchBrew.BinChange)] = []
+        for prefix in WatchBrew.prefixes(files: files) {
+            guard let now = WatchBrew.binEntries(prefix: prefix, files: files) else { continue }
+            if let old = stored[prefix], !silent {
+                out += WatchBrew.binChanges(old: old, new: now).map { (prefix, $0) }
+            }
+            stored[prefix] = now
+        }
+        baseline.brewBin = stored
+        return out
     }
 
     func checkSwitches() {
@@ -310,16 +501,31 @@ final class Watcher {
             record(WatchEvent(date: Date(), detector: .switches, severity: severity, title: title, detail: detail))
         }
         for (s, state) in now where state != .unknown { baseline.switches[s.rawValue] = state }
+        checkBrewHardening()
+        flushBanners()
         switches = now
         WatchFiles.save(baseline, to: paths.baseline)
         lastChecked[.switches] = Date()
         push()
     }
 
+    /// Homebrew's brew.env hardening: one info event when something is newly missing, never a
+    /// daily repeat. Changes to the files themselves alert through the dev-hook baseline.
+    private func checkBrewHardening() {
+        guard !WatchBrew.prefixes(files: files).isEmpty else { return }
+        var env: [String: Data] = [:]
+        for path in WatchBrew.configPaths(home: home) where path.hasSuffix("/brew.env") {
+            if let data = files.read(path) { env[path] = data }
+        }
+        let issues = WatchBrew.hardeningIssues(env, home: home)
+        if let event = WatchBrew.hardeningEvent(issues: issues, previous: baseline.brewHardening) { record(event) }
+        baseline.brewHardening = issues.map(\.id)
+    }
+
     // MARK: Events
 
-    /// Alerts notify when they are new. An unlock notice notifies even when it joins an earlier
-    /// event: the agent already sends each caller once per window.
+    /// Alerts make a banner when they are new; the banner waits for the end of the check pass
+    /// (`flushBanners`), so findings that arrive together make one. Unlock notices post their own.
     private func record(_ event: WatchEvent, notify: Bool = true) {
         var event = event
         event.title = WatchRedact.text(event.title)
@@ -328,7 +534,27 @@ final class Watcher {
         let isNotice = event.detector == .unlockUse
         guard isNew || isNotice else { return }
         WatchFiles.save(log, to: paths.events)
-        if notify, isNotice || event.severity == .alert { notifier.post(title: "Keyling Watch", body: Self.notification(for: event)) }
+        if notify, isNotice || event.severity == .alert { pendingBanners.append(event) }
+    }
+
+    private var pendingBanners: [WatchEvent] = []
+
+    /// Posts what this pass found: one banner, led by the worst. Snoozed, only rank 3 shows.
+    private func flushBanners(now: Date = Date()) {
+        let events = pendingBanners
+        pendingBanners = []
+        if let banner = Self.banner(for: events, snoozed: settings.isSnoozed(at: now)) {
+            notifier.post(title: "Keyling Watch", body: banner)
+        }
+    }
+
+    /// The one banner for a pass, or nil. Pure, for tests.
+    static func banner(for events: [WatchEvent], snoozed: Bool) -> String? {
+        let shown = snoozed ? events.filter { $0.rank >= 3 } : events
+        // Stable: the first of the highest rank leads.
+        guard let lead = shown.enumerated().max(by: { ($0.element.rank, -$0.offset) < ($1.element.rank, -$1.offset) })?.element else { return nil }
+        let rest = shown.count - 1
+        return notification(for: lead) + (rest > 0 ? " Also \(rest) more finding\(rest == 1 ? "" : "s") in Keyling." : "")
     }
 
     static func notification(for e: WatchEvent) -> String {
@@ -341,6 +567,8 @@ final class Watcher {
         case .scanners: return "\(e.title). If you didn't start it, open Keyling to see details."
         case .cookies: return "\(e.title). If you didn't start it, open Keyling to see details."
         case .unlockUse: return "\(e.title). If you don't know it, lock it from the menu bar."
+        case .plaintextKeys: return "\(e.title). Open Keyling to see where."
+        case .installs: return "\(e.title). If you didn't install it, open Keyling to see details."
         }
     }
 
@@ -384,6 +612,7 @@ final class Watcher {
         queue.async { [self] in
             if on { settings.off.remove(d) } else { settings.off.insert(d) }
             WatchFiles.save(settings, to: paths.settings)
+            settingsSignature = WatchStat.signature([paths.settings])
             if on && d == .autostart { checkAutostart(silent: false) }
             if on && d == .switches { checkSwitches() }
             push()
@@ -518,6 +747,13 @@ final class WatchCenter: ObservableObject {
         acknowledge()
         watcher?.markSeen(nil)
     }
+
+    /// Pause banners for an hour or until tomorrow morning; nil resumes them.
+    func snooze(_ choice: WatchSnooze.Choice?) {
+        watcher?.snooze(until: choice.map { WatchSnooze.until($0) })
+    }
+
+    var snoozeText: String? { WatchSnooze.describe(snapshot.settings) }
 
     var summary: String {
         let n = snapshot.unseenAlerts

@@ -57,10 +57,31 @@ enum Callers {
     }
 
     /// One Claude Code session or one terminal app is one caller, per immediate program.
+    /// Ends in `|routine` when `isRoutine(chain)`: the marker is appended after the verified flag,
+    /// so no program name can produce it.
     static func group(chain: [Link], claudePid: pid_t?, outermost: (pid: pid_t, name: String)?) -> String {
         let top = claudePid.map { "claude-code:\($0)" } ?? outermost.map { "\($0.name):\($0.pid)" } ?? "none"
         let immediate = chain.first.map { "\($0.text)/\($0.verified)" } ?? "none"
-        return top + "|" + immediate
+        return top + "|" + immediate + (isRoutine(chain) ? routineMark : "")
+    }
+
+    static let routineMark = "|routine"
+
+    /// Apple's tools that only start the next program and run no code of their own.
+    static let execWrappers: Set = ["login", "sudo", "timeout", "env", "nice", "nohup", "time"]
+
+    /// The everyday callers of an open unlock: the signature-checked Claude Code, or a terminal
+    /// app, with only Apple-signed shells (and login/sudo) in between. Anything else between
+    /// (node, python, an unverified program, npm under Claude Code) is not routine. Names only:
+    /// a shell fed by `curl | sh` in a terminal still counts as typed here.
+    static func isRoutine(_ chain: [Link]) -> Bool {
+        for link in chain {
+            if link.isClaudeCode { return true }
+            guard link.verified else { return false }
+            if WatchRules.shells.contains(link.name) || execWrappers.contains(link.name) { continue }
+            return WatchRules.terminals.contains(link.name) || WatchRules.editorHelpers.contains(link.name)
+        }
+        return false
     }
 
     static func usedBy(_ chain: [Link]) -> String {

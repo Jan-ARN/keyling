@@ -14,6 +14,18 @@ enum UnlockNotice {
         /// The program that used it, for "Lock & stop app". Checked again before anything is stopped.
         var pid: Int32? = nil
         var program: String? = nil
+        /// Recorded without a banner: see `isRoutine`.
+        var routine: Bool? = nil
+    }
+
+    /// A caller that needs no banner: its chain is routine (verified Claude Code or a terminal,
+    /// with only shells in between; `Callers.isRoutine`) and the program using the secret is a
+    /// client, not a script runner. npm under Claude Code (gh ← sh ← node ← zsh ← Claude Code)
+    /// and `keyling exec node x.js` from Claude Code are not routine.
+    static func isRoutine(group: String, program: String?) -> Bool {
+        guard group.hasSuffix(Callers.routineMark), let program, !program.isEmpty else { return false }
+        if program == "keyling" || program == "devlogin" { return false }
+        return !WatchRules.isScriptRunner(WatchProc(name: program)) && !WatchRules.isInterpreter(program)
     }
 
     static let fileName = "unlock-notices.jsonl"
@@ -33,7 +45,9 @@ enum UnlockNotice {
         guard windows.noteCaller(key, caller.group) else { return }
         let settings = WatchFiles.load(WatchSettings.self, from: folder + "/watch-settings.json") ?? WatchSettings()
         guard settings.isOn(.unlockUse) else { return }
-        append(Line(date: Date(), id: key.id, usedBy: caller.usedBy, pid: pid, program: pid.flatMap(programName)),
+        let program = pid.flatMap(programName)
+        append(Line(date: Date(), id: key.id, usedBy: caller.usedBy, pid: pid, program: program,
+                    routine: isRoutine(group: caller.group, program: program) ? true : nil),
                to: folder + "/" + fileName)
     }
 
