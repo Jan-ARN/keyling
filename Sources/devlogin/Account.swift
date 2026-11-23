@@ -40,12 +40,26 @@ struct AccountMeta: Codable, Equatable {
     private(set) var legacyEnvironment: String?
     var role = ""
     var description = ""
-    var server = ""
+    /// Hosts this login works on, e.g. the web UI and the API the mobile app talks to. Web fill
+    /// types only into a page on one of them (or a subdomain).
+    var servers: [String] = []
     var platform: LoginPlatform = .both
     var agentAllowed = true
 
     private enum CodingKeys: String, CodingKey {
-        case email, environment, role, description, server, platform, agentAllowed
+        case email, environment, role, description, server, servers, platform, agentAllowed
+    }
+
+    /// Trimmed, without empties or repeats (ignoring case), in the order given.
+    static func cleanServers(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        return list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Splits typed or pasted text into servers: commas, spaces and new lines separate them.
+    static func splitServers(_ text: String) -> [String] {
+        cleanServers(text.split { $0 == "," || $0.isWhitespace }.map(String.init))
     }
 
     init() {}
@@ -59,7 +73,12 @@ struct AccountMeta: Codable, Equatable {
         legacyEnvironment = rawEnvironment.flatMap { AccountEnvironment(rawValue: $0) == nil ? $0 : nil }
         role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
-        server = try c.decodeIfPresent(String.self, forKey: .server) ?? ""
+        // Older builds stored one `server`.
+        if let list = try c.decodeIfPresent([String].self, forKey: .servers) {
+            servers = Self.cleanServers(list)
+        } else {
+            servers = Self.cleanServers([try c.decodeIfPresent(String.self, forKey: .server) ?? ""])
+        }
         platform = try c.decodeIfPresent(LoginPlatform.self, forKey: .platform) ?? .both
         agentAllowed = try c.decodeIfPresent(Bool.self, forKey: .agentAllowed) ?? false
     }
@@ -70,7 +89,8 @@ struct AccountMeta: Codable, Equatable {
         try c.encode(legacyEnvironment ?? environment.rawValue, forKey: .environment)
         try c.encode(role, forKey: .role)
         try c.encode(description, forKey: .description)
-        try c.encode(server, forKey: .server)
+        try c.encode(servers, forKey: .servers)
+        try c.encode(servers.first ?? "", forKey: .server) // for an older build reading it back
         try c.encode(platform, forKey: .platform)
         try c.encode(agentAllowed, forKey: .agentAllowed)
     }

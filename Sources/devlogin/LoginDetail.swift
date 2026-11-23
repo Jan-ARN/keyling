@@ -18,6 +18,8 @@ struct AccountDetail: View {
     @State private var confirmDelete = false
     @State private var saveBurst = 0.0
     @State private var shake = 0
+    /// What is typed in the Server field but not yet a chip. Save adds it.
+    @State private var serverPending = ""
 
     init(original: Account?, toast: @escaping (String) -> Void, onDone: @escaping (String?) -> Void) {
         self.original = original
@@ -28,7 +30,10 @@ struct AccountDetail: View {
     }
 
     private var env: AccountEnvironment { draft.meta.environment }
-    private var isDirty: Bool { original == nil || draft != original || (!password.isEmpty && password != loadedPassword) }
+    private var isDirty: Bool {
+        original == nil || draft != original || (!password.isEmpty && password != loadedPassword)
+            || !AccountMeta.splitServers(serverPending).isEmpty
+    }
 
     var body: some View {
         DetailPage {
@@ -150,8 +155,8 @@ struct AccountDetail: View {
             TextField("Role", text: $draft.meta.role, prompt: Text("owner, admin, editor…").foregroundStyle(.tertiary))
         }
         RowDivider()
-        FormRow("Server") {
-            TextField("Server", text: $draft.meta.server, prompt: Text("Optional").foregroundStyle(.tertiary))
+        FormRow(draft.meta.servers.count > 1 ? "Servers" : "Server") {
+            ServerField(servers: $draft.meta.servers, pending: $serverPending)
         }
         RowDivider()
         FormRow("Notes", alignment: .firstTextBaseline) {
@@ -239,12 +244,15 @@ struct AccountDetail: View {
     private func revert() {
         guard let original else { return }
         draft = original
+        serverPending = ""
         password = ""
         loadedPassword = nil
         revealed = false
     }
 
     private func save() {
+        draft.meta.servers = AccountMeta.cleanServers(draft.meta.servers + AccountMeta.splitServers(serverPending))
+        serverPending = ""
         if validationError != nil {
             withAnimation(.linear(duration: 0.4)) { shake += 1 }
             return
@@ -265,5 +273,103 @@ struct AccountDetail: View {
         withAnimation(.easeOut(duration: 0.6)) { saveBurst = 1 }
         toast(original == nil ? "Added \(draft.name)" : "Saved")
         if original == nil || original?.id != draft.id { onDone(draft.id) }
+    }
+}
+
+// MARK: - Servers
+
+/// The hosts a login works on, as chips: the web UI, the API the mobile app uses, a workspace.
+/// Return, a comma or a space turns what was typed into a chip, a pasted list is split, and ⌫ in
+/// the empty field removes the last chip.
+struct ServerField: View {
+    @Binding var servers: [String]
+    @Binding var pending: String
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(servers, id: \.self) { server in
+                HStack(spacing: 4) {
+                    Text(server).lineLimit(1)
+                    Button {
+                        servers.removeAll { $0 == server }
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Remove \(server)")
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 7)
+                .padding(.vertical, 3)
+                .background(.secondary.opacity(0.14), in: Capsule())
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
+            TextField("Server", text: $pending,
+                      prompt: Text(servers.isEmpty ? "Optional, e.g. team.example.com" : "Add another").foregroundStyle(.tertiary))
+                .frame(minWidth: 140)
+                .onSubmit(commit)
+                .onChange(of: pending) { _, text in
+                    if text.contains(where: { $0 == "," || $0.isWhitespace }) { commit() }
+                }
+                .onKeyPress(.delete) {
+                    guard pending.isEmpty, !servers.isEmpty else { return .ignored }
+                    servers.removeLast()
+                    return .handled
+                }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: servers)
+    }
+
+    private func commit() {
+        let added = AccountMeta.splitServers(pending)
+        pending = ""
+        if !added.isEmpty { servers = AccountMeta.cleanServers(servers + added) }
+    }
+}
+
+/// Lays children out left to right and wraps to a new line when the row is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for (index, size) in row.items {
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for (index, subview) in subviews.enumerated() {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            let needed = row.items.isEmpty ? size.width : row.width + spacing + size.width
+            if needed > width, !row.items.isEmpty {
+                rows.append(row)
+                row = Row()
+            }
+            row.width = row.items.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.items.append((index, size))
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
     }
 }
