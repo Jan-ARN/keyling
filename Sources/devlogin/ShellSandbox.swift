@@ -155,7 +155,7 @@ enum ShellSandbox {
                                   "/usr/bin/login", "/usr/bin/screen", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
                                   "/usr/bin/sfltool"]
 
-    static func profile(home: String, support: String, allowed: [String] = [], gitTracked: [String] = []) -> String {
+    static func profile(home: String, support: String, allowed: [String] = [], git: GitAllowance? = nil) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -172,10 +172,14 @@ enum ShellSandbox {
         allow.append("(regex \(re("/(" + replacedByToolsNames.map(escapeRegex).joined(separator: "|") + ")$")))")
         allow.append("(regex \(re(#"/\.git/"#)))")
         allow.append("(subpath \(q(support)))")
-        allow += trackedRules(gitTracked)
+        if let git { allow.append("(subpath \(q(git.repo)))") }
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
         lines.append("(deny file-write-unlink " + gitHistory.map { "(regex \(re($0)))" }.joined(separator: " ") + ")")
+        if let git {
+            let keep = git.keep.map { $0.hasSuffix("/") ? "(subpath \(q(String($0.dropLast()))))" : "(literal \(q($0)))" }
+            lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
+        }
         if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
@@ -200,21 +204,6 @@ enum ShellSandbox {
                       #"objects$"#, #"objects/[0-9a-f][0-9a-f]$"#, #"objects/pack$"#, #"objects/info$"#, #"refs$"#, #"logs$"#]
         return inside.flatMap { [#"/\.git/"# + $0, #"/\.git/modules/.+/"# + $0] }
     }()
-
-    /// One regex per folder keeps the profile small: a large checkout tracks thousands of files.
-    static func trackedRules(_ paths: [String]) -> [String] {
-        var byFolder: [String: [String]] = [:]
-        for path in paths where !path.contains("\"") && !path.contains("\n") {
-            byFolder[(path as NSString).deletingLastPathComponent, default: []].append((path as NSString).lastPathComponent)
-        }
-        return byFolder.keys.sorted().flatMap { folder -> [String] in
-            let names = byFolder[folder]!.map(escapeRegex)
-            return stride(from: 0, to: names.count, by: 200).map { start in
-                let chunk = names[start..<min(start + 200, names.count)].joined(separator: "|")
-                return "(regex \(re("^" + escapeRegex(folder) + "/(" + chunk + ")$")))"
-            }
-        }
-    }
 
     // MARK: Plain git commands
 
@@ -298,31 +287,49 @@ enum ShellSandbox {
         }
     }
 
-    static let maximumTracked = 30_000
+    /// What a plain git command may delete: its repo, minus everything git could not restore.
+    /// `keep` lists untracked and ignored entries (except build folders), uncommitted changes
+    /// (except for `git stash`, which saves them first), submodules, and every folder above those,
+    /// so none of it can be deleted or moved away. Folders end in "/". A short list, unlike the
+    /// tracked files: a profile with thousands of rules crashes sandbox-exec.
+    struct GitAllowance: Equatable {
+        var repo: String
+        var keep: [String]
+    }
 
-    /// What a plain git command may delete: tracked files whose content is in the last commit, and
-    /// their folders. Never untracked work or uncommitted changes (except for `git stash`, which
-    /// saves them first), so whatever runs under this allowance, nothing is lost that git can't
-    /// restore. A repo at home or directly in a top-level folder gets nothing: there `git init`
-    /// would turn everything into "the repo".
-    static func plainGitAllowance(_ command: String, cwd: String, home: String) -> [String] {
-        guard let plain = plainGit(command, cwd: cwd) else { return [] }
+    static let maximumKept = 5_000
+
+    /// No allowance for a repo at home or directly in a top-level folder: there `git init` would
+    /// turn everything into "the repo".
+    static func plainGitAllowance(_ command: String, cwd: String, home: String) -> GitAllowance? {
+        guard let plain = plainGit(command, cwd: cwd) else { return nil }
         let repo = plain.repo
-        guard repo.hasPrefix(home + "/"), repo.dropFirst(home.count + 1).split(separator: "/").count >= 2 else { return [] }
-        guard let listing = SafeGit.output(SafeGit.tool, repo, ["ls-files", "-z"]),
-              let status = SafeGit.output(SafeGit.tool, repo, ["--no-optional-locks", "status", "--porcelain", "-z", "-uno", "--no-renames"])
-        else { return [] }
-        let changed = plain.stashes ? [] : Set(status.split(separator: "\0").map { repo + "/" + $0.dropFirst(3) })
-        let files = listing.split(separator: "\0").map { repo + "/" + $0 }
-        guard !files.isEmpty, files.count <= maximumTracked else { return [] }
-        var folders = Set<String>()
-        for file in files {
-            var folder = (file as NSString).deletingLastPathComponent
+        guard repo.hasPrefix(home + "/"), repo.dropFirst(home.count + 1).split(separator: "/").count >= 2 else { return nil }
+        guard let status = SafeGit.run(SafeGit.tool, repo, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored",
+                                                            "--untracked-files=normal", "--no-renames"]), status.status == 0,
+              let stage = SafeGit.run(SafeGit.tool, repo, ["ls-files", "-z", "--stage"]), stage.status == 0 else { return nil }
+        var keep = Set<String>()
+        for record in status.output.split(separator: "\0") where record.count > 3 {
+            let code = record.prefix(2), path = repo + "/" + record.dropFirst(3)
+            switch code {
+            case "!!" where isFreeToDelete(path.hasSuffix("/") ? String(path.dropLast()) : path, home: home): continue
+            case "!!", "??": keep.insert(path)
+            default: if !plain.stashes { keep.insert(path) }
+            }
+        }
+        // Submodules are repos of their own, with their own uncommitted work.
+        for record in stage.output.split(separator: "\0") where record.hasPrefix("160000 ") {
+            if let tab = record.firstIndex(of: "\t") { keep.insert(repo + "/" + record[record.index(after: tab)...] + "/") }
+        }
+        guard keep.count <= maximumKept else { return nil }
+        var folders: Set<String> = [repo]
+        for entry in keep {
+            var folder = ((entry.hasSuffix("/") ? String(entry.dropLast()) : entry) as NSString).deletingLastPathComponent
             while folder.count > repo.count, folders.insert(folder).inserted {
                 folder = (folder as NSString).deletingLastPathComponent
             }
         }
-        return files.filter { !changed.contains($0) } + folders.sorted()
+        return GitAllowance(repo: repo, keep: (keep.union(folders)).sorted())
     }
 
     /// Found by looking for `.git`, not by asking git: git would run programs named in the repo's config.
@@ -388,8 +395,8 @@ enum ShellSandbox {
             allowed = pass.paths
         }
         let payload = evalPayload(shellString) ?? ""
-        let tracked = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
-        let profile = profile(home: home, support: support, allowed: allowed, gitTracked: tracked)
+        let git = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
+        let profile = profile(home: home, support: support, allowed: allowed, git: git)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
         // gc can't delete loose objects in here, so it would only add packs. Jan's terminal runs it.

@@ -299,10 +299,11 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   bookkeeping except objects, packs, refs and logs (submodules included).
 - **Plain git commands.** A Bash call made only of git commands (`&&` or `;`, optional `cd` or
   `-C`, no forcing flags, no pipes or `$`) where one rewrites the tree (`checkout`, `switch`,
-  `pull`, `merge`, `rebase`, `stash`, …) may unlink the repo's tracked files that are unchanged
-  since the last commit, and their folders. Uncommitted changes and untracked files stay
-  protected (`git stash` may also take changed files: it saves them first), so whatever runs
-  under that allowance, git can restore what it removed. No allowance for a repo at home or
+  `pull`, `merge`, `rebase`, `stash`, …) may unlink in its repo, except: untracked and ignored
+  files (build folders aside), uncommitted changes (`git stash` may take those: it saves them
+  first), submodules, and every folder above them. So whatever runs under that allowance, git
+  can restore what it removed. The exceptions are listed rather than the tracked files: a
+  profile with thousands of rules crashes `sandbox-exec`. No allowance for a repo at home or
   directly in a top-level folder. Discards (`git restore`, `checkout -- <path>`,
   `reset --hard`) ask Jan for the changed files they would overwrite.
   Fails closed: a missing or bad pass gives the strict profile, a broken profile runs nothing.

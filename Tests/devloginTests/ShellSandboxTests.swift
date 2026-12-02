@@ -27,10 +27,10 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     @discardableResult
-    private func run(_ command: String, allowed: [String] = [], gitTracked: [String] = []) -> Int32 {
+    private func run(_ command: String, allowed: [String] = [], git: ShellSandbox.GitAllowance? = nil) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, gitTracked: gitTracked),
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, git: git),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
@@ -118,31 +118,53 @@ final class ShellSandboxTests: XCTestCase {
         }
     }
 
-    /// Whatever runs under a plain git command's allowance, only committed content can go.
-    func testPlainGitAllowanceKeepsUncommittedWork() throws {
-        let repo = home + "/workspace/app"
-        try "node_modules/\n".write(toFile: repo + "/.gitignore", atomically: false, encoding: .utf8)
-        try "a".write(toFile: repo + "/src/a.rs", atomically: false, encoding: .utf8)
-        run("cd app && git init -q && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm one")
-        try "changed".write(toFile: repo + "/src/a.rs", atomically: false, encoding: .utf8)
-        try "new".write(toFile: repo + "/src/new.rs", atomically: false, encoding: .utf8)
-        let allowance = ShellSandbox.plainGitAllowance("git checkout main", cwd: repo, home: DeleteGuard.canonical(home))
-        XCTAssertFalse(allowance.isEmpty)
-        run("rm -f app/src/main.rs app/src/a.rs app/src/new.rs app/.git/objects/*/* ; mv app/.git/objects app/o", gitTracked: allowance)
-        XCTAssertFalse(exists("/workspace/app/src/main.rs"), "committed and unchanged: git can restore it")
-        XCTAssertTrue(exists("/workspace/app/src/a.rs"), "uncommitted change")
-        XCTAssertTrue(exists("/workspace/app/src/new.rs"), "untracked")
-        XCTAssertTrue(exists("/workspace/app/.git/objects"), "history")
-        XCTAssertTrue(exists("/workspace/app/src"))
-        XCTAssertEqual(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), [],
-                       "no repo at ~/workspace itself")
+    /// Unsandboxed, for setting up a repo.
+    private func git(_ args: String...) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", home + "/workspace/app", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try! p.run()
+        p.waitUntilExit()
     }
 
-    /// a large checkout tracks thousands of files; the profile must stay quick.
+    /// A real checkout works, and whatever else runs under the allowance, only what git can
+    /// restore can go.
+    func testPlainGitAllowanceKeepsUncommittedWork() throws {
+        let app = home + "/workspace/app"
+        try "node_modules/\n.env\n".write(toFile: app + "/.gitignore", atomically: false, encoding: .utf8)
+        try "a".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        git("init", "-q", "-b", "master")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        git("checkout", "-qb", "two")
+        git("rm", "-q", "src/main.rs")
+        git("commit", "-qm", "two")
+        git("checkout", "-q", "master")
+        try "changed".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        try "new".write(toFile: app + "/src/new.rs", atomically: false, encoding: .utf8)
+        try "secret".write(toFile: app + "/.env", atomically: false, encoding: .utf8)
+
+        let allowance = try XCTUnwrap(ShellSandbox.plainGitAllowance("git checkout two", cwd: app, home: DeleteGuard.canonical(home)))
+        XCTAssertEqual(run("cd app && git checkout -q two", git: allowance), 0)
+        XCTAssertFalse(exists("/workspace/app/src/main.rs"), "the checkout removed it")
+        XCTAssertEqual(try String(contentsOfFile: app + "/src/a.rs", encoding: .utf8), "changed")
+
+        run("rm -rf app/src app/.env app/.gitignore; mv app/src app/s; mv app \(root!)/gone; rm -rf app/.git/objects", git: allowance)
+        XCTAssertFalse(exists("/workspace/app/.gitignore"), "committed and unchanged: git can restore it")
+        XCTAssertTrue(exists("/workspace/app/src/a.rs"), "uncommitted change")
+        XCTAssertTrue(exists("/workspace/app/src/new.rs"), "untracked")
+        XCTAssertTrue(exists("/workspace/app/.env"), "ignored")
+        XCTAssertTrue(exists("/workspace/app/.git/objects"), "history")
+        XCTAssertNil(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), "no repo at ~/workspace itself")
+    }
+
+    /// The allowance must not grow with the repo: thousands of rules crash sandbox-exec.
     func testLargeAllowanceStartsQuickly() {
-        let paths = (0..<1300).flatMap { d in (0..<6).map { home + "/workspace/big/dir\(d)/file-\($0).tsx" } }
+        let keep = (0..<ShellSandbox.maximumKept).map { home + "/workspace/big/dir\($0 / 10)/file-\($0).tsx" }
         let start = Date()
-        XCTAssertEqual(run("true", gitTracked: paths), 0)
+        XCTAssertEqual(run("true", git: ShellSandbox.GitAllowance(repo: home + "/workspace/big", keep: keep)), 0)
         XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
     }
 
