@@ -284,30 +284,50 @@ shadow a record.
   check per connection still holds, so only the trusted gh binary is ever served.
 
 
-## Delete guard (`DeleteGuard.swift`)
+## Delete guard (`ShellSandbox.swift`, `DeleteGuard.swift`)
 
-`keyling delete-guard` is a Claude Code PreToolUse hook on Bash. A command that can delete files
-(`rm`, `rmdir`, `unlink`, `find -delete`, `git clean`, `git worktree remove|prune`,
-`rsync --delete`, `dd of=`, `diskutil erase`, or a script calling `rmtree`, `fs.rm`, …) runs
-only after Jan approves it with Touch ID or his password. Added after a cleanup loop built its
-`rm -rf` path from a zsh variable that came out empty and deleted `~/workspace`.
+Added after a cleanup loop built its `rm -rf` path from a zsh variable that came out empty and
+deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
 
-- **Preview first.** The command runs once in Jan's shell (zsh `-f`) under `sandbox-exec`: no
-  file writes outside its own folder, no network, no signals to other processes, no
-  `osascript`/`open`/`launchctl`/`sudo`. The deleters on PATH are stubs that record their
-  operands after the shell expanded them, so `rm -rf "$p"` shows the real path. `find -delete`,
-  `git clean` and `rsync --delete` are run in their dry-run modes. Absolute `/bin/rm` and the
-  like are rewritten to bare names so the stubs catch them.
-- **The prompt names the target**: size, file count, git repos with uncommitted or unpushed
-  work, and a warning for an empty path, `/`, the home folder, a top-level folder in it, or the
-  folder Claude works in. A refusal tells Claude the full list and not to work around it.
-- **Fails closed.** Once the text looks like a delete, an unreadable hook input, a failed or
-  timed-out preview, or an empty preview still ends in the prompt. Every decision is appended
-  to `delete-guard.log` in the support folder (targets only, plus the command).
-- **Limits.** Matching is on the raw text, so quoted mentions (`grep "rm -rf"`) also ask. A
-  script's own deletes can't be listed. The preview runs the command's reads, which is the
-  same as running it without its writes. The hook only sees Bash: a model that edits
-  `~/.claude/settings.json` can remove it, so that file needs its own protection.
+- **`keyling-shell` blocks.** Set as `CLAUDE_CODE_SHELL_PREFIX`, it receives every shell string
+  Claude Code runs (Bash calls, hooks, MCP server starts) and runs it under `sandbox-exec`. In
+  the home folder, `/Applications` and `/Volumes` nothing may be unlinked or renamed, whatever
+  program does it (rm, mv, python, perl, a script, `sed -i`). Exceptions: rebuildable folders
+  (`node_modules`, `target`, `build`, `DerivedData`, caches, …), temp and swap files, files tools
+  replace by renaming (`package-lock.json`, `Cargo.lock`, `project.pbxproj`, …), git's own
+  `.git/` bookkeeping except objects and packs, and the working tree of a plain
+  `git checkout|switch|pull|merge|rebase|stash` (no forcing flags, no `;`, `|`, `$`).
+  Fails closed: a missing or bad pass gives the strict profile, a broken profile runs nothing.
+- **It also closes the ways out:** no writes to Claude Code settings (any
+  `.claude/settings*.json`, hooks, plugins), Keyling's binary and app, shell rc files,
+  `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks; no `osascript`, `open`, LaunchServices,
+  Apple events, `launchctl`, `crontab`, `at`, `shortcuts`, `automator`, `sudo`, `screen`, `tmux`;
+  no ssh to this Mac. The sandbox is inherited by every child process and cannot be lifted
+  from inside.
+- **`keyling delete-guard` asks.** A PreToolUse hook on Bash, Write, Edit, MultiEdit and
+  NotebookEdit, and the only shell string `keyling-shell` runs unsandboxed (exact match of the
+  hook command; Bash calls always arrive wrapped in Claude Code's `eval`). For a delete it runs
+  the command once in a stricter sandbox (no writes, network or signals) with `rm` and friends
+  replaced by stubs that record their expanded operands, so `rm -rf "$p"` shows the real path.
+  Targets the sandbox would allow anyway pass silently. For the rest Jan gets a popup in plain
+  words: what would go, size, file count, projects with work that exists only on this Mac, and
+  a warning for the whole disk, home, a top-level folder or the folder Claude works in. No
+  command is shown. "Don't Delete" is the default button and the answer after 110 s; approving
+  needs Touch ID or the password.
+- **One-time pass.** On approval the hook writes a random token to `delete-passes/` (readable
+  and writable only outside the sandbox, valid 2 minutes) with the exact command and the
+  approved paths, and returns `updatedInput` with `: KEYLING_DELETE_PASS=<token>;` in front.
+  `keyling-shell` deletes the pass on first use and honours it only if the `eval` payload is
+  exactly that marker plus that command; only the listed paths are opened. A script delete the
+  preview can't list opens the whole home folder for that one run, and the popup says so.
+- **Write and Edit** of a protected file need the same popup and Touch ID.
+- **Limits.** Truncating or overwriting a file is not a delete and is not blocked. MCP servers
+  are sandboxed too, so an MCP tool that deletes in home fails. `xcrun simctl spawn` runs a
+  program through CoreSimulator, outside the sandbox. `.git/config` is writable (git needs it),
+  so `core.hooksPath` could point a later, unsandboxed git run in Jan's terminal at a script.
+  A user can still switch the prefix off in a terminal outside Claude; managed settings
+  (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned) make that
+  harder. Every decision is appended to `delete-guard.log`.
 
 ## Watch
 

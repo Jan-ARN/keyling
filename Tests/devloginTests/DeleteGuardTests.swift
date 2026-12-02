@@ -26,8 +26,17 @@ final class DeleteGuardTests: XCTestCase {
 
     private func input(_ command: String, cwd: String? = nil) -> Data {
         try! JSONSerialization.data(withJSONObject: [
-            "tool_name": "Bash", "tool_input": ["command": command], "cwd": cwd ?? home + "/workspace/app",
+            "tool_name": "Bash", "tool_input": ["command": command, "description": "test"], "cwd": cwd ?? home + "/workspace/app",
         ])
+    }
+
+    private func decide(_ data: Data, confirm: (DeleteGuard.Ask) throws -> Void,
+                        issued: ((String, [String]?) -> Void)? = nil) -> DeleteGuard.Decision {
+        DeleteGuard.decide(data, environment: environment, home: home, support: root.appendingPathComponent("support").path,
+                           confirm: confirm) { command, paths in
+            issued?(command, paths)
+            return String(repeating: "a", count: 32)
+        }
     }
 
     func testRecognisesDeletes() {
@@ -46,32 +55,75 @@ final class DeleteGuardTests: XCTestCase {
         }
     }
 
-    func testNotABashCallPasses() {
+    func testOtherToolsPass() {
         let data = try! JSONSerialization.data(withJSONObject: ["tool_name": "Read", "tool_input": ["file_path": "/x"]])
-        let result = DeleteGuard.decide(data, environment: environment, home: home) { _ in XCTFail("asked") }
-        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(decide(data) { _ in XCTFail("asked") }.code, 0)
     }
 
     /// The command that deleted ~/workspace on 2026-12-02: zsh does not split `$x`, so `$2` is
-    /// empty and the target is the whole folder. The preview must name it, and delete nothing.
-    func testPreviewResolvesTheEmptyVariableAndDeletesNothing() {
+    /// empty and the target is the whole folder. The popup must say so in words, and nothing goes.
+    func testTodaysCommandIsShownInPlainWordsAndDeletesNothing() {
         let command = #"x="app pitlane"; set -- $x; p=$2; [[ $p = /* ]] || p=\#(home!)/workspace/$p; rm -rf "$p""#
-        var asked: String?
-        let result = DeleteGuard.decide(input(command), environment: environment, home: home) { reason in
-            asked = reason
+        var asked: DeleteGuard.Ask?
+        let result = decide(input(command)) { ask in
+            asked = ask
             throw CLIError("denied in test")
         }
         XCTAssertEqual(result.code, 2)
-        XCTAssertTrue(asked?.contains("⚠ ~/workspace (") == true, asked ?? "")
-        XCTAssertTrue(result.message.contains("1 git repo"), result.message)
+        XCTAssertEqual(asked?.title, "Claude wants to delete the folder “workspace” in your home folder")
+        XCTAssertTrue(asked?.body.contains("⚠️ Claude is working inside this folder right now.") == true, asked?.body ?? "")
+        XCTAssertTrue(asked?.body.contains("It holds 1 project") == true, asked?.body ?? "")
+        XCTAssertFalse(asked?.body.contains("rm ") == true, "no command in the popup")
         XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/workspace/app/main.rs"))
         XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/workspace/notes.md"))
     }
 
-    func testApprovalLetsTheCommandRun() {
-        let result = DeleteGuard.decide(input("rm -rf " + home + "/workspace/notes.md"), environment: environment, home: home) { _ in }
+    func testApprovalHandsOutAPassForTheseTargetsOnly() throws {
+        let command = "rm -rf " + home + "/workspace/notes.md"
+        var pass: (String, [String]?)?
+        let result = decide(input(command), confirm: { _ in }, issued: { pass = ($0, $1) })
         XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(pass?.0, command)
+        XCTAssertEqual(pass?.1, [home + "/workspace/notes.md"])
+        let json = try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any]
+        let specific = json?["hookSpecificOutput"] as? [String: Any]
+        let updated = specific?["updatedInput"] as? [String: Any]
+        XCTAssertEqual(specific?["permissionDecision"] as? String, "allow")
+        XCTAssertEqual(updated?["command"] as? String, ShellSandbox.marker(String(repeating: "a", count: 32)) + " " + command)
+        XCTAssertEqual(updated?["description"] as? String, "test", "other fields stay")
         XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/workspace/notes.md"), "the guard itself never deletes")
+    }
+
+    func testRebuildableFoldersAndTempFilesGoWithoutAsking() throws {
+        try FileManager.default.createDirectory(atPath: home + "/workspace/app/node_modules/x", withIntermediateDirectories: true)
+        let result = decide(input("rm -rf node_modules /tmp/whatever-\(UUID().uuidString)")) { _ in XCTFail("asked") }
+        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(result.output, "")
+    }
+
+    func testScriptDeleteAsksAndGetsAPassWithoutPaths() {
+        var asked: DeleteGuard.Ask?
+        var paths: [String]?? = .none
+        _ = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), confirm: { asked = $0 }, issued: { paths = $1 })
+        XCTAssertEqual(asked?.title, "Claude wants to run a program that deletes files")
+        XCTAssertEqual(paths, .some(nil))
+    }
+
+    func testEditingSafetyFilesAsks() {
+        for path in [home + "/.claude/settings.json", home + "/workspace/app/.claude/settings.local.json", home + "/.zshrc",
+                     home + "/workspace/app/.git/hooks/pre-commit", home + "/Library/LaunchAgents/x.plist"] {
+            let data = try! JSONSerialization.data(withJSONObject: ["tool_name": "Edit", "tool_input": ["file_path": path], "cwd": home!])
+            var asked = false
+            let result = decide(data) { ask in
+                asked = true
+                XCTAssertEqual(ask.title, "Claude wants to change one of its safety files")
+                throw CLIError("denied in test")
+            }
+            XCTAssertTrue(asked, path)
+            XCTAssertEqual(result.code, 2, path)
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["tool_name": "Write", "tool_input": ["file_path": home + "/workspace/app/main.rs"], "cwd": home!])
+        XCTAssertEqual(decide(data) { _ in XCTFail("asked") }.code, 0)
     }
 
     func testAbsoluteRmAndFindDeleteAreRecorded() {
@@ -81,10 +133,9 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: home + "/workspace/app/main.rs"))
     }
 
-    func testEmptyArgumentIsFlagged() {
+    func testEmptyArgumentIsRecorded() {
         let preview = DeleteGuard.preview(command: #"rm -rf """#, cwd: home, shell: "/bin/zsh", environment: environment)
         XCTAssertEqual(preview.targets, [DeleteGuard.Target(tool: "rm", path: "")])
-        XCTAssertEqual(DeleteGuard.warning(for: "", home: home, cwd: home), "empty path: a variable in the command came out empty")
     }
 
     func testPreviewCannotWriteOrReachTheNetwork() {
@@ -96,8 +147,8 @@ final class DeleteGuardTests: XCTestCase {
     }
 
     func testWarnings() {
-        XCTAssertEqual(DeleteGuard.warning(for: "/", home: home, cwd: "/tmp"), "the whole disk")
-        XCTAssertEqual(DeleteGuard.warning(for: home, home: home, cwd: "/tmp"), "your whole home folder")
+        XCTAssertEqual(DeleteGuard.warning(for: "/", home: home, cwd: "/tmp"), "This is your whole disk.")
+        XCTAssertEqual(DeleteGuard.warning(for: home, home: home, cwd: "/tmp"), "This is your whole home folder.")
         XCTAssertNotNil(DeleteGuard.warning(for: home + "/workspace", home: home, cwd: "/tmp"))
         XCTAssertNotNil(DeleteGuard.warning(for: home + "/workspace/app", home: home, cwd: home + "/workspace/app/src"))
         XCTAssertNil(DeleteGuard.warning(for: home + "/workspace/app/build", home: home, cwd: home + "/workspace/app"))

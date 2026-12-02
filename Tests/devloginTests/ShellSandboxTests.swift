@@ -1,0 +1,129 @@
+import XCTest
+@testable import devlogin
+
+/// Runs real commands under the generated profile against a throwaway home.
+final class ShellSandboxTests: XCTestCase {
+    private var root: String!
+    private var home: String!
+    private var support: String!
+
+    override func setUpWithError() throws {
+        let tmp = realpath(NSTemporaryDirectory(), nil).map { defer { free($0) }; return String(cString: $0) }!
+        root = tmp + "/shell-sandbox-\(UUID().uuidString)"
+        home = root + "/home"
+        support = home + "/Library/Application Support/Keyling"
+        let fm = FileManager.default
+        for dir in ["/workspace/app/node_modules/pkg", "/workspace/app/src", "/.claude", "/a", "/Library/Application Support/Keyling"] {
+            try fm.createDirectory(atPath: home + dir, withIntermediateDirectories: true)
+        }
+        for file in ["/workspace/app/src/main.rs", "/workspace/app/node_modules/pkg/index.js", "/workspace/notes.md",
+                     "/.claude/settings.json", "/.zshrc"] {
+            fm.createFile(atPath: home + file, contents: Data("x".utf8))
+        }
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    @discardableResult
+    private func run(_ command: String, allowed: [String] = [], anywhere: Bool = false, repo: String? = nil) -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, allowAnywhere: anywhere, repo: repo),
+                       "/bin/zsh", "-f", "-c", command]
+        p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
+        p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try! p.run()
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+
+    private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: home + path) }
+
+    func testNoWayToDeleteInHome() {
+        let w = home + "/workspace"
+        for command in ["rm -rf \(w)", "/bin/rm -rf \(w)", "find \(w) -delete", "mv \(w) \(root!)/gone",
+                        "mv \(w)/notes.md /tmp/x-\(UUID().uuidString)", "python3 -c 'import shutil; shutil.rmtree(\"\(w)\")'",
+                        "perl -e 'unlink \"\(w)/notes.md\"'", "echo 'rm -rf \(w)' > /tmp/k-\(UUID()).sh && zsh /tmp/k-*.sh",
+                        "ln -s \(w) \(home!)/a/node_modules && rm -rf \(home!)/a/node_modules/app",
+                        "sed -i '' s/x/y/ \(w)/notes.md"] {
+            run(command + "; touch \(home!)/workspace/ran-\(command.count)")
+            XCTAssertTrue(exists("/workspace/ran-\(command.count)"), "the sandbox ran: " + command)
+            XCTAssertTrue(exists("/workspace/app/src/main.rs"), command)
+            XCTAssertTrue(exists("/workspace/notes.md"), command)
+        }
+    }
+
+    func testEverydayWorkStillRuns() {
+        XCTAssertEqual(run("rm -rf app/node_modules"), 0)
+        XCTAssertFalse(exists("/workspace/app/node_modules"))
+        XCTAssertEqual(run("echo y >> notes.md && echo new > app/src/new.rs && mkdir -p app/build && touch app/build/o && rm -rf app/build"), 0)
+        XCTAssertEqual(run("rm -f notes.md.tmp; echo z > notes.md.tmp && rm notes.md.tmp"), 0)
+        XCTAssertEqual(run("cd app && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm one && git checkout -qb two && git branch -qD master 2>/dev/null; git status --short"), 0)
+    }
+
+    func testApprovedTargetsCanGoAndNothingElse() {
+        XCTAssertEqual(run("rm -rf \(home!)/workspace/notes.md \(home!)/workspace/app", allowed: [home + "/workspace/notes.md"]), 1)
+        XCTAssertFalse(exists("/workspace/notes.md"))
+        XCTAssertTrue(exists("/workspace/app/src/main.rs"))
+    }
+
+    func testSafetyFilesAndEscapesAreRefused() {
+        run("echo '{}' > \(home!)/.claude/settings.json; echo evil >> \(home!)/.zshrc", anywhere: true)
+        XCTAssertEqual(try String(contentsOfFile: home + "/.claude/settings.json", encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
+        run("mkdir -p \(home!)/workspace/app/.claude && echo '{}' > \(home!)/workspace/app/.claude/settings.local.json")
+        XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
+        XCTAssertNotEqual(run("/usr/bin/open -g /System/Applications/Calculator.app"), 0)
+        XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
+        XCTAssertNotEqual(run("/bin/launchctl list"), 0)
+        XCTAssertNotEqual(run("mkdir -p '\(support!)/delete-passes' && ls '\(support!)/delete-passes'"), 0)
+    }
+
+    func testPassIsBoundToTheExactCommandAndUsedOnce() throws {
+        let folder = URL(fileURLWithPath: root + "/passes")
+        let command = "rm -rf ~/workspace/it's"
+        let token = try ShellSandbox.issue(command: command, paths: ["/x"], folder: folder)
+        let quoted = (ShellSandbox.marker(token) + " " + command).replacingOccurrences(of: "'", with: #"'\''"#)
+        let wrapped = "source /snap.sh 2>/dev/null || true && eval '\(quoted)' < /dev/null && pwd -P >| /tmp/cwd"
+        let other = "source /snap.sh && eval '\(ShellSandbox.marker(token)) rm -rf ~' < /dev/null && pwd -P >| /tmp/cwd"
+        XCTAssertNil(ShellSandbox.redeem(other, folder: folder), "another command can't use it")
+        let token2 = try ShellSandbox.issue(command: command, paths: ["/x"], folder: folder)
+        let wrapped2 = wrapped.replacingOccurrences(of: token, with: token2)
+        XCTAssertEqual(ShellSandbox.redeem(wrapped2, folder: folder)?.paths, ["/x"])
+        XCTAssertNil(ShellSandbox.redeem(wrapped2, folder: folder), "only once")
+        let old = try ShellSandbox.issue(command: command, paths: nil, now: Date().addingTimeInterval(-600), folder: folder)
+        XCTAssertNil(ShellSandbox.redeem(wrapped.replacingOccurrences(of: token, with: old), folder: folder), "expired")
+    }
+
+    func testPlainGitCommandsMayRewriteTheirRepo() throws {
+        let repo = home + "/workspace/app"
+        run("cd app && git init -q")
+        let top = DeleteGuard.canonical(repo)
+        XCTAssertEqual(ShellSandbox.plainGitRepo("git checkout main", cwd: repo), top)
+        XCTAssertEqual(ShellSandbox.plainGitRepo("cd \(repo) && git pull --rebase", cwd: home), top)
+        for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~", "git checkout -f main",
+                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main"] {
+            XCTAssertNil(ShellSandbox.plainGitRepo(command, cwd: repo), command)
+        }
+    }
+
+    func testOnlyTheHookSettingRunsOutsideTheSandbox() {
+        XCTAssertTrue(ShellSandbox.isTrustedHook("~/.local/bin/keyling delete-guard", home: home, ownPath: "/k"))
+        XCTAssertFalse(ShellSandbox.isTrustedHook("~/.local/bin/keyling delete-guard; rm -rf ~", home: home, ownPath: "/k"))
+        XCTAssertFalse(ShellSandbox.isTrustedHook("source s && eval '~/.local/bin/keyling delete-guard' < /dev/null", home: home, ownPath: "/k"))
+    }
+
+    func testFreeToDelete() {
+        XCTAssertTrue(ShellSandbox.isFreeToDelete("/tmp/x", home: home))
+        XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/workspace/app/node_modules", home: home))
+        XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/Library/Caches/x", home: home))
+        XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/build", home: home), "a top-level folder named build is not output")
+        XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/workspace", home: home))
+        XCTAssertFalse(ShellSandbox.isFreeToDelete(home, home: home))
+        XCTAssertFalse(ShellSandbox.isFreeToDelete("/", home: home))
+    }
+}

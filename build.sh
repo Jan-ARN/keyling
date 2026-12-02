@@ -72,6 +72,8 @@ if [[ "${1:-}" == install ]]; then
     cp -R "$APP" ~/Applications/
     BIN=~/Applications/Keyling.app/Contents/MacOS/keyling
     ln -sf "$BIN" ~/.local/bin/keyling
+    # Claude Code's CLAUDE_CODE_SHELL_PREFIX: the same binary, started under this name, sandboxes each command.
+    ln -sf "$BIN" ~/.local/bin/keyling-shell
     # Old scripts still call devlogin.
     ln -sf "$BIN" ~/.local/bin/devlogin
     # The gh wrapper is written by hand; point it at the new binary only if it is ours.

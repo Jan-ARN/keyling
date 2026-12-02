@@ -4,6 +4,10 @@ import AppKit
 // readable by the CLI without an extra "Allow" prompt.
 DebugSeams.refuseHalfConfigured()
 let arguments = Array(CommandLine.arguments.dropFirst())
+// Claude Code's shell prefix: every command it runs goes through the sandbox.
+if URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == ShellSandbox.executableName {
+    exit(ShellSandbox.main(arguments))
+}
 // Build-time only: build.sh renders the app icon with the same pixel art the app uses.
 if arguments.first == "__render-icon", arguments.count == 2 {
     do { try IconRenderer.writeIconset(to: URL(fileURLWithPath: arguments[1])) } catch { print(error); exit(1) }
@@ -19,7 +23,7 @@ if arguments.first == WebFill.helperCommand {
 if arguments.first == PromptGuard.command {
     exit(PromptGuard.main())
 }
-// Claude Code's Bash hook: deletes wait for Touch ID.
+// Claude Code's tool hook: deletes and safety-file edits wait for Jan.
 if arguments.first == DeleteGuard.command {
     exit(DeleteGuard.main())
 }

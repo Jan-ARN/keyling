@@ -1,14 +1,16 @@
+import AppKit
 import Foundation
 import LocalAuthentication
 
-/// Claude Code's PreToolUse hook for Bash: a command that can delete files runs only after Jan
-/// confirms it with Touch ID or his password. Before asking, the command runs once in a sandbox
-/// that forbids every write, all network and signals to other processes, with `rm` and friends
-/// replaced by stubs that record their fully expanded targets. The prompt then names what would
-/// really go, even when the path is built from variables.
+/// Claude Code's PreToolUse hook. The kernel-level block lives in `ShellSandbox` (keyling-shell):
+/// there, deleting in the home folder fails whatever runs it. This hook is the way through it.
+/// For a Bash call that looks like a delete, it runs the command once in a sandbox that forbids
+/// every write, all network and signals, with `rm` and friends replaced by stubs that record
+/// their expanded targets. Targets that would really be lost are shown to Jan in plain words;
+/// if he approves (popup, then Touch ID) the command gets a one-time pass for exactly those
+/// targets. For Write and Edit it asks before Claude changes a file that controls the protection.
 ///
-/// Fails closed: once a command looks like a delete, an unreadable input, a preview error or a
-/// timeout still ends in the prompt, never in a silent allow.
+/// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -269,16 +271,17 @@ enum DeleteGuard {
         var warning: String?
     }
 
+    /// A plain sentence for the popup when a target is far bigger than a delete usually is.
     static func warning(for path: String, home: String, cwd: String) -> String? {
-        if path.isEmpty { return "empty path: a variable in the command came out empty" }
-        if path == "/" { return "the whole disk" }
+        if path.isEmpty { return "The name came out empty, so the command is probably broken." }
+        if path == "/" { return "This is your whole disk." }
         let h = home.hasSuffix("/") ? String(home.dropLast()) : home
-        if path == h { return "your whole home folder" }
-        if h.hasPrefix(path + "/") { return "a folder that contains your home folder" }
-        if cwd == path || cwd.hasPrefix(path + "/") { return "the folder Claude is working in, or one above it" }
+        if path == h { return "This is your whole home folder." }
+        if h.hasPrefix(path + "/") { return "This folder contains your home folder." }
+        if cwd == path || cwd.hasPrefix(path + "/") { return "Claude is working inside this folder right now." }
         if path.hasPrefix(h + "/") {
             let depth = path.dropFirst(h.count + 1).split(separator: "/").count
-            if depth == 1 { return "a whole top-level folder in your home" }
+            if depth == 1 { return "This is a whole folder at the top of your home folder." }
         }
         return nil
     }
@@ -344,127 +347,241 @@ enum DeleteGuard {
         return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 
-    // MARK: Report
+    // MARK: Popup text
+
+    /// What Jan sees: no command, only what would be lost, in words.
+    struct Ask: Equatable {
+        var title: String
+        var body: String
+    }
 
     static func size(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    static func count(_ n: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        return f.string(from: NSNumber(value: n)) ?? String(n)
+    }
+
     static func display(_ path: String, home: String) -> String {
-        if path.isEmpty { return "\"\" (empty)" }
+        if path.isEmpty { return "(empty)" }
         let h = home.hasSuffix("/") ? String(home.dropLast()) : home
         if path == h { return "~" }
         return path.hasPrefix(h + "/") ? "~" + path.dropFirst(h.count) : path
     }
 
-    static func describe(_ f: Facts, home: String) -> String {
-        var parts: [String] = []
-        if !f.exists && !f.path.isEmpty { parts.append("does not exist now") }
-        if f.exists {
-            let more = f.countIsPartial ? "≥ " : ""
-            parts.append(f.isDirectory ? "\(more)\(size(f.bytes)), \(more)\(f.files) files" : size(f.bytes))
-        }
-        if f.repos > 0 {
-            var repo = "\(f.repos) git repo\(f.repos == 1 ? "" : "s")"
-            if f.dirtyRepos > 0 { repo += ", \(f.dirtyRepos) with uncommitted changes" }
-            if f.unpushedRepos > 0 { repo += ", \(f.unpushedRepos) with unpushed commits" }
-            parts.append(repo)
-        }
-        var line = display(f.path, home: home)
-        if !parts.isEmpty { line += " (" + parts.joined(separator: ", ") + ")" }
-        if let w = f.warning { line = "⚠ " + line + ": " + w }
-        return line
+    /// "the folder “workspace” in your home folder"
+    static func name(_ f: Facts, home: String) -> String {
+        if f.path.isEmpty { return "a file with an empty name" }
+        if f.path == "/" { return "your whole disk" }
+        if f.path == home { return "your whole home folder" }
+        let url = URL(fileURLWithPath: f.path)
+        let parent = url.deletingLastPathComponent().path
+        let place = parent == home ? "your home folder" : display(parent, home: home)
+        let kind = !f.exists ? "" : (f.isDirectory ? "folder " : "file ")
+        return "the \(kind)“\(url.lastPathComponent)” in \(place)"
     }
 
-    /// The Touch ID line (short) and the full report (for the log and a refusal message).
-    static func report(command: String, preview: Preview, facts: [Facts], extra: Int, home: String) -> (reason: String, details: String) {
-        let warned = facts.filter { $0.warning != nil }
-        let lead = (warned.first ?? facts.first).map { describe($0, home: home) }
-        var reason: String
-        if let lead {
-            let others = facts.count + extra - 1
-            reason = "let Claude delete " + lead + (others > 0 ? " and \(others) more" : "")
-            let total = facts.reduce(Int64(0)) { $0 + $1.bytes }
-            if others > 0 && total > 0 { reason += ", \(size(total)) in total" }
-        } else {
-            reason = "let Claude run a command that can delete files (no preview)"
+    static func sentence(_ f: Facts, home: String) -> String {
+        var parts: [String] = []
+        if !f.exists && !f.path.isEmpty {
+            parts.append("It does not exist right now.")
+        } else if f.isDirectory {
+            let more = f.countIsPartial ? "at least " : ""
+            parts.append("\(more)\(size(f.bytes)), \(more)\(count(f.files)) file\(f.files == 1 ? "" : "s").")
+        } else if f.exists {
+            parts.append(size(f.bytes) + ".")
         }
-        if reason.count > 220 { reason = String(reason.prefix(217)) + "…" }
+        if f.repos > 0 {
+            var repos = "It holds \(count(f.repos)) project\(f.repos == 1 ? "" : "s")"
+            let local = [f.dirtyRepos > 0 ? "\(f.dirtyRepos) with unsaved changes" : nil,
+                         f.unpushedRepos > 0 ? "\(f.unpushedRepos) with commits that were never pushed" : nil].compactMap { $0 }
+            repos += local.isEmpty ? ", all saved on GitHub." : ": " + local.joined(separator: " and ") + ". That work exists only on this Mac."
+            parts.append(repos)
+        }
+        if let w = f.warning { parts.insert("⚠️ " + w, at: 0) }
+        let head = name(f, home: home)
+        return "• " + head.prefix(1).uppercased() + head.dropFirst() + ". " + parts.joined(separator: " ")
+    }
 
-        var lines = ["Command:", "  " + command.replacingOccurrences(of: "\n", with: "\n  "), "", "Would delete:"]
-        if facts.isEmpty { lines.append("  (nothing found by the preview)") }
-        lines += facts.map { "  " + describe($0, home: home) }
-        if extra > 0 { lines.append("  … and \(extra) more") }
-        if !preview.notes.isEmpty { lines += [""] + preview.notes.map { "Note: " + $0 } }
-        return (reason, lines.joined(separator: "\n"))
+    static let footer = "This can't be undone. Approve only if you asked Claude to delete this."
+    static let scriptLine = "A program in this command deletes files by itself. Keyling can't see which ones, so approving lets it delete anything in your home folder during this one run."
+
+    static func ask(facts: [Facts], extra: Int, script: Bool, home: String) -> Ask {
+        let total = facts.count + extra
+        let title: String
+        if total == 0 {
+            title = "Claude wants to run a program that deletes files"
+        } else if total == 1, let only = facts.first {
+            title = "Claude wants to delete " + name(only, home: home)
+        } else {
+            title = "Claude wants to delete \(count(total)) things"
+        }
+        var lines = facts.prefix(6).map { sentence($0, home: home) }
+        if total > 6 {
+            let rest = facts.dropFirst(6).reduce(Int64(0)) { $0 + $1.bytes }
+            lines.append("• And \(count(total - 6)) more" + (rest > 0 ? ", \(size(rest)) together." : "."))
+        }
+        if script { lines.append(scriptLine) }
+        lines.append(footer)
+        return Ask(title: title, body: lines.joined(separator: "\n\n"))
+    }
+
+    static func protectedAsk(_ path: String, home: String) -> Ask {
+        let url = URL(fileURLWithPath: path)
+        let place = display(url.deletingLastPathComponent().path, home: home)
+        return Ask(title: "Claude wants to change one of its safety files",
+                   body: "“\(url.lastPathComponent)” in \(place).\n\nThis file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.\n\nApprove only if you asked Claude to change this file.")
     }
 
     // MARK: Decision
 
     /// Symlinks resolved (/var → /private/var), so paths from the preview compare with home and cwd.
     static func canonical(_ path: String) -> String {
-        guard let resolved = realpath(path, nil) else { return path }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        guard !path.isEmpty else { return path }
+        if let resolved = realpath(path, nil) {
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        let url = URL(fileURLWithPath: path)
+        let parent = url.deletingLastPathComponent().path
+        guard parent != path else { return path }
+        return (canonical(parent) as NSString).appendingPathComponent(url.lastPathComponent)
     }
 
     struct Input {
-        var command: String
+        var tool: String
+        var fields: [String: Any]
         var cwd: String
+        var command: String { fields["command"] as? String ?? "" }
     }
 
     static func parse(_ data: Data) -> Input? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        guard (object["tool_name"] as? String) == "Bash" else { return Input(command: "", cwd: "/") }
-        let tool = object["tool_input"] as? [String: Any]
-        return Input(command: tool?["command"] as? String ?? "", cwd: object["cwd"] as? String ?? "/")
+        return Input(tool: object["tool_name"] as? String ?? "", fields: object["tool_input"] as? [String: Any] ?? [:],
+                     cwd: object["cwd"] as? String ?? "/")
     }
 
-    /// Exit code and stderr text for Claude Code. 0 lets the command run, 2 blocks it.
-    static func decide(_ data: Data, environment: [String: String], home: String,
-                      confirm: (String) throws -> Void) -> (code: Int32, message: String, details: String?) {
-        let given: Input
-        if let parsed = parse(data) {
-            given = parsed
-        } else {
-            let raw = String(decoding: data, as: UTF8.self)
-            guard looksLikeDelete(raw) else { return (0, "", nil) }
-            given = Input(command: raw, cwd: "/")
-        }
-        guard looksLikeDelete(given.command) else { return (0, "", nil) }
+    struct Decision {
+        /// 0 lets the tool run, 2 blocks it.
+        var code: Int32
+        /// JSON for Claude Code: the command with the one-time pass in front.
+        var output = ""
+        /// Why it was blocked, for Claude.
+        var message = ""
+        var log: String?
+    }
 
+    static let fileTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
+
+    static func decide(_ data: Data, environment: [String: String], home: String, support: String,
+                       confirm: (Ask) throws -> Void,
+                       issuePass: (String, [String]?) throws -> String = { try ShellSandbox.issue(command: $0, paths: $1) }) -> Decision {
         let home = canonical(home)
-        let input = Input(command: given.command, cwd: canonical(given.cwd))
+        guard let input = parse(data) else {
+            // Unreadable input: the sandbox still refuses the delete, so nothing is lost by passing.
+            return Decision(code: 0, log: "unreadable hook input")
+        }
+        if fileTools.contains(input.tool) {
+            let raw = input.fields["file_path"] as? String ?? input.fields["notebook_path"] as? String ?? ""
+            let path = canonical(raw.hasPrefix("/") ? raw : (input.cwd as NSString).appendingPathComponent(raw))
+            guard ShellSandbox.isProtected(path, home: home, support: canonical(support)) else { return Decision(code: 0) }
+            do {
+                try confirm(protectedAsk(path, home: home))
+                return Decision(code: 0, log: "approved change of \(path)")
+            } catch {
+                return Decision(code: 2, message: """
+                Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and Jan did not approve the change (\(error)).
+                Do not try another way to change it. Tell Jan what you wanted to change and why, and wait.
+                """, log: "refused change of \(path)")
+            }
+        }
+        guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
+
+        let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
-        let preview = preview(command: input.command, cwd: input.cwd, shell: shell, environment: environment)
+        let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
+        let script = matches(scriptPatterns, input.command)
+        let guarded = preview.targets.map { canonical($0.path) }
+            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home) }
+        let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
+            + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
+        guard !guarded.isEmpty || script else {
+            return Decision(code: 0, log: "free\n" + summary)
+        }
+
         let gitPath = ["/usr/bin/git", "/opt/homebrew/bin/git"].first { FileManager.default.isExecutableFile(atPath: $0) }
         let deadline = Date().addingTimeInterval(factsBudget)
-        let listed = Array(preview.targets.prefix(maxListedTargets))
-        var facts = listed.map { facts(for: $0.path, home: home, cwd: input.cwd, gitPath: gitPath, deadline: deadline) }
+        let listed = Array(guarded.prefix(maxListedTargets))
+        var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
         facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
-        let (reason, details) = report(command: input.command, preview: preview, facts: facts,
-                                       extra: preview.targets.count - listed.count, home: home)
+        let question = ask(facts: facts, extra: guarded.count - listed.count, script: script, home: home)
+        let log = question.title + "\n" + question.body + "\n" + summary
         do {
-            try confirm(reason)
-            return (0, "", "approved\n" + details)
+            try confirm(question)
         } catch {
-            let message = """
+            return Decision(code: 2, message: """
             Keyling blocked this command: it deletes files and Jan did not approve it (\(error)).
-            Do not retry it or work around it with another command. Tell Jan what you wanted to delete and why, and wait.
+            Do not retry it or work around it with another command; every other way to delete is blocked too. Tell Jan what you wanted to delete and why, and wait.
 
-            \(details)
-            """
-            return (2, message, "refused\n" + details)
+            \(question.title)
+            \(question.body)
+            """, log: "refused\n" + log)
+        }
+        do {
+            let token = try issuePass(input.command, script ? nil : guarded)
+            var fields = input.fields
+            fields["command"] = ShellSandbox.marker(token) + " " + input.command
+            let output: [String: Any] = ["hookSpecificOutput": [
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "permissionDecisionReason": "Jan approved this delete in Keyling",
+                "updatedInput": fields,
+            ]]
+            let json = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
+            return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
+        } catch {
+            return Decision(code: 2, message: "Keyling could not store Jan's approval (\(error)). Tell Jan.", log: "pass failed\n" + log)
         }
     }
 
-    static func confirmWithJan(_ reason: String) throws {
+    // MARK: Asking Jan
+
+    static let popupTimeout: TimeInterval = 110
+
+    static func confirmWithJan(_ ask: Ask) throws {
         if DebugSeams.harness {
-            guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied") }
+            guard DebugSeams.promptApproves else { throw CLIError("Jan pressed Don't Delete") }
             return
         }
+        guard showPopup(ask) else { throw CLIError("Jan pressed Don't Delete, or nobody answered") }
+        try touchID("approve what Claude asked for")
+    }
+
+    /// "Don't Delete" is the default button, so Return or walking away never deletes.
+    static func showPopup(_ ask: Ask) -> Bool {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = ask.title
+        alert.informativeText = ask.body
+        alert.addButton(withTitle: "Don't Delete")
+        let approve = alert.addButton(withTitle: "Approve…")
+        approve.keyEquivalent = ""
+        alert.window.level = .floating
+        app.activate(ignoringOtherApps: true)
+        let timer = Timer(timeInterval: popupTimeout, repeats: false) { _ in app.abortModal() }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    static func touchID(_ reason: String) throws {
         let context = LAContext()
-        context.localizedCancelTitle = "Don't delete"
+        context.localizedCancelTitle = "Don't Delete"
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
             throw CLIError("Touch ID and password are not available (\(authError?.localizedDescription ?? "unknown"))")
@@ -475,9 +592,9 @@ enum DeleteGuard {
             result = ok ? nil : CLIError(error.map { "not approved: \($0.localizedDescription)" } ?? "not approved")
             done.signal()
         }
-        if done.wait(timeout: .now() + 90) == .timedOut {
+        if done.wait(timeout: .now() + 60) == .timedOut {
             context.invalidate()
-            throw CLIError("nobody approved within 90 s")
+            throw CLIError("nobody approved within 60 s")
         }
         if let result { throw result }
     }
@@ -497,8 +614,10 @@ enum DeleteGuard {
 
     static func main() -> Int32 {
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        let result = decide(data, environment: ProcessInfo.processInfo.environment, home: Home.url.path, confirm: confirmWithJan)
-        if let details = result.details { audit(details) }
+        let result = decide(data, environment: ProcessInfo.processInfo.environment, home: Home.url.path,
+                            support: Support.folder.path, confirm: confirmWithJan)
+        if let log = result.log { audit(log) }
+        if !result.output.isEmpty { print(result.output) }
         if !result.message.isEmpty { FileHandle.standardError.write(Data((result.message + "\n").utf8)) }
         return result.code
     }
