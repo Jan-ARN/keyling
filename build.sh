@@ -29,7 +29,7 @@ fail() {
 printf '\n  Keyling\n\n'
 START=$SECONDS
 step "Building…"
-swift build -c release >"$LOG" 2>&1 || fail "Build failed"
+swift build -c release ${KEYLING_SANDBOX:+--disable-sandbox} >"$LOG" 2>&1 || fail "Build failed"
 printf '\033[1A\033[2K'; step "✓ Built ($((SECONDS - START)) s)"
 APP=build/Keyling.app
 rm -rf "$APP" build/DevLogin.app

@@ -27,10 +27,10 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     @discardableResult
-    private func run(_ command: String, allowed: [String] = [], repo: String? = nil) -> Int32 {
+    private func run(_ command: String, allowed: [String] = [], gitTracked: [String] = []) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, repo: repo),
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, gitTracked: gitTracked),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
@@ -103,12 +103,54 @@ final class ShellSandboxTests: XCTestCase {
         let repo = home + "/workspace/app"
         run("cd app && git init -q")
         let top = DeleteGuard.canonical(repo)
-        XCTAssertEqual(ShellSandbox.plainGitRepo("git checkout main", cwd: repo), top)
-        XCTAssertEqual(ShellSandbox.plainGitRepo("cd \(repo) && git pull --rebase", cwd: home), top)
+        let plain = ShellSandbox.PlainGit(repo: top, stashes: false)
+        XCTAssertEqual(ShellSandbox.plainGit("git checkout main", cwd: repo), plain)
+        XCTAssertEqual(ShellSandbox.plainGit("cd \(repo) && git pull --rebase", cwd: home), plain)
+        XCTAssertEqual(ShellSandbox.plainGit("git checkout main && git pull && git checkout -b fix && git commit -am x", cwd: repo), plain)
+        XCTAssertEqual(ShellSandbox.plainGit("git -C app switch main; git status", cwd: home + "/workspace"), plain)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, true)
+        XCTAssertNil(ShellSandbox.plainGit("git status && git log", cwd: repo), "nothing to rewrite")
         for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~", "git checkout -f main",
-                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main"] {
-            XCTAssertNil(ShellSandbox.plainGitRepo(command, cwd: repo), command)
+                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | cat",
+                        "git checkout x &", "git reset --hard && git checkout x", "git stash -u", "git -c core.fsmonitor=x checkout y",
+                        "git checkout x && cd /", "git restore src && git checkout x"] {
+            XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
+    }
+
+    /// Whatever runs under a plain git command's allowance, only committed content can go.
+    func testPlainGitAllowanceKeepsUncommittedWork() throws {
+        let repo = home + "/workspace/app"
+        try "node_modules/\n".write(toFile: repo + "/.gitignore", atomically: false, encoding: .utf8)
+        try "a".write(toFile: repo + "/src/a.rs", atomically: false, encoding: .utf8)
+        run("cd app && git init -q && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm one")
+        try "changed".write(toFile: repo + "/src/a.rs", atomically: false, encoding: .utf8)
+        try "new".write(toFile: repo + "/src/new.rs", atomically: false, encoding: .utf8)
+        let allowance = ShellSandbox.plainGitAllowance("git checkout main", cwd: repo, home: DeleteGuard.canonical(home))
+        XCTAssertFalse(allowance.isEmpty)
+        run("rm -f app/src/main.rs app/src/a.rs app/src/new.rs app/.git/objects/*/* ; mv app/.git/objects app/o", gitTracked: allowance)
+        XCTAssertFalse(exists("/workspace/app/src/main.rs"), "committed and unchanged: git can restore it")
+        XCTAssertTrue(exists("/workspace/app/src/a.rs"), "uncommitted change")
+        XCTAssertTrue(exists("/workspace/app/src/new.rs"), "untracked")
+        XCTAssertTrue(exists("/workspace/app/.git/objects"), "history")
+        XCTAssertTrue(exists("/workspace/app/src"))
+        XCTAssertEqual(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), [],
+                       "no repo at ~/workspace itself")
+    }
+
+    /// a large checkout tracks thousands of files; the profile must stay quick.
+    func testLargeAllowanceStartsQuickly() {
+        let paths = (0..<1300).flatMap { d in (0..<6).map { home + "/workspace/big/dir\(d)/file-\($0).tsx" } }
+        let start = Date()
+        XCTAssertEqual(run("true", gitTracked: paths), 0)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+    }
+
+    func testProtectionIgnoresCase() {
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/.Claude/Settings.local.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/x/.CLAUDE/settings.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/.local/bin/jq", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/x/src/a.ts", home: home, support: support))
     }
 
     func testOnlyTheHookSettingRunsOutsideTheSandbox() {
@@ -125,6 +167,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isFreeToDelete("/tmp/x", home: home))
         XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/workspace/app/node_modules", home: home))
         XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/Library/Caches/x", home: home))
+        XCTAssertEqual(run("mkdir -p app/ios/App/App/public && touch app/ios/App/App/public/old.txt && rm app/ios/App/App/public/old.txt"), 0)
+        XCTAssertEqual(run("mkdir -p cr/targetAb12Cd && mv cr/targetAb12Cd cr/target"), 0)
         XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/build", home: home), "a top-level folder named build is not output")
         XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/workspace", home: home))
         XCTAssertFalse(ShellSandbox.isFreeToDelete(home, home: home))

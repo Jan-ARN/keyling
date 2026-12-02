@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// `keyling-shell`: Claude Code's `CLAUDE_CODE_SHELL_PREFIX`. Claude Code hands it every shell
-/// string it runs (Bash, hooks, MCP servers) and it runs that string under `sandbox-exec`, where
+/// `keyling-shell`: Claude Code's `CLAUDE_CODE_SHELL_PREFIX`. Claude Code hands it the shell string
+/// of every Bash call and hook (MCP servers it starts directly, outside the sandbox) and it runs that string under `sandbox-exec`, where
 /// deleting or renaming anything in the home folder is refused by the kernel, whatever program or
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
 /// targets of a delete Jan approved in `keyling delete-guard` (a one-time pass for that exact
@@ -83,7 +83,16 @@ enum ShellSandbox {
     /// Folders under home whose contents tools delete all the time and that can be rebuilt.
     static let rebuildableNames = ["node_modules", "target", "dist", "build", ".build", "DerivedData", ".next", ".nuxt",
                                    ".turbo", ".cache", ".parcel-cache", ".vite", ".svelte-kit", "coverage", "__pycache__",
-                                   ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle", ".cxx", ".expo", "Pods", ".tox"]
+                                   ".pytest_cache", ".mypy_cache", ".ruff_cache", ".gradle", ".cxx", ".expo", "Pods", ".tox",
+                                   "storybook-static"]
+    /// Files and folders tools regenerate in place: Capacitor's sync output, cargo's half-built
+    /// target folder, SQLite's journals.
+    static let regeneratedPatterns = [#"/ios/App/App/public(/|$)"#, #"/android/app/src/main/assets/public(/|$)"#,
+                                      #"/capacitor-cordova-(ios|android)-plugins(/|$)"#,
+                                      #"/(ios/App/App|android/app/src/main/res/xml)/config\.xml$"#,
+                                      #"/capacitor\.(config|plugins)\.json$"#,
+                                      #"/target[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9](/|$)"#,
+                                      #"/[^/]+-(journal|wal|shm)$"#]
 
     static let rebuildableHomePaths = [".npm", ".cargo/registry", ".cargo/git", ".rustup/tmp", ".rustup/downloads", ".gradle",
                                        ".cache", ".node-gyp", ".bun/install/cache", ".pub-cache", ".m2", ".cocoapods",
@@ -101,25 +110,33 @@ enum ShellSandbox {
     /// terminal, at login, on the next git commit). Paths relative to home, then patterns anywhere.
     static let protectedFiles = [".claude/settings.json", ".claude/settings.local.json", ".claude.json", ".local/bin/keyling",
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
-                                 ".zlogout", ".bashrc", ".bash_profile", ".profile"]
+                                 ".zlogout", ".bashrc", ".bash_profile", ".profile", ".claude/CLAUDE.md", ".config/starship.toml"]
+    /// The bin folders on PATH: a program dropped there runs later in Jan's terminal or in a hook.
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
-                                   ".ssh", ".config/fish", ".config/git"]
+                                   ".ssh", ".config/fish", ".config/git", ".config/atuin", ".local/share/claude",
+                                   ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
+    /// Outside home: programs Jan's own shell runs.
+    static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
-    static let protectedSupportFiles = ["delete-passes", "delete-guard.log"]
+    static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json"]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
             + protectedFolders.map { "(subpath \(q(home + "/" + $0)))" }
             + protectedPatterns.map { "(regex \(re($0)))" }
             + protectedSupportFiles.map { "(subpath \(q(support + "/" + $0)))" }
+            + protectedSystemFolders.map { "(subpath \(q($0)))" }
     }
 
+    /// Case-insensitive, like APFS: `.claude/Settings.local.json` is the same file to Claude Code.
     static func isProtected(_ path: String, home: String, support: String) -> Bool {
+        let path = path.lowercased(), home = home.lowercased(), support = support.lowercased()
         let under = { (folder: String) in path == folder || path.hasPrefix(folder + "/") }
-        if protectedFiles.contains(where: { path == home + "/" + $0 }) { return true }
-        if protectedFolders.contains(where: { under(home + "/" + $0) }) { return true }
-        if protectedSupportFiles.contains(where: { under(support + "/" + $0) }) { return true }
-        return protectedPatterns.contains { path.range(of: $0, options: .regularExpression) != nil }
+        if protectedFiles.contains(where: { path == home + "/" + $0.lowercased() }) { return true }
+        if protectedFolders.contains(where: { under(home + "/" + $0.lowercased()) }) { return true }
+        if protectedSupportFiles.contains(where: { under(support + "/" + $0.lowercased()) }) { return true }
+        if protectedSystemFolders.contains(where: { under($0) }) { return true }
+        return protectedPatterns.contains { path.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// Deletes here go without asking: outside home, or in a folder tools rebuild.
@@ -138,8 +155,7 @@ enum ShellSandbox {
                                   "/usr/bin/login", "/usr/bin/screen", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
                                   "/usr/bin/sfltool"]
 
-    static func profile(home: String, support: String, allowed: [String] = [],
-                        repo: String? = nil) -> String {
+    static func profile(home: String, support: String, allowed: [String] = [], gitTracked: [String] = []) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -150,25 +166,54 @@ enum ShellSandbox {
         let names = rebuildableNames.map(escapeRegex).joined(separator: "|")
         allow.append("(regex \(re("^" + escapeRegex(h) + "/.*/(" + names + ")(/|$)")))")
         allow += rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }
-        allow.append("(regex \(re(#"/[^/]*(\.tmp|\.temp|\.swp|\.swx|\.orig|\.rej|\.bak|~)$"#)))")
-        allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.![0-9]+![^/]*$|/\.tmp[^/]*$|/tmp[-A-Za-z0-9_.]*$"#)))")
+        allow.append("(regex \(re(#"/[^/]*(\.tmp|\.temp|\.swp|\.swx|\.orig|\.rej|~|~[0-9]+)$"#)))")
+        allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.![0-9]+![^/]*$|/\.tmp[^/]*$|/tmp$|/tmp[-_.][^/]*$"#)))")
+        allow += regeneratedPatterns.map { "(regex \(re($0)))" }
         allow.append("(regex \(re("/(" + replacedByToolsNames.map(escapeRegex).joined(separator: "|") + ")$")))")
         allow.append("(regex \(re(#"/\.git/"#)))")
         allow.append("(subpath \(q(support)))")
-        if let repo { allow.append("(subpath \(q(repo)))") }
+        allow += trackedRules(gitTracked)
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
-        lines.append("(deny file-write-unlink (regex \(re(#"/\.git/objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#))) (regex \(re(#"/\.git/objects/pack/pack-[0-9a-f]+\.(pack|idx|rev)$"#))))")
+        lines.append("(deny file-write-unlink " + gitHistory.map { "(regex \(re($0)))" }.joined(separator: " ") + ")")
         if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
         lines.append("(deny file-read* (subpath \(q(support + "/delete-passes"))))")
-        lines.append("(deny process-exec " + refusedPrograms.map { "(literal \(q($0)))" }.joined(separator: " ") + ")")
-        lines.append("(deny appleevent-send)")
-        lines.append(#"(deny mach-lookup (global-name-regex #"^com\.apple\.(coreservices\.launchservicesd|lsd\.)"))"#)
-        lines.append(#"(deny network-outbound (remote ip "localhost:22"))"#)
+        lines += escapeDenials
         return lines.joined(separator: "\n")
+    }
+
+    /// Ways to have a process outside the sandbox do the work. Also used by the delete preview.
+    static var escapeDenials: [String] {
+        ["(deny process-exec " + refusedPrograms.map { "(literal \(q($0)))" }.joined(separator: " ") + ")",
+         "(deny appleevent-send)",
+         #"(deny mach-lookup (global-name-regex #"^com\.apple\.(coreservices\.launchservicesd|lsd\.)"))"#,
+         #"(deny network-outbound (remote ip "localhost:22"))"#]
+    }
+
+    /// git's objects and the folders that hold them and the refs: moving or deleting these loses
+    /// history. Also inside submodules (`.git/modules/<name>/`).
+    static let gitHistory: [String] = {
+        let inside = [#"objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#, #"objects/pack/pack-[0-9a-f]+\.(pack|idx|rev|bitmap|keep|promisor|mtimes)$"#,
+                      #"objects$"#, #"objects/[0-9a-f][0-9a-f]$"#, #"objects/pack$"#, #"objects/info$"#, #"refs$"#, #"logs$"#]
+        return inside.flatMap { [#"/\.git/"# + $0, #"/\.git/modules/.+/"# + $0] }
+    }()
+
+    /// One regex per folder keeps the profile small: a large checkout tracks thousands of files.
+    static func trackedRules(_ paths: [String]) -> [String] {
+        var byFolder: [String: [String]] = [:]
+        for path in paths where !path.contains("\"") && !path.contains("\n") {
+            byFolder[(path as NSString).deletingLastPathComponent, default: []].append((path as NSString).lastPathComponent)
+        }
+        return byFolder.keys.sorted().flatMap { folder -> [String] in
+            let names = byFolder[folder]!.map(escapeRegex)
+            return stride(from: 0, to: names.count, by: 200).map { start in
+                let chunk = names[start..<min(start + 200, names.count)].joined(separator: "|")
+                return "(regex \(re("^" + escapeRegex(folder) + "/(" + chunk + ")$")))"
+            }
+        }
     }
 
     // MARK: Plain git commands
@@ -176,31 +221,108 @@ enum ShellSandbox {
     static let gitWorkingTreeCommands: Set<String> = ["checkout", "switch", "merge", "pull", "rebase", "cherry-pick", "revert",
                                                       "am", "stash", "mv", "rm", "submodule", "worktree"]
 
-    /// A Bash call that is only `[cd DIR &&] git <sub> …` with a sub that rewrites the working tree
-    /// as part of normal work. Returns the repo it may delete in. Forcing variants still need Jan.
-    static func plainGitRepo(_ command: String, cwd: String) -> String? {
-        var text = command.trimmingCharacters(in: .whitespacesAndNewlines)
+    struct PlainGit: Equatable {
+        var repo: String
+        /// `git stash` must also take the changed files away; they go into the stash first.
+        var stashes: Bool
+    }
+
+    /// A Bash call that is only git commands (chained with `&&` or `;`, after an optional `cd`),
+    /// where at least one rewrites the working tree as part of normal work and the rest leave it
+    /// alone. Returns the repo it works in. Forcing variants and discards still need Jan.
+    static func plainGit(_ command: String, cwd: String) -> PlainGit? {
+        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.range(of: #"[|`$<>(){}\\\n]"#, options: .regularExpression) == nil else { return nil }
+        let segments = text.components(separatedBy: "&&").flatMap { $0.components(separatedBy: ";") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !segments.contains(where: { $0.isEmpty || $0.contains("&") }) else { return nil }
         var dir = cwd
-        if let m = text.range(of: #"^cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*&&\s*"#, options: .regularExpression) {
-            let target = text[m].replacingOccurrences(of: #"^cd\s+"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"\s*&&\s*$"#, with: "", options: .regularExpression)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            dir = target.hasPrefix("/") ? target : (target == "~" || target.hasPrefix("~/") ? Home.url.path + target.dropFirst() : cwd + "/" + target)
-            text = String(text[m.upperBound...])
+        var plain: PlainGit?
+        for (index, segment) in segments.enumerated() {
+            var words = segment.split(separator: " ").map(String.init)
+            if words.first == "cd" {
+                guard index == 0, words.count == 2 else { return nil }
+                dir = resolve(words[1], from: dir)
+                continue
+            }
+            guard words.first == "git", words.count >= 2 else { return nil }
+            var here = dir
+            if words[1] == "-C" {
+                guard words.count >= 4 else { return nil }
+                here = resolve(words[2], from: dir)
+                words.removeSubrange(1...2)
+            }
+            let sub = words[1], rest = Array(words.dropFirst(2))
+            if gitWorkingTreeCommands.contains(sub) {
+                guard rewritesPlainly(sub, rest, dir: here), let repo = repoRoot(DeleteGuard.canonical(here)),
+                      plain == nil || plain?.repo == repo else { return nil }
+                plain = PlainGit(repo: repo, stashes: (plain?.stashes ?? false) || sub == "stash")
+            } else if !leavesTheTree(sub, rest) {
+                return nil
+            }
         }
-        guard text.range(of: #"[;&|`$<>(){}\\\n]"#, options: .regularExpression) == nil else { return nil }
-        let words = text.split(separator: " ").map(String.init)
-        guard words.first == "git", words.count >= 2 else { return nil }
-        let sub = words[1]
-        guard gitWorkingTreeCommands.contains(sub) else { return nil }
-        let rest = Array(words.dropFirst(2))
+        return plain
+    }
+
+    private static func resolve(_ word: String, from dir: String) -> String {
+        let target = word.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        if target.hasPrefix("/") { return target }
+        if target == "~" || target.hasPrefix("~/") { return Home.url.path + target.dropFirst() }
+        return dir + "/" + target
+    }
+
+    private static func rewritesPlainly(_ sub: String, _ rest: [String], dir: String) -> Bool {
         let forcing: Set<String> = ["-f", "--force", "-D", "--hard", "drop", "clear", "--discard-changes", "-B", "--ours",
-                                    "--theirs", "remove", "prune", "--", "-c", "--exec", "-x", "deinit", "update"]
-        guard rest.allSatisfy({ !forcing.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return nil }
-        if sub == "worktree" && rest.first != "add" { return nil }
-        if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return nil }
-        if sub == "rm" && !rest.contains("--cached") { return nil }
-        return repoRoot(DeleteGuard.canonical(dir))
+                                    "--theirs", "remove", "prune", "--", "-c", "--exec", "-x", "deinit"]
+        guard rest.allSatisfy({ !forcing.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
+        if sub == "worktree" && rest.first != "add" { return false }
+        if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return false }
+        if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
+        // `git checkout HEAD .` restores files: a path among the arguments means discarding changes.
+        if ["checkout", "switch"].contains(sub),
+           rest.contains(where: { $0 == "." || (!$0.hasPrefix("-") && FileManager.default.fileExists(atPath: dir + "/" + $0)) }) { return false }
+        if sub == "rm" && !rest.contains("--cached") { return false }
+        return true
+    }
+
+    private static func leavesTheTree(_ sub: String, _ rest: [String]) -> Bool {
+        switch sub {
+        case "status", "log", "diff", "show", "fetch", "add", "commit", "branch", "tag", "rev-parse", "push":
+            return true
+        case "reset":
+            return !rest.contains { ["--hard", "--merge", "--keep"].contains($0) }
+        case "restore":
+            return rest.contains { $0 == "--staged" || $0 == "-S" } && !rest.contains { $0 == "--worktree" || $0 == "-W" }
+        default:
+            return false
+        }
+    }
+
+    static let maximumTracked = 30_000
+
+    /// What a plain git command may delete: tracked files whose content is in the last commit, and
+    /// their folders. Never untracked work or uncommitted changes (except for `git stash`, which
+    /// saves them first), so whatever runs under this allowance, nothing is lost that git can't
+    /// restore. A repo at home or directly in a top-level folder gets nothing: there `git init`
+    /// would turn everything into "the repo".
+    static func plainGitAllowance(_ command: String, cwd: String, home: String) -> [String] {
+        guard let plain = plainGit(command, cwd: cwd) else { return [] }
+        let repo = plain.repo
+        guard repo.hasPrefix(home + "/"), repo.dropFirst(home.count + 1).split(separator: "/").count >= 2 else { return [] }
+        guard let listing = SafeGit.output(SafeGit.tool, repo, ["ls-files", "-z"]),
+              let status = SafeGit.output(SafeGit.tool, repo, ["--no-optional-locks", "status", "--porcelain", "-z", "-uno", "--no-renames"])
+        else { return [] }
+        let changed = plain.stashes ? [] : Set(status.split(separator: "\0").map { repo + "/" + $0.dropFirst(3) })
+        let files = listing.split(separator: "\0").map { repo + "/" + $0 }
+        guard !files.isEmpty, files.count <= maximumTracked else { return [] }
+        var folders = Set<String>()
+        for file in files {
+            var folder = (file as NSString).deletingLastPathComponent
+            while folder.count > repo.count, folders.insert(folder).inserted {
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
+        return files.filter { !changed.contains($0) } + folders.sorted()
     }
 
     /// Found by looking for `.git`, not by asking git: git would run programs named in the repo's config.
@@ -252,7 +374,13 @@ enum ShellSandbox {
             .deletingLastPathComponent().appendingPathComponent("keyling").path
         let shell = "/bin/zsh"
         if isTrustedHook(shellString, home: home, ownPath: ownPath) {
-            return execute([shell, "-c", shellString])
+            // Outside the sandbox: no variable may make the shell or the hook load other code.
+            for name in ProcessInfo.processInfo.environment.keys
+            where name.hasPrefix("DYLD_") || ["ZDOTDIR", "BASH_ENV", "ENV", "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT", "GIT_CONFIG_PARAMETERS"].contains(name) {
+                unsetenv(name)
+            }
+            setenv("PATH", "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1)
+            return execute([shell, "-f", "-c", shellString])
         }
         let support = Support.folder.path
         var allowed: [String] = []
@@ -260,8 +388,16 @@ enum ShellSandbox {
             allowed = pass.paths
         }
         let payload = evalPayload(shellString) ?? ""
-        let repo = plainGitRepo(payload, cwd: FileManager.default.currentDirectoryPath)
-        let profile = profile(home: home, support: support, allowed: allowed, repo: repo)
+        let tracked = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
+        let profile = profile(home: home, support: support, allowed: allowed, gitTracked: tracked)
+        // Build tools that would start their own sandbox check this (it would fail nested).
+        setenv("KEYLING_SANDBOX", "1", 1)
+        // gc can't delete loose objects in here, so it would only add packs. Jan's terminal runs it.
+        if ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] == nil {
+            setenv("GIT_CONFIG_COUNT", "2", 1)
+            setenv("GIT_CONFIG_KEY_0", "gc.auto", 1); setenv("GIT_CONFIG_VALUE_0", "0", 1)
+            setenv("GIT_CONFIG_KEY_1", "maintenance.auto", 1); setenv("GIT_CONFIG_VALUE_1", "false", 1)
+        }
         return execute(["/usr/bin/sandbox-exec", "-p", profile, shell, "-c", shellString])
     }
 

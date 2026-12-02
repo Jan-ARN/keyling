@@ -25,7 +25,8 @@ enum DeleteGuard {
         #"(^|[\s;&|(`$'"])(sudo\s+|command\s+|exec\s+|env\s+|xargs\s+(-\S+\s+)*|\\)?(/usr)?(/bin/)?(?<!git\s)(rm|rmdir|unlink|shred|srm)(\s|$|;|\))"#,
         #"\bfind\b[^\n;&|]*\s-delete\b"#,
         #"\bgit\b[^\n;&|]*\bclean\b"#,
-        #"\bgit\b[^\n;&|]*\bworktree\s+(remove|prune)\b"#,
+        #"\bgit\b[^\n;&|]*\bworktree\s+remove\b"#,
+        #"\bgit\b[^\n;&|]*\b(restore|reset\s[^\n;&|]*--hard|checkout\s[^\n;&|]*--(\s|$))"#,
         #"\brsync\b[^\n;&|]*--delete"#,
         #"\bmv\b[^\n;&|]*\s/dev/null\b"#,
         #"\bdiskutil\s+(erase|zero|secureErase|reformat)"#,
@@ -117,9 +118,19 @@ enum DeleteGuard {
       done
       exit 0
     fi
-    if [[ $sub == worktree && ${rest[0]} == prune ]]; then
-      (cd "$dir" && "$real" worktree prune -n -v) 2>&1 | sed -n 's/^Removing worktrees\/\([^:]*\):.*/\1/p' | while IFS= read -r p; do
-        printf 'git worktree prune\t%s\t%s\0' "$dir" ".git/worktrees/$p" >> "$KEYLING_DELETE_LOG"
+    # Discards: the changed files they would overwrite with the committed version.
+    discard=0; paths=(); dashes=0
+    case $sub in
+      reset) for a in "${rest[@]}"; do [[ $a == --hard ]] && discard=1; done;;
+      restore) discard=1
+        for a in "${rest[@]}"; do case $a in --staged|-S) discard=0;; esac; done
+        for a in "${rest[@]}"; do case $a in --worktree|-W) discard=1;; -*) ;; *) paths+=("$a");; esac; done;;
+      checkout) for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; discard=1; fi; done;;
+    esac
+    if (( discard )); then
+      top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
+      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only HEAD -- "${paths[@]}") 2>/dev/null | while IFS= read -r p; do
+        printf 'git %s\t%s\t%s\0' "$sub" "$top" "$p" >> "$KEYLING_DELETE_LOG"
       done
       exit 0
     fi
@@ -169,7 +180,8 @@ enum DeleteGuard {
         (deny signal (target others))
         (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl")
             (literal "/usr/bin/sudo") (literal "/sbin/shutdown") (literal "/sbin/reboot") (literal "/usr/sbin/diskutil"))
-        """
+        (deny mach-lookup (global-name-regex #"^com\\.apple\\.CoreSimulator"))
+        """ + "\n" + ShellSandbox.escapeDenials.joined(separator: "\n")
     }
 
     static func shellArguments(shell: String, command: String) -> [String] {

@@ -290,13 +290,21 @@ Added after a cleanup loop built its `rm -rf` path from a zsh variable that came
 deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
 
 - **`keyling-shell` blocks.** Set as `CLAUDE_CODE_SHELL_PREFIX`, it receives every shell string
-  Claude Code runs (Bash calls, hooks, MCP server starts) and runs it under `sandbox-exec`. In
+  Claude Code runs for Bash calls and hooks and runs it under `sandbox-exec`. In
   the home folder, `/Applications` and `/Volumes` nothing may be unlinked or renamed, whatever
   program does it (rm, mv, python, perl, a script, `sed -i`). Exceptions: rebuildable folders
   (`node_modules`, `target`, `build`, `DerivedData`, caches, …), temp and swap files, files tools
-  replace by renaming (`package-lock.json`, `Cargo.lock`, `project.pbxproj`, …), git's own
-  `.git/` bookkeeping except objects and packs, and the working tree of a plain
-  `git checkout|switch|pull|merge|rebase|stash` (no forcing flags, no `;`, `|`, `$`).
+  replace by renaming (`package-lock.json`, `Cargo.lock`, `project.pbxproj`, …), Capacitor's
+  sync output, cargo's half-built `target…` folders, SQLite journals, and git's own `.git/`
+  bookkeeping except objects, packs, refs and logs (submodules included).
+- **Plain git commands.** A Bash call made only of git commands (`&&` or `;`, optional `cd` or
+  `-C`, no forcing flags, no pipes or `$`) where one rewrites the tree (`checkout`, `switch`,
+  `pull`, `merge`, `rebase`, `stash`, …) may unlink the repo's tracked files that are unchanged
+  since the last commit, and their folders. Uncommitted changes and untracked files stay
+  protected (`git stash` may also take changed files: it saves them first), so whatever runs
+  under that allowance, git can restore what it removed. No allowance for a repo at home or
+  directly in a top-level folder. Discards (`git restore`, `checkout -- <path>`,
+  `reset --hard`) ask Jan for the changed files they would overwrite.
   Fails closed: a missing or bad pass gives the strict profile, a broken profile runs nothing.
 - **It also closes the ways out:** no writes to Claude Code settings (any
   `.claude/settings*.json`, hooks, plugins), Keyling's binary and app, shell rc files,
@@ -307,8 +315,15 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
 - **Hooks run outside it.** A shell string that exactly matches a hook command in
   `~/.claude/settings.json` runs unsandboxed (Jan's notify hook needs `osascript`). That file
   and `~/.claude/hooks` are write-protected, and Bash calls always arrive wrapped in Claude
-  Code's `eval`, so they never match. MCP servers stay sandboxed; `~/.claude.json`, where they
-  are configured, is write-protected too.
+  Code's `eval`, so they never match. Hooks run with `zsh -f`, a fixed `PATH` and no variables
+  that load code (`ZDOTDIR`, `DYLD_*`, `NODE_OPTIONS`, …). The bin folders on `PATH`
+  (`~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, fnm, `/opt/homebrew`, `/usr/local`) are
+  write-protected, so nothing dropped there runs later in a hook or Jan's terminal. MCP servers
+  are started by Claude Code directly, outside the sandbox; `~/.claude.json`, where they are
+  configured, is write-protected.
+- **Inside the sandbox** `KEYLING_SANDBOX=1` is set (`build.sh` then passes `--disable-sandbox`,
+  since sandboxes don't nest) and git's automatic gc is off (it can't delete loose objects in
+  there and would only add packs).
 - **`keyling delete-guard` asks.** A PreToolUse hook on Bash, Write, Edit, MultiEdit and
   NotebookEdit. For a delete it runs
   the command once in a stricter sandbox (no writes, network or signals) with `rm` and friends
@@ -329,7 +344,9 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   and `core.hooksPath` switched off, because the agent can write the repo's `.git/config`.
 - **Write and Edit** of a protected file need the same popup and Touch ID.
 - **Limits.** Truncating or overwriting a file is not a delete and is not blocked. An MCP tool
-  that deletes or moves in home (an MCP server's file tools) fails. `xcrun simctl spawn` runs a
+  that deletes or moves in home is not covered: MCP servers run outside the sandbox. In-place
+  rewrites that rename over the file (`sed -i`, `perl -pi`, `patch`, `mv` over a file) fail;
+  Claude's Edit tool and formatters that write in place work. `xcrun simctl spawn` runs a
   program through CoreSimulator, outside the sandbox. Repo files stay writable, so code Claude
   writes can run later outside the sandbox when Jan runs it himself (`.git/config`
   `core.hooksPath`, `package.json` scripts, a Makefile); blocking `.git/config` alone would break
