@@ -58,6 +58,8 @@ enum DiskSpace {
         var reasons: [String]
         var removal: Removal
         var lastUsed: Date?
+        /// Some of it could not be read (macOS privacy), so the size is too low.
+        var unreadable = false
     }
 
     // MARK: Places
@@ -183,7 +185,12 @@ enum DiskSpace {
     static func containsNestedRepo(_ path: String, main: String) -> Bool {
         let root = URL(fileURLWithPath: path)
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: []) else { return true }
-        for case let url as URL in walker where url.lastPathComponent == ".git" {
+        for case let url as URL in walker {
+            if ShellSandbox.rebuildableNames.contains(url.lastPathComponent) {
+                walker.skipDescendants()
+                continue
+            }
+            guard url.lastPathComponent == ".git" else { continue }
             if url.deletingLastPathComponent().path == root.path { continue }
             guard fileExistsAsFile(url.path),
                   let link = try? String(contentsOfFile: url.path, encoding: .utf8), link.hasPrefix("gitdir: ") else { return true }
@@ -198,20 +205,59 @@ enum DiskSpace {
 
     // MARK: Sizes
 
-    /// Allocated bytes, never following links: a linked node_modules counts as nothing.
-    static func size(_ path: String) -> Int64 {
+    struct Measure: Equatable {
+        var bytes: Int64 = 0
+        var newest: Date?
+        var unreadable = false
+    }
+
+    /// Allocated bytes and the newest file, in one fts walk that never follows links (a linked
+    /// node_modules counts as nothing) and stays on one volume.
+    static func measure(_ path: String) -> Measure {
         var st = stat()
-        guard lstat(path, &st) == 0 else { return 0 }
-        if (st.st_mode & S_IFMT) != S_IFDIR { return (st.st_mode & S_IFMT) == S_IFREG ? Int64(st.st_blocks) * 512 : 0 }
-        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-        guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: keys,
-                                                          options: [], errorHandler: { _, _ in true }) else { return 0 }
-        var total: Int64 = 0
-        for case let url as URL in walker {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            total += Int64(values.totalFileAllocatedSize ?? 0)
+        guard lstat(path, &st) == 0 else { return Measure() }
+        guard (st.st_mode & S_IFMT) == S_IFDIR else {
+            let bytes = (st.st_mode & S_IFMT) == S_IFREG ? Int64(st.st_blocks) * 512 : 0
+            return Measure(bytes: bytes, newest: Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec)))
         }
-        return total
+        var out = Measure()
+        var newest: Int = 0
+        guard let root = strdup(path) else { return out }
+        defer { free(root) }
+        var paths: [UnsafeMutablePointer<CChar>?] = [root, nil]
+        guard let fts = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { return Measure(unreadable: true) }
+        defer { fts_close(fts) }
+        while let entry = fts_read(fts) {
+            switch Int32(entry.pointee.fts_info) {
+            case FTS_F:
+                guard let info = entry.pointee.fts_statp else { continue }
+                out.bytes += Int64(info.pointee.st_blocks) * 512
+                newest = max(newest, info.pointee.st_mtimespec.tv_sec)
+            case FTS_DNR, FTS_ERR, FTS_NS:
+                out.unreadable = true
+            default:
+                continue
+            }
+        }
+        out.newest = newest > 0 ? Date(timeIntervalSince1970: TimeInterval(newest)) : nil
+        return out
+    }
+
+    static func size(_ path: String) -> Int64 { measure(path).bytes }
+
+    /// Fills in what only the measuring walk knows: size, and for Claude's temp folders, how recently they were written.
+    static func apply(_ m: Measure, to item: inout Item, now: Date = Date()) {
+        item.bytes = m.bytes
+        item.unreadable = m.unreadable
+        guard item.group == .claudeTemp, item.verdict != .keep else { return }
+        item.lastUsed = m.newest ?? item.lastUsed
+        if let used = item.lastUsed, now.timeIntervalSince(used) < claudeTempAge {
+            item.verdict = .check
+            item.reasons = ["Written in the last 3 days: the session may still need it."]
+        } else {
+            item.verdict = .safe
+            item.reasons = ["Nothing written for 3 days or more."]
+        }
     }
 
     static func modified(_ path: String) -> Date? {
@@ -352,7 +398,7 @@ enum DiskSpace {
     static func worktreeItem(_ record: WorktreeRecord, home: String, mainRepos: [String], processes: [Process]) -> Item {
         let name = (record.path as NSString).lastPathComponent
         let mainName = (record.main as NSString).lastPathComponent
-        var item = Item(group: .worktrees, title: name, place: "worktree of \(mainName) · " + Doctor.shortPath(record.path, home: home),
+        var item = Item(group: .worktrees, title: name, place: "worktree of \(mainName)",
                         path: record.path, verdict: .safe, reasons: [],
                         removal: .worktree(main: record.main, admin: record.admin), lastUsed: modified(record.admin + "/index"))
         guard FileManager.default.fileExists(atPath: record.path) else {
@@ -485,8 +531,10 @@ enum DiskSpace {
                     var st = stat()
                     let path = root + "/" + name
                     guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
+                    // An app can be writing its cache right now, so those wait for a look.
+                    let appCache = cache.relative == "Library/Caches"
                     items.append(Item(group: .caches, title: name, place: Doctor.shortPath(root, home: home), path: canonical(path),
-                                      verdict: .safe, reasons: [cache.reason], removal: .delete, lastUsed: modified(path)))
+                                      verdict: appCache ? .check : .safe, reasons: [cache.reason], removal: .delete, lastUsed: modified(path)))
                 }
             } else {
                 items.append(Item(group: .caches, title: cache.title, place: Doctor.shortPath(root, home: home), path: canonical(root),
@@ -500,7 +548,7 @@ enum DiskSpace {
     static let minimumBytes: Int64 = 1_000_000
     static let sessionID = #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#
 
-    static func claudeTempItems(processes: [Process], now: Date = Date()) -> [Item] {
+    static func claudeTempItems(processes: [Process]) -> [Item] {
         let root = claudeTempRoot
         let fm = FileManager.default
         var items: [Item] = []
@@ -511,17 +559,11 @@ enum DiskSpace {
                 let path = projectPath + "/" + session
                 var st = stat()
                 guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
-                let used = newest(path) ?? modified(path)
                 var item = Item(group: .claudeTemp, title: projectName(project), place: "session " + session.prefix(8),
-                                path: path, verdict: .safe, reasons: [], removal: .trash, lastUsed: used)
+                                path: path, verdict: .check, reasons: [], removal: .trash, lastUsed: modified(path))
                 if let process = user(of: path, in: processes) {
                     item.verdict = .keep
                     item.reasons.append("In use right now by \(friendly(process)).")
-                } else if let used, now.timeIntervalSince(used) < claudeTempAge {
-                    item.verdict = .check
-                    item.reasons.append("Used in the last 3 days: the session may still need it.")
-                } else {
-                    item.reasons.append("Not used for 3 days or more.")
                 }
                 items.append(item)
             }
@@ -533,18 +575,6 @@ enum DiskSpace {
     static func projectName(_ folder: String) -> String {
         if let range = folder.range(of: "-workspace-") { return String(folder[range.upperBound...]) }
         return folder.split(separator: "-").last.map(String.init) ?? folder
-    }
-
-    static func newest(_ path: String) -> Date? {
-        guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: [.contentModificationDateKey],
-                                                          options: [], errorHandler: { _, _ in true }) else { return nil }
-        var latest: Date?
-        for case let url as URL in walker {
-            if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date > (latest ?? .distantPast) {
-                latest = date
-            }
-        }
-        return latest
     }
 
     static func keptItems(home: String) -> [Item] {

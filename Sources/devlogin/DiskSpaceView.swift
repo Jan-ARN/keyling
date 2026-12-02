@@ -1,82 +1,158 @@
 import SwiftUI
 
+/// One row, with its texts formatted once when the list changes, not on every render.
+struct DiskSpaceRowData: Identifiable, Equatable {
+    var item: DiskSpace.Item
+    var size: String
+    var note: String?
+    var id: String { item.id }
+}
+
+struct DiskSpaceSection: Identifiable, Equatable {
+    var group: DiskSpace.Group
+    var rows: [DiskSpaceRowData]
+    var total: Int64
+    /// What "Remove all green" in this section takes; only for build folders and caches.
+    var bulk: [DiskSpace.Item]
+    var id: String { group.rawValue }
+}
+
+struct DiskSpaceSnapshot: Equatable {
+    var sections: [DiskSpaceSection] = []
+    var total: Int64 = 0
+    var safeBytes: Int64 = 0
+    var count = 0
+
+    static let bulkGroups: Set<DiskSpace.Group> = [.buildOutput, .caches]
+
+    init() {}
+
+    init(_ items: [DiskSpace.Item], now: Date = Date()) {
+        let shown = items.filter { $0.bytes != nil && !DiskSpace.tooSmall($0) }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        sections = DiskSpace.Group.allCases.compactMap { group in
+            let members = shown.filter { $0.group == group }.sorted { ($0.bytes ?? 0, $1.title) > ($1.bytes ?? 0, $0.title) }
+            guard !members.isEmpty else { return nil }
+            let rows = members.map { item in
+                DiskSpaceRowData(item: item, size: item.unreadable ? "≥ " + DeleteGuard.size(item.bytes ?? 0) : DeleteGuard.size(item.bytes ?? 0),
+                                 note: Self.note(item, formatter: formatter, now: now))
+            }
+            let bulk = Self.bulkGroups.contains(group) ? members.filter { $0.verdict == .safe && $0.removal != .none } : []
+            return DiskSpaceSection(group: group, rows: rows, total: members.reduce(0) { $0 + ($1.bytes ?? 0) }, bulk: bulk)
+        }
+        total = shown.reduce(0) { $0 + ($1.bytes ?? 0) }
+        safeBytes = shown.filter { $0.verdict == .safe && $0.removal != .none }.reduce(0) { $0 + ($1.bytes ?? 0) }
+        count = shown.count
+    }
+
+    static func note(_ item: DiskSpace.Item, formatter: RelativeDateTimeFormatter, now: Date) -> String? {
+        var parts: [String] = []
+        if let used = item.lastUsed {
+            switch item.group {
+            case .worktrees: parts.append("Last git activity " + formatter.localizedString(for: used, relativeTo: now))
+            case .claudeTemp: parts.append("Last written " + formatter.localizedString(for: used, relativeTo: now))
+            default: break
+            }
+        }
+        if item.unreadable { parts.append("Some of it can't be read without Full Disk Access, so it is bigger than shown") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 @MainActor
 final class DiskSpaceModel: ObservableObject {
     static let shared = DiskSpaceModel()
 
-    @Published private(set) var items: [DiskSpace.Item] = []
+    @Published private(set) var snapshot = DiskSpaceSnapshot()
     @Published private(set) var scanning = false
-    @Published private(set) var sized = 0
+    @Published private(set) var progress: (done: Int, of: Int)?
     @Published private(set) var free: (free: Int64, total: Int64)?
     @Published private(set) var removing = false
     @Published var lastOutcome: String?
+    private var items: [DiskSpace.Item] = []
     private var frozen = false
 
-    init() {
-        free = DiskSpace.freeSpace(home: Home.path)
-    }
+    init() {}
 
     #if DEBUG
     init(preview items: [DiskSpace.Item], free: (Int64, Int64)) {
         self.items = items
         self.free = free
-        sized = items.count
+        snapshot = DiskSpaceSnapshot(items)
         frozen = true
     }
     #endif
 
-    var safeItems: [DiskSpace.Item] { items.filter { $0.verdict == .safe && $0.removal != .none } }
-    var safeBytes: Int64 { safeItems.reduce(0) { $0 + ($1.bytes ?? 0) } }
-
-    func items(in group: DiskSpace.Group) -> [DiskSpace.Item] {
-        items.filter { $0.group == group }.sorted { ($0.bytes ?? -1, $1.title) > ($1.bytes ?? -1, $0.title) }
-    }
-
-    func total(_ group: DiskSpace.Group) -> Int64 { items(in: group).reduce(0) { $0 + ($1.bytes ?? 0) } }
-
-    func refreshFree() {
-        guard !frozen else { return }
-        free = DiskSpace.freeSpace(home: Home.path)
-    }
-
     func scan() {
         guard !frozen, !scanning else { return }
         scanning = true
-        sized = 0
-        refreshFree()
+        progress = nil
         let home = DeleteGuard.canonical(Home.path)
-        Task.detached(priority: .utility) {
-            let processes = DiskSpace.runningProcesses()
-            let repos = DiskSpace.mainRepos(home: home)
-            var found: [DiskSpace.Item] = []
-            var keptWorktrees: [String] = []
-            for repo in repos {
-                for record in DiskSpace.worktrees(of: repo) {
-                    let item = DiskSpace.worktreeItem(record, home: home, mainRepos: repos, processes: processes)
-                    found.append(item)
-                    if item.verdict != .safe, case .worktree = item.removal { keptWorktrees.append(record.path) }
+        Task.detached(priority: .utility) { [weak self] in
+            let free = DiskSpace.freeSpace(home: home)
+            await self?.setFree(free)
+            let listed = Self.list(home: home)
+            await self?.publish(progress: (0, listed.count))
+            var measured: [DiskSpace.Item] = []
+            var lastPublish = Date()
+            await withTaskGroup(of: DiskSpace.Item.self) { group in
+                var pending = listed.makeIterator()
+                func start() {
+                    guard let next = pending.next() else { return }
+                    group.addTask {
+                        var item = next
+                        DiskSpace.apply(DiskSpace.measure(item.path), to: &item)
+                        return item
+                    }
+                }
+                for _ in 0..<4 { start() }
+                for await item in group {
+                    measured.append(item)
+                    start()
+                    if Date().timeIntervalSince(lastPublish) > 0.4 {
+                        lastPublish = Date()
+                        let snapshot = DiskSpaceSnapshot(measured)
+                        await self?.publish(progress: (measured.count, listed.count), items: measured, snapshot: snapshot)
+                    }
                 }
             }
-            for checkout in repos + keptWorktrees {
-                found += DiskSpace.buildFolders(in: checkout, home: home, processes: processes)
-            }
-            found += DiskSpace.cacheItems(home: home)
-            found += DiskSpace.claudeTempItems(processes: processes)
-            found += DiskSpace.keptItems(home: home)
-            let listed = found
-            await MainActor.run { self.items = listed }
-            for item in listed {
-                let bytes = DiskSpace.size(item.path)
-                await MainActor.run {
-                    if let i = self.items.firstIndex(where: { $0.id == item.id }) { self.items[i].bytes = bytes }
-                    self.sized += 1
-                }
-            }
-            await MainActor.run {
-                self.items.removeAll { DiskSpace.tooSmall($0) }
-                self.scanning = false
+            let final = DiskSpaceSnapshot(measured)
+            await self?.finish(items: measured, snapshot: final)
+        }
+    }
+
+    nonisolated static func list(home: String) -> [DiskSpace.Item] {
+        let processes = DiskSpace.runningProcesses()
+        let repos = DiskSpace.mainRepos(home: home)
+        var found: [DiskSpace.Item] = []
+        var keptWorktrees: [String] = []
+        for repo in repos {
+            for record in DiskSpace.worktrees(of: repo) {
+                let item = DiskSpace.worktreeItem(record, home: home, mainRepos: repos, processes: processes)
+                found.append(item)
+                if item.verdict != .safe, case .worktree = item.removal { keptWorktrees.append(record.path) }
             }
         }
+        for checkout in repos + keptWorktrees {
+            found += DiskSpace.buildFolders(in: checkout, home: home, processes: processes)
+        }
+        return found + DiskSpace.cacheItems(home: home) + DiskSpace.claudeTempItems(processes: processes) + DiskSpace.keptItems(home: home)
+    }
+
+    private func setFree(_ value: (free: Int64, total: Int64)?) { free = value }
+
+    private func publish(progress: (Int, Int), items: [DiskSpace.Item]? = nil, snapshot: DiskSpaceSnapshot? = nil) {
+        self.progress = progress
+        if let items { self.items = items }
+        if let snapshot { self.snapshot = snapshot }
+    }
+
+    private func finish(items: [DiskSpace.Item], snapshot: DiskSpaceSnapshot) {
+        self.items = items
+        self.snapshot = snapshot
+        progress = nil
+        scanning = false
     }
 
     /// Touch ID, then remove. Never callable from outside the app.
@@ -85,25 +161,29 @@ final class DiskSpaceModel: ObservableObject {
         removing = true
         let home = DeleteGuard.canonical(Home.path)
         let total = chosen.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
-        Task.detached {
+        Task.detached { [weak self] in
             var message: String
+            var gone = Set<String>()
             do {
                 try TouchID.confirm("remove \(chosen.count == 1 ? chosen[0].title : "\(chosen.count) items") (\(DeleteGuard.size(total)))")
                 let outcome = DiskSpace.remove(chosen, home: home)
                 message = "Freed \(DeleteGuard.size(outcome.freed))"
                 if !outcome.problems.isEmpty { message += ". " + outcome.problems.joined(separator: " ") }
-                let gone = Set(outcome.removed)
-                await MainActor.run { self.items.removeAll { gone.contains($0.path) } }
+                gone = Set(outcome.removed)
             } catch {
                 message = "Nothing removed: \(error)"
             }
-            let text = message
-            await MainActor.run {
-                self.removing = false
-                self.lastOutcome = text
-                self.refreshFree()
-            }
+            let free = DiskSpace.freeSpace(home: home)
+            await self?.removed(gone, message: message, free: free)
         }
+    }
+
+    private func removed(_ gone: Set<String>, message: String, free: (free: Int64, total: Int64)?) {
+        items.removeAll { gone.contains($0.path) }
+        snapshot = DiskSpaceSnapshot(items)
+        removing = false
+        lastOutcome = message
+        self.free = free
     }
 }
 
@@ -120,14 +200,10 @@ struct DiskSpaceView: View {
                 Banner(text: outcome, systemImage: "checkmark.circle.fill", color: Theme.dev)
             }
             summary
-            ForEach(DiskSpace.Group.allCases, id: \.self) { group in
-                let items = model.items(in: group)
-                if !items.isEmpty { section(group, items) }
-            }
+            ForEach(model.snapshot.sections) { section($0) }
         }
         .onAppear {
-            model.refreshFree()
-            if model.items.isEmpty { model.scan() }
+            if model.snapshot.sections.isEmpty && !model.scanning { model.scan() }
         }
         .alert(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             Button("Cancel", role: .cancel) { confirming = nil }
@@ -158,27 +234,22 @@ struct DiskSpaceView: View {
 
     private var summary: some View {
         HStack(spacing: 12) {
-            if model.scanning {
-                ProgressView().controlSize(.small)
-                Text(model.items.isEmpty ? "Looking for worktrees, build folders and caches…" : "Measuring \(model.sized) of \(model.items.count)…")
-                    .foregroundStyle(.secondary)
-            } else if model.safeItems.isEmpty {
-                Image(systemName: "checkmark.seal").foregroundStyle(.secondary)
-                Text("Nothing can go without a look first.").foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(DeleteGuard.size(model.safeBytes)) can go safely").font(.headline)
-                    Text("\(model.safeItems.count) items marked green below").font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                if let progress = model.progress {
+                    Text("Measuring \(progress.done) of \(progress.of) places…").font(.headline)
+                } else if model.scanning {
+                    Text("Looking for worktrees, build folders and caches…").font(.headline)
+                } else {
+                    Text("\(DeleteGuard.size(model.snapshot.total)) found in \(model.snapshot.count) places").font(.headline)
                 }
+                Text(model.snapshot.safeBytes > 0 ? "\(DeleteGuard.size(model.snapshot.safeBytes)) of it can go without losing anything (green). Biggest first."
+                                                  : "Green items can go without losing anything. Biggest first.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            if model.scanning { ProgressView().controlSize(.small) }
             Button("Scan again") { model.scan() }
                 .disabled(model.scanning || model.removing)
-            if !model.safeItems.isEmpty && !model.scanning {
-                Button("Remove all green…") { confirming = model.safeItems }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.removing)
-            }
         }
         .padding(14)
         .background(Theme.surface, in: .rect(cornerRadius: Theme.cardRadius))
@@ -186,11 +257,19 @@ struct DiskSpaceView: View {
 
     // MARK: Sections
 
-    private func section(_ group: DiskSpace.Group, _ items: [DiskSpace.Item]) -> some View {
-        FormSection("\(group.title) · \(DeleteGuard.size(model.total(group)))", symbol: symbol(group), footer: group.footer) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { RowDivider() }
-                DiskSpaceRow(item: item, removing: model.removing) { confirming = [item] }
+    private func section(_ section: DiskSpaceSection) -> some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            FormSection("\(section.group.title) · \(DeleteGuard.size(section.total))", symbol: symbol(section.group), footer: section.group.footer) {
+                ForEach(section.rows) { row in
+                    DiskSpaceRow(row: row, first: row.id == section.rows.first?.id, removing: model.removing) { confirming = [row.item] }
+                }
+            }
+            if section.bulk.count > 1 && !model.scanning {
+                Button("Remove all green \(section.group == .caches ? "caches" : "build folders") (\(DeleteGuard.size(section.bulk.reduce(0) { $0 + ($1.bytes ?? 0) })))…") {
+                    confirming = section.bulk
+                }
+                .controlSize(.small)
+                .disabled(model.removing)
             }
         }
     }
@@ -229,44 +308,45 @@ struct DiskSpaceView: View {
 }
 
 struct DiskSpaceRow: View {
-    let item: DiskSpace.Item
+    let row: DiskSpaceRowData
+    let first: Bool
     let removing: Bool
     let remove: () -> Void
+    private var item: DiskSpace.Item { row.item }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .frame(width: 18)
-                .padding(.top, 2)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                    Text(item.place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        VStack(spacing: 0) {
+            if !first { RowDivider() }
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(color)
+                    .frame(width: 18)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text(item.place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                    ForEach(item.reasons, id: \.self) { reason in
+                        Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let note = row.note {
+                        Text(note).font(.caption).foregroundStyle(.tertiary)
+                    }
                 }
-                ForEach(item.reasons, id: \.self) { reason in
-                    Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                if let used = item.lastUsed {
-                    Text("Last used \(used.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(row.size).font(.callout.monospacedDigit()).fontWeight(.semibold)
+                    if item.removal != .none && item.verdict != .keep {
+                        Button(item.removal == .delete ? "Delete…" : "Move to Trash…", action: remove)
+                            .controlSize(.small)
+                            .disabled(removing)
+                    }
                 }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 6) {
-                if let bytes = item.bytes {
-                    Text(DeleteGuard.size(bytes)).font(.callout.monospacedDigit()).fontWeight(.semibold)
-                } else {
-                    ProgressView().controlSize(.mini)
-                }
-                if item.removal != .none && item.verdict != .keep {
-                    Button(item.removal == .delete ? "Delete…" : "Move to Trash…", action: remove)
-                        .controlSize(.small)
-                        .disabled(removing)
-                }
-            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     private var icon: String {
