@@ -569,17 +569,23 @@ enum DeleteGuard {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
             throw CLIError("Touch ID and password are not available (\(authError?.localizedDescription ?? "unknown"))")
         }
-        let done = DispatchSemaphore(value: 0)
-        var result: Error? = CLIError("not approved")
+        // The popup started NSApplication, so macOS draws the Touch ID window on this main thread:
+        // keep its run loop turning instead of blocking it.
+        var answer: Error??
+        NSApplication.shared.activate(ignoringOtherApps: true)
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, error in
-            result = ok ? nil : CLIError(error.map { "not approved: \($0.localizedDescription)" } ?? "not approved")
-            done.signal()
+            let outcome: Error? = ok ? nil : CLIError(error.map { "not approved: \($0.localizedDescription)" } ?? "not approved")
+            DispatchQueue.main.async { answer = .some(outcome) }
         }
-        if done.wait(timeout: .now() + 60) == .timedOut {
+        let deadline = Date().addingTimeInterval(60)
+        while answer == nil && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        }
+        guard let answer else {
             context.invalidate()
             throw CLIError("nobody approved within 60 s")
         }
-        if let result { throw result }
+        if let answer { throw answer }
     }
 
     private static func audit(_ details: String) {

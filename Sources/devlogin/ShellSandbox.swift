@@ -151,7 +151,7 @@ enum ShellSandbox {
         allow.append("(regex \(re("^" + escapeRegex(h) + "/.*/(" + names + ")(/|$)")))")
         allow += rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }
         allow.append("(regex \(re(#"/[^/]*(\.tmp|\.temp|\.swp|\.swx|\.orig|\.rej|\.bak|~)$"#)))")
-        allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.tmp[^/]*$|/tmp[-A-Za-z0-9_.]*$"#)))")
+        allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.![0-9]+![^/]*$|/\.tmp[^/]*$|/tmp[-A-Za-z0-9_.]*$"#)))")
         allow.append("(regex \(re("/(" + replacedByToolsNames.map(escapeRegex).joined(separator: "|") + ")$")))")
         allow.append("(regex \(re(#"/\.git/"#)))")
         allow.append("(subpath \(q(support)))")

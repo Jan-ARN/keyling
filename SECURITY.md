@@ -336,7 +336,10 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   `git push -u` and close only one of those doors.
   A user can still switch the prefix off in a terminal outside Claude; managed settings
   (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned) make that
-  harder. Every decision is appended to `delete-guard.log`.
+  harder. Inside the sandbox nothing can start a sandbox of its own or run a setuid
+  program: `swift build` needs `--disable-sandbox`, Keyling's own preview tests and Xcode's
+  script sandboxing fail, and `ps` is refused (`pgrep` works). Every decision is appended to
+  `delete-guard.log`.
 
 ## Disk space (`DiskSpace.swift`)
 
