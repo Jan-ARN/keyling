@@ -4,6 +4,7 @@ import SwiftUI
 /// is one more case here and one more page in `ToolPage`.
 enum Tool: String, CaseIterable, Identifiable {
     case androidRelease = "android-release"
+    case diskSpace = "disk-space"
 
     var id: String { rawValue }
     /// The sidebar selection tag, like "secret:<id>" for secrets.
@@ -17,12 +18,14 @@ enum Tool: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .androidRelease: "Android release"
+        case .diskSpace: "Disk space"
         }
     }
 
     var symbol: String {
         switch self {
         case .androidRelease: "shippingbox.fill"
+        case .diskSpace: "internaldrive.fill"
         }
     }
 }
@@ -47,6 +50,7 @@ struct ToolTile: View {
 struct ToolRow: View {
     let tool: Tool
     @ObservedObject var release = AndroidReleaseModel.shared
+    @ObservedObject var space = DiskSpaceModel.shared
 
     var body: some View {
         HStack(spacing: 10) {
@@ -70,6 +74,7 @@ struct ToolRow: View {
     private var running: Bool {
         switch tool {
         case .androidRelease: release.isRunning
+        case .diskSpace: space.scanning || space.removing
         }
     }
 
@@ -83,6 +88,9 @@ struct ToolRow: View {
             case .failed: return "Last build failed"
             case .cancelled: return "Last build cancelled"
             }
+        case .diskSpace:
+            guard let free = space.free else { return "What takes space, what can go" }
+            return "\(DeleteGuard.size(free.free)) free"
         }
     }
 }
@@ -96,6 +104,7 @@ struct ToolPage: View {
     var body: some View {
         switch tool {
         case .androidRelease: AndroidReleaseView(model: release, toast: toast)
+        case .diskSpace: DiskSpaceView(model: DiskSpaceModel.shared, toast: toast)
         }
     }
 }

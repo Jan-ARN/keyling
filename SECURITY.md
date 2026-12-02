@@ -338,6 +338,28 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned) make that
   harder. Every decision is appended to `delete-guard.log`.
 
+## Disk space (`DiskSpace.swift`)
+
+A page that shows what takes space and removes what Jan picks. Built after an agent's cleanup
+deleted ~/workspace, so removing is Jan's alone:
+
+- **App only.** No CLI command, socket call or hook can remove anything; each removal is a
+  click, a confirm sheet that lists what goes, then Touch ID.
+- **Checked again at the click.** `mayRemove` refuses an empty path, `/`, home, ~/workspace,
+  any top-level folder in home, main checkouts and their parents, links, and anything that is
+  not what its removal is for: build folders by name and still ignored by git, caches only at
+  their known places, Claude temp folders only as `/private/tmp/claude-<uid>/-<project>/<uuid>`.
+- **Worktrees** come from git's records in each main checkout. Both sides (`.git` file and
+  `gitdir`) must point at each other, and a nested repository (other than a submodule of the
+  same checkout) refuses it. Verdicts: kept when locked, mid-rebase or used by a running
+  process (libproc); "check" when it has uncommitted, new, or ignored files that aren't build
+  output (plan docs in `.git/info/exclude`); otherwise safe. Removing deletes its build
+  folders, moves the rest to the Trash and prunes; the branch and commits stay.
+- **Deleted for good** only build folders and caches. Everything that can hold work goes to the
+  Trash. Android emulators, the SDK, Xcode archives, toolchains and the Trash are shown only.
+- **git runs hardened** (`SafeGit`): reads in the no-write sandbox with fsmonitor, hooks and the
+  untracked cache off; prune with those off. Sizes never follow links.
+
 ## Watch
 
 The app, which stays in the menu bar, also watches for what password stealers and worms

@@ -323,32 +323,15 @@ enum DeleteGuard {
         f.repos = repoRoots.count
         if let gitPath {
             for root in repoRoots.prefix(40) where Date() < deadline.addingTimeInterval(factsBudget) {
-                if !(git(gitPath, root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
+                if !(SafeGit.output(gitPath, root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
                     f.dirtyRepos += 1
                 }
-                if !(git(gitPath, root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
+                if !(SafeGit.output(gitPath, root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
                     f.unpushedRepos += 1
                 }
             }
         }
         return f
-    }
-
-    /// The repo's config is written by the agent, and git runs programs it names (fsmonitor, filters,
-    /// hooks). This runs outside Claude's sandbox, so git gets the preview's sandbox and those switched off.
-    private static func git(_ tool: String, _ root: String, _ args: [String]) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", sandboxProfile(writable: "/var/empty/keyling-none"), tool, "-C", root,
-                       "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"] + args
-        p.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 
     // MARK: Popup text
