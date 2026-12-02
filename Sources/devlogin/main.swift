@@ -19,6 +19,10 @@ if arguments.first == WebFill.helperCommand {
 if arguments.first == PromptGuard.command {
     exit(PromptGuard.main())
 }
+// Claude Code's Bash hook: deletes wait for Touch ID.
+if arguments.first == DeleteGuard.command {
+    exit(DeleteGuard.main())
+}
 if arguments.first == "__stop-agent" {
     Agent.shutdown()
     exit(0)

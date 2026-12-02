@@ -283,6 +283,32 @@ shadow a record.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
   check per connection still holds, so only the trusted gh binary is ever served.
 
+
+## Delete guard (`DeleteGuard.swift`)
+
+`keyling delete-guard` is a Claude Code PreToolUse hook on Bash. A command that can delete files
+(`rm`, `rmdir`, `unlink`, `find -delete`, `git clean`, `git worktree remove|prune`,
+`rsync --delete`, `dd of=`, `diskutil erase`, or a script calling `rmtree`, `fs.rm`, …) runs
+only after Jan approves it with Touch ID or his password. Added after a cleanup loop built its
+`rm -rf` path from a zsh variable that came out empty and deleted `~/workspace`.
+
+- **Preview first.** The command runs once in Jan's shell (zsh `-f`) under `sandbox-exec`: no
+  file writes outside its own folder, no network, no signals to other processes, no
+  `osascript`/`open`/`launchctl`/`sudo`. The deleters on PATH are stubs that record their
+  operands after the shell expanded them, so `rm -rf "$p"` shows the real path. `find -delete`,
+  `git clean` and `rsync --delete` are run in their dry-run modes. Absolute `/bin/rm` and the
+  like are rewritten to bare names so the stubs catch them.
+- **The prompt names the target**: size, file count, git repos with uncommitted or unpushed
+  work, and a warning for an empty path, `/`, the home folder, a top-level folder in it, or the
+  folder Claude works in. A refusal tells Claude the full list and not to work around it.
+- **Fails closed.** Once the text looks like a delete, an unreadable hook input, a failed or
+  timed-out preview, or an empty preview still ends in the prompt. Every decision is appended
+  to `delete-guard.log` in the support folder (targets only, plus the command).
+- **Limits.** Matching is on the raw text, so quoted mentions (`grep "rm -rf"`) also ask. A
+  script's own deletes can't be listed. The preview runs the command's reads, which is the
+  same as running it without its writes. The hook only sees Bash: a model that edits
+  `~/.claude/settings.json` can remove it, so that file needs its own protection.
+
 ## Watch
 
 The app, which stays in the menu bar, also watches for what password stealers and worms
