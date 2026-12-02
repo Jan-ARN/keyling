@@ -22,14 +22,14 @@ enum ShellSandbox {
     struct Pass: Codable, Equatable {
         /// The command exactly as Claude sent it, before the pass marker was added.
         var command: String
-        /// Folders and files that may be deleted; nil when the preview could not list them.
-        var paths: [String]?
+        /// Folders and files that may be deleted.
+        var paths: [String]
         var expires: Date
     }
 
     static func marker(_ token: String) -> String { ": KEYLING_DELETE_PASS=\(token);" }
 
-    static func issue(command: String, paths: [String]?, now: Date = Date(), folder: URL = passFolder) throws -> String {
+    static func issue(command: String, paths: [String], now: Date = Date(), folder: URL = passFolder) throws -> String {
         try Support.ensureFolder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var bytes = [UInt8](repeating: 0, count: 16)
@@ -99,12 +99,12 @@ enum ShellSandbox {
 
     /// Files that switch the protection off or run code later outside the sandbox (in Jan's own
     /// terminal, at login, on the next git commit). Paths relative to home, then patterns anywhere.
-    static let protectedFiles = [".claude/settings.json", ".claude/settings.local.json", ".local/bin/keyling",
+    static let protectedFiles = [".claude/settings.json", ".claude/settings.local.json", ".claude.json", ".local/bin/keyling",
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
                                  ".zlogout", ".bashrc", ".bash_profile", ".profile"]
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
                                    ".ssh", ".config/fish", ".config/git"]
-    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.husky/"#]
+    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log"]
 
     static func protectedWrites(home: String, support: String) -> [String] {
@@ -138,8 +138,7 @@ enum ShellSandbox {
                                   "/usr/bin/login", "/usr/bin/screen", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
                                   "/usr/bin/sfltool"]
 
-    /// `allowAnywhere`: the pass could not name targets, so any delete outside the protected files goes.
-    static func profile(home: String, support: String, allowed: [String] = [], allowAnywhere: Bool = false,
+    static func profile(home: String, support: String, allowed: [String] = [],
                         repo: String? = nil) -> String {
         let h = home
         var lines = [
@@ -160,9 +159,7 @@ enum ShellSandbox {
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
         lines.append("(deny file-write-unlink (regex \(re(#"/\.git/objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#))) (regex \(re(#"/\.git/objects/pack/pack-[0-9a-f]+\.(pack|idx|rev)$"#))))")
-        if allowAnywhere {
-            lines.append("(allow file-write-unlink (subpath \(q(h))))")
-        } else if !allowed.isEmpty {
+        if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
@@ -203,31 +200,45 @@ enum ShellSandbox {
         if sub == "worktree" && rest.first != "add" { return nil }
         if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return nil }
         if sub == "rm" && !rest.contains("--cached") { return nil }
-        guard let top = run("/usr/bin/git", ["-C", dir, "rev-parse", "--show-toplevel"]), !top.isEmpty else { return nil }
-        return top
+        return repoRoot(DeleteGuard.canonical(dir))
     }
 
-    private static func run(_ tool: String, _ args: [String]) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    /// Found by looking for `.git`, not by asking git: git would run programs named in the repo's config.
+    static func repoRoot(_ dir: String) -> String? {
+        var url = URL(fileURLWithPath: dir)
+        while url.path != "/" {
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) { return url.path }
+            url.deleteLastPathComponent()
+        }
+        return nil
     }
 
     // MARK: Entry
 
     /// Keyling's own hook must run outside the sandbox: it previews in a sandbox itself and asks Jan.
-    /// Bash calls always arrive wrapped in Claude Code's `eval '…'`, so only hook settings can match.
+    /// Jan's own hooks run as before: their commands come from `~/.claude/settings.json` and their
+    /// scripts from `~/.claude/hooks`, which the sandbox keeps Claude from changing. Bash calls
+    /// always arrive wrapped in Claude Code's `eval`, so they never match a hook command.
     static func isTrustedHook(_ shellString: String, home: String, ownPath: String) -> Bool {
         let trimmed = shellString.trimmingCharacters(in: .whitespaces)
         let binaries = ["~/.local/bin/keyling", home + "/.local/bin/keyling", ownPath]
-        return binaries.contains { trimmed == $0 + " " + DeleteGuard.command }
+        if binaries.contains(where: { trimmed == $0 + " " + DeleteGuard.command }) { return true }
+        return hookCommands(settings: home + "/.claude/settings.json").contains(trimmed)
+    }
+
+    static func hookCommands(settings: String) -> Set<String> {
+        guard let data = FileManager.default.contents(atPath: settings),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let events = object["hooks"] as? [String: Any] else { return [] }
+        var commands = Set<String>()
+        for case let matchers as [[String: Any]] in events.values {
+            for matcher in matchers {
+                for case let hook as [String: Any] in matcher["hooks"] as? [Any] ?? [] {
+                    if let command = hook["command"] as? String { commands.insert(command.trimmingCharacters(in: .whitespaces)) }
+                }
+            }
+        }
+        return commands
     }
 
     static func main(_ args: [String]) -> Int32 {
@@ -245,13 +256,12 @@ enum ShellSandbox {
         }
         let support = Support.folder.path
         var allowed: [String] = []
-        var anywhere = false
         if let pass = redeem(shellString) {
-            if let paths = pass.paths { allowed = paths } else { anywhere = true }
+            allowed = pass.paths
         }
         let payload = evalPayload(shellString) ?? ""
         let repo = plainGitRepo(payload, cwd: FileManager.default.currentDirectoryPath)
-        let profile = profile(home: home, support: support, allowed: allowed, allowAnywhere: anywhere, repo: repo)
+        let profile = profile(home: home, support: support, allowed: allowed, repo: repo)
         return execute(["/usr/bin/sandbox-exec", "-p", profile, shell, "-c", shellString])
     }
 

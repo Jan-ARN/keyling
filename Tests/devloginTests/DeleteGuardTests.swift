@@ -31,7 +31,7 @@ final class DeleteGuardTests: XCTestCase {
     }
 
     private func decide(_ data: Data, confirm: (DeleteGuard.Ask) throws -> Void,
-                        issued: ((String, [String]?) -> Void)? = nil) -> DeleteGuard.Decision {
+                        issued: ((String, [String]) -> Void)? = nil) -> DeleteGuard.Decision {
         DeleteGuard.decide(data, environment: environment, home: home, support: root.appendingPathComponent("support").path,
                            confirm: confirm) { command, paths in
             issued?(command, paths)
@@ -80,7 +80,7 @@ final class DeleteGuardTests: XCTestCase {
 
     func testApprovalHandsOutAPassForTheseTargetsOnly() throws {
         let command = "rm -rf " + home + "/workspace/notes.md"
-        var pass: (String, [String]?)?
+        var pass: (String, [String])?
         let result = decide(input(command), confirm: { _ in }, issued: { pass = ($0, $1) })
         XCTAssertEqual(result.code, 0)
         XCTAssertEqual(pass?.0, command)
@@ -101,12 +101,29 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual(result.output, "")
     }
 
-    func testScriptDeleteAsksAndGetsAPassWithoutPaths() {
-        var asked: DeleteGuard.Ask?
-        var paths: [String]?? = .none
-        _ = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), confirm: { asked = $0 }, issued: { paths = $1 })
-        XCTAssertEqual(asked?.title, "Claude wants to run a program that deletes files")
-        XCTAssertEqual(paths, .some(nil))
+    /// A script's targets can't be named, so there is nothing for Jan to approve: it runs, and the
+    /// sandbox refuses whatever it tries to delete in home.
+    func testScriptDeleteGetsNoPass() {
+        let result = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'")) { _ in XCTFail("asked") }
+        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(result.output, "")
+    }
+
+    /// The hook runs outside the sandbox, and the agent can write `.git/config`.
+    func testRepoConfigCannotRunAProgramInTheHook() throws {
+        let repo = home + "/workspace/app"
+        let marker = root.appendingPathComponent("fsmonitor-ran").path
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["-C", repo, "init", "-q"]
+        try git.run()
+        git.waitUntilExit()
+        let config = repo + "/.git/config"
+        let hostile = "[core]\n\tfsmonitor = touch \(marker)\n[filter \"x\"]\n\tclean = touch \(marker)\n"
+        try (String(contentsOfFile: config, encoding: .utf8) + hostile).write(toFile: config, atomically: false, encoding: .utf8)
+        try "* filter=x\n".write(toFile: repo + "/.gitattributes", atomically: false, encoding: .utf8)
+        _ = decide(input("rm -rf " + repo)) { _ in throw CLIError("denied in test") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
     }
 
     func testEditingSafetyFilesAsks() {

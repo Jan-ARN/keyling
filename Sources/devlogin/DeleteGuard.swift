@@ -323,10 +323,10 @@ enum DeleteGuard {
         f.repos = repoRoots.count
         if let gitPath {
             for root in repoRoots.prefix(40) where Date() < deadline.addingTimeInterval(factsBudget) {
-                if !(run(gitPath, ["-C", root, "--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
+                if !(git(gitPath, root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
                     f.dirtyRepos += 1
                 }
-                if !(run(gitPath, ["-C", root, "log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
+                if !(git(gitPath, root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
                     f.unpushedRepos += 1
                 }
             }
@@ -334,10 +334,14 @@ enum DeleteGuard {
         return f
     }
 
-    private static func run(_ tool: String, _ args: [String]) -> String? {
+    /// The repo's config is written by the agent, and git runs programs it names (fsmonitor, filters,
+    /// hooks). This runs outside Claude's sandbox, so git gets the preview's sandbox and those switched off.
+    private static func git(_ tool: String, _ root: String, _ args: [String]) -> String? {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        p.arguments = ["-p", sandboxProfile(writable: "/var/empty/keyling-none"), tool, "-C", root,
+                       "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"] + args
+        p.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
@@ -407,14 +411,11 @@ enum DeleteGuard {
     }
 
     static let footer = "This can't be undone. Approve only if you asked Claude to delete this."
-    static let scriptLine = "A program in this command deletes files by itself. Keyling can't see which ones, so approving lets it delete anything in your home folder during this one run."
 
-    static func ask(facts: [Facts], extra: Int, script: Bool, home: String) -> Ask {
+    static func ask(facts: [Facts], extra: Int, home: String) -> Ask {
         let total = facts.count + extra
         let title: String
-        if total == 0 {
-            title = "Claude wants to run a program that deletes files"
-        } else if total == 1, let only = facts.first {
+        if total == 1, let only = facts.first {
             title = "Claude wants to delete " + name(only, home: home)
         } else {
             title = "Claude wants to delete \(count(total)) things"
@@ -424,7 +425,6 @@ enum DeleteGuard {
             let rest = facts.dropFirst(6).reduce(Int64(0)) { $0 + $1.bytes }
             lines.append("• And \(count(total - 6)) more" + (rest > 0 ? ", \(size(rest)) together." : "."))
         }
-        if script { lines.append(scriptLine) }
         lines.append(footer)
         return Ask(title: title, body: lines.joined(separator: "\n\n"))
     }
@@ -478,7 +478,7 @@ enum DeleteGuard {
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
                        confirm: (Ask) throws -> Void,
-                       issuePass: (String, [String]?) throws -> String = { try ShellSandbox.issue(command: $0, paths: $1) }) -> Decision {
+                       issuePass: (String, [String]) throws -> String = { try ShellSandbox.issue(command: $0, paths: $1) }) -> Decision {
         let home = canonical(home)
         guard let input = parse(data) else {
             // Unreadable input: the sandbox still refuses the delete, so nothing is lost by passing.
@@ -503,12 +503,12 @@ enum DeleteGuard {
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
         let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
-        let script = matches(scriptPatterns, input.command)
         let guarded = preview.targets.map { canonical($0.path) }
             .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home) }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
-        guard !guarded.isEmpty || script else {
+        // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
+        guard !guarded.isEmpty else {
             return Decision(code: 0, log: "free\n" + summary)
         }
 
@@ -517,7 +517,7 @@ enum DeleteGuard {
         let listed = Array(guarded.prefix(maxListedTargets))
         var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
         facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
-        let question = ask(facts: facts, extra: guarded.count - listed.count, script: script, home: home)
+        let question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
         let log = question.title + "\n" + question.body + "\n" + summary
         do {
             try confirm(question)
@@ -531,7 +531,7 @@ enum DeleteGuard {
             """, log: "refused\n" + log)
         }
         do {
-            let token = try issuePass(input.command, script ? nil : guarded)
+            let token = try issuePass(input.command, guarded)
             var fields = input.fields
             fields["command"] = ShellSandbox.marker(token) + " " + input.command
             let output: [String: Any] = ["hookSpecificOutput": [

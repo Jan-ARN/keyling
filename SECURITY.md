@@ -304,9 +304,13 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   Apple events, `launchctl`, `crontab`, `at`, `shortcuts`, `automator`, `sudo`, `screen`, `tmux`;
   no ssh to this Mac. The sandbox is inherited by every child process and cannot be lifted
   from inside.
+- **Hooks run outside it.** A shell string that exactly matches a hook command in
+  `~/.claude/settings.json` runs unsandboxed (Jan's notify hook needs `osascript`). That file
+  and `~/.claude/hooks` are write-protected, and Bash calls always arrive wrapped in Claude
+  Code's `eval`, so they never match. MCP servers stay sandboxed; `~/.claude.json`, where they
+  are configured, is write-protected too.
 - **`keyling delete-guard` asks.** A PreToolUse hook on Bash, Write, Edit, MultiEdit and
-  NotebookEdit, and the only shell string `keyling-shell` runs unsandboxed (exact match of the
-  hook command; Bash calls always arrive wrapped in Claude Code's `eval`). For a delete it runs
+  NotebookEdit. For a delete it runs
   the command once in a stricter sandbox (no writes, network or signals) with `rm` and friends
   replaced by stubs that record their expanded operands, so `rm -rf "$p"` shows the real path.
   Targets the sandbox would allow anyway pass silently. For the rest Jan gets a popup in plain
@@ -318,13 +322,18 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   and writable only outside the sandbox, valid 2 minutes) with the exact command and the
   approved paths, and returns `updatedInput` with `: KEYLING_DELETE_PASS=<token>;` in front.
   `keyling-shell` deletes the pass on first use and honours it only if the `eval` payload is
-  exactly that marker plus that command; only the listed paths are opened. A script delete the
-  preview can't list opens the whole home folder for that one run, and the popup says so.
+  exactly that marker plus that command; only the listed paths are opened. A script whose
+  deletes the preview can't list gets no popup and no pass: it runs, and the sandbox refuses
+  whatever it tries to delete in home. Plain `rm` with real paths is the way to ask.
+- **The hook's own git calls** (to count unsaved work) run sandboxed, with `core.fsmonitor`
+  and `core.hooksPath` switched off, because the agent can write the repo's `.git/config`.
 - **Write and Edit** of a protected file need the same popup and Touch ID.
-- **Limits.** Truncating or overwriting a file is not a delete and is not blocked. MCP servers
-  are sandboxed too, so an MCP tool that deletes in home fails. `xcrun simctl spawn` runs a
-  program through CoreSimulator, outside the sandbox. `.git/config` is writable (git needs it),
-  so `core.hooksPath` could point a later, unsandboxed git run in Jan's terminal at a script.
+- **Limits.** Truncating or overwriting a file is not a delete and is not blocked. An MCP tool
+  that deletes or moves in home (an MCP server's file tools) fails. `xcrun simctl spawn` runs a
+  program through CoreSimulator, outside the sandbox. Repo files stay writable, so code Claude
+  writes can run later outside the sandbox when Jan runs it himself (`.git/config`
+  `core.hooksPath`, `package.json` scripts, a Makefile); blocking `.git/config` alone would break
+  `git push -u` and close only one of those doors.
   A user can still switch the prefix off in a terminal outside Claude; managed settings
   (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned) make that
   harder. Every decision is appended to `delete-guard.log`.

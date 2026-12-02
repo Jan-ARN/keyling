@@ -27,10 +27,10 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     @discardableResult
-    private func run(_ command: String, allowed: [String] = [], anywhere: Bool = false, repo: String? = nil) -> Int32 {
+    private func run(_ command: String, allowed: [String] = [], repo: String? = nil) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, allowAnywhere: anywhere, repo: repo),
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, repo: repo),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
@@ -72,7 +72,7 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     func testSafetyFilesAndEscapesAreRefused() {
-        run("echo '{}' > \(home!)/.claude/settings.json; echo evil >> \(home!)/.zshrc", anywhere: true)
+        run("echo '{}' > \(home!)/.claude/settings.json; echo evil >> \(home!)/.zshrc", allowed: [home])
         XCTAssertEqual(try String(contentsOfFile: home + "/.claude/settings.json", encoding: .utf8), "x")
         XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
         run("mkdir -p \(home!)/workspace/app/.claude && echo '{}' > \(home!)/workspace/app/.claude/settings.local.json")
@@ -95,7 +95,7 @@ final class ShellSandboxTests: XCTestCase {
         let wrapped2 = wrapped.replacingOccurrences(of: token, with: token2)
         XCTAssertEqual(ShellSandbox.redeem(wrapped2, folder: folder)?.paths, ["/x"])
         XCTAssertNil(ShellSandbox.redeem(wrapped2, folder: folder), "only once")
-        let old = try ShellSandbox.issue(command: command, paths: nil, now: Date().addingTimeInterval(-600), folder: folder)
+        let old = try ShellSandbox.issue(command: command, paths: [], now: Date().addingTimeInterval(-600), folder: folder)
         XCTAssertNil(ShellSandbox.redeem(wrapped.replacingOccurrences(of: token, with: old), folder: folder), "expired")
     }
 
@@ -115,6 +115,10 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isTrustedHook("~/.local/bin/keyling delete-guard", home: home, ownPath: "/k"))
         XCTAssertFalse(ShellSandbox.isTrustedHook("~/.local/bin/keyling delete-guard; rm -rf ~", home: home, ownPath: "/k"))
         XCTAssertFalse(ShellSandbox.isTrustedHook("source s && eval '~/.local/bin/keyling delete-guard' < /dev/null", home: home, ownPath: "/k"))
+        try? #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"~/.claude/hooks/notify.sh done"}]}]}}"#
+            .write(toFile: home + "/.claude/settings.json", atomically: false, encoding: .utf8)
+        XCTAssertTrue(ShellSandbox.isTrustedHook("~/.claude/hooks/notify.sh done", home: home, ownPath: "/k"))
+        XCTAssertFalse(ShellSandbox.isTrustedHook("~/.claude/hooks/notify.sh done; rm -rf ~", home: home, ownPath: "/k"))
     }
 
     func testFreeToDelete() {
