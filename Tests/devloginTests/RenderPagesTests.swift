@@ -3,15 +3,14 @@ import SwiftUI
 import XCTest
 @testable import devlogin
 
-/// Draws every page of the main window, sidebar included, at the minimum and the usual window
+/// Draws every page of the main window, rail and lists included, at the minimum and the usual window
 /// size, for a look by eye. Skipped unless KEYLING_RENDER_DIR names a folder. Fixture data only;
 /// run it with the harness variables so Recent requests and Activity read fixture logs, not yours:
 ///
 ///     KEYLING_RENDER_DIR=/tmp/k DEVLOGIN_DEBUG_FAKE_TOKEN=x DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
 ///       swift test --filter RenderPages
 ///
-/// KEYLING_RENDER_ONLY=<page> draws one window page. The sidebar's glass and the action bar's glass
-/// don't draw offscreen; the sidebar gets a flat stand-in and its text comes out darker than in the app.
+/// KEYLING_RENDER_ONLY=<page> draws one window page. The action bar's glass doesn't draw offscreen.
 @MainActor
 final class RenderPagesTests: XCTestCase {
     /// Content sizes: the window's minimum (AppUI) and the size it usually opens at.
@@ -61,7 +60,7 @@ final class RenderPagesTests: XCTestCase {
         try render(Self.security(tab: .alerts, selected: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
         // A finished, signed and checked build (the shared model above shows the idle page).
         try render(Self.tool(ReleaseFixtures.finished()), store: store, name: "tool-android-release-signed", tall: true, dir: dir)
-        // A sidebar dragged wide leaves less room than the minimum window: the hero stacks its Lock button.
+        // A narrow pane: the hero stacks its Lock button.
         let hero = VStack(spacing: 16) {
             SecretHero(secret: Self.secrets[0]) {}
             SecretHero(secret: Self.secrets[1]) {}
@@ -71,24 +70,29 @@ final class RenderPagesTests: XCTestCase {
         try render(AnyView(heroPage), store: store, name: "hero-narrow", tall: false, dir: dir, sizes: [("460", CGSize(width: 460, height: 400))])
     }
 
-    /// The Security page in the real window, opened on a tab (ContentView can only open its first).
+    /// The Security page in the window's shell, opened on a tab (ContentView can only open its first).
     private static func security(tab: SecurityView.Tab, selected: UUID? = nil) -> AnyView {
-        AnyView(NavigationSplitView {
-            List { Text("Sidebar") }.navigationSplitViewColumnWidth(min: 240, ideal: 270)
-        } detail: {
-            SecurityView(toast: { _ in }, tab: tab, selected: selected).background { Backdrop(tint: nil) }
-        }
-        .toolbar(removing: .title))
+        shell(list: false) { SecurityView(toast: { _ in }, tab: tab, selected: selected) }
     }
 
-    /// A tool page in the real window, on a model of its own.
+    /// A tool page in the window's shell, on a model of its own.
     private static func tool(_ model: AndroidReleaseModel) -> AnyView {
-        AnyView(NavigationSplitView {
-            List { Text("Sidebar") }.navigationSplitViewColumnWidth(min: 240, ideal: 270)
-        } detail: {
-            AndroidReleaseView(model: model, toast: { _ in }).background { Backdrop(tint: nil) }
+        shell(list: true) { AndroidReleaseView(model: model, toast: { _ in }) }
+    }
+
+    /// Stand-ins for the rail, the vault strip and the list column, so a page gets the width it has in the app.
+    private static func shell(list: Bool, @ViewBuilder page: () -> some View) -> AnyView {
+        AnyView(HStack(spacing: 0) {
+            Theme.sidebar.frame(width: Rail.width)
+            VStack(spacing: 0) {
+                Theme.background.frame(height: VaultStrip.height)
+                HStack(spacing: 0) {
+                    if list { Theme.sidebar.frame(width: SpaceList<EmptyView>.width) }
+                    page().frame(maxWidth: .infinity, maxHeight: .infinity).background { Backdrop(tint: nil) }
+                }
+            }
         }
-        .toolbar(removing: .title))
+        .ignoresSafeArea(.container, edges: .top))
     }
 
     private static func slug(_ s: String) -> String { slugify(s) }
@@ -99,106 +103,9 @@ final class RenderPagesTests: XCTestCase {
         // "full" is as tall as the screen allows; "bottom" is the minimum size scrolled to the end.
         if tall { sizes += [("full", CGSize(width: 860, height: 2400)), ("bottom", Self.sizes[0].1)] }
         for (label, size) in sizes {
-            let root = view
-                .environmentObject(store)
-                .tint(Theme.accent)
-                .preferredColorScheme(.dark)
-                .frame(minWidth: min(860, size.width), minHeight: min(580, size.height)) // as KeylingApp
-            let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: -20000, y: -20000), size: size),
-                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                  backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .darkAqua)
-            window.toolbarStyle = .unified
-            window.titleVisibility = .hidden
-            let host = NSHostingView(rootView: root)
-            // As in the app: the window keeps its size; only a minimum the content can't go below grows it.
-            host.sizingOptions = [.minSize]
-            window.contentView = host
-            window.setContentSize(size)
-            // The sidebar's list only draws rows once the window is on screen: invisible and off to the side.
-            window.alphaValue = 0
-            window.ignoresMouseEvents = true
-            window.orderFrontRegardless()
-            window.setFrameOrigin(CGPoint(x: -20000, y: -20000))
-            // Pixel tiles build up over 0.5 s and the split view settles after a few passes.
-            RunLoop.main.run(until: Date().addingTimeInterval(1.2))
-            if label == "bottom", let content = window.contentView {
-                var scrolls: [NSView] = []
-                collect(in: content, into: &scrolls) { $0 is NSScrollView && "\(type(of: $0))" == "HostingScrollView" }
-                for case let scroll as NSScrollView in scrolls {
-                    guard let doc = scroll.documentView else { continue }
-                    let y = doc.isFlipped ? max(doc.bounds.height - scroll.contentView.bounds.height, 0) : 0
-                    scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-                    scroll.reflectScrolledClipView(scroll.contentView)
-                }
-                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-            }
-            let frame = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
-            frame.layoutSubtreeIfNeeded()
-            let bounds = frame.bounds
-            let scale: CGFloat = 2
-            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale),
-                                                     pixelsHigh: Int(bounds.height * scale), bitsPerSample: 8, samplesPerPixel: 4,
-                                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                                     bytesPerRow: 0, bitsPerPixel: 0))
-            rep.size = bounds.size
-            frame.cacheDisplay(in: bounds, to: rep)
-            try drawSidebar(of: frame, into: rep)
-            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                .write(to: dir.appendingPathComponent("\(name)-\(label).png"))
-            window.orderOut(nil)
-            window.close()
+            try WindowRenderer.render(view, store: store, size: size, dark: true, scrolledToBottom: label == "bottom",
+                                      to: dir.appendingPathComponent("\(name)-\(label).png"))
         }
-    }
-
-    /// The sidebar sits in a glass view, which cacheDisplay leaves black, and its list rows are not
-    /// drawn with their table. Each piece is drawn on its own, over a dark stand-in for the glass;
-    /// the selected row gets a stand-in highlight.
-    private func drawSidebar(of frame: NSView, into rep: NSBitmapImageRep) throws {
-        guard let glass = find(in: frame, where: { "\(type(of: $0))" == "NSGlassEffectView" }),
-              let content = find(in: glass, where: { "\(type(of: $0))".contains("SidebarStyleContext") }) else { return }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSColor(white: 0.13, alpha: 1).setFill()
-        flip(content.convert(content.bounds, to: frame), in: frame).fill()
-        try draw(content, in: frame)
-        var cells: [NSView] = []
-        collect(in: content, into: &cells) { v in
-            let name = "\(type(of: v))"
-            return name.hasPrefix("CellHostingView") || name.contains("HeaderForSectionModifier")
-        }
-        for cell in cells {
-            if let row = cell.superview?.superview as? NSTableRowView, row.isSelected {
-                NSColor(white: 1, alpha: 0.1).setFill()
-                NSBezierPath(roundedRect: flip(row.convert(row.bounds, to: frame).insetBy(dx: 10, dy: 0), in: frame), xRadius: 8, yRadius: 8).fill()
-            }
-            try draw(cell, in: frame)
-        }
-    }
-
-    private func flip(_ rect: NSRect, in frame: NSView) -> NSRect {
-        NSRect(x: rect.minX, y: frame.isFlipped ? frame.bounds.height - rect.maxY : rect.minY, width: rect.width, height: rect.height)
-    }
-
-    private func draw(_ view: NSView, in frame: NSView) throws {
-        guard view.bounds.width >= 1, view.bounds.height >= 1 else { return }
-        let sub = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: sub)
-        sub.draw(in: flip(view.convert(view.bounds, to: frame), in: frame), from: .zero, operation: .sourceOver,
-                 fraction: 1, respectFlipped: true, hints: nil)
-    }
-
-    private func collect(in view: NSView, into out: inout [NSView], where match: (NSView) -> Bool) {
-        if match(view) { out.append(view); return }
-        for sub in view.subviews { collect(in: sub, into: &out, where: match) }
-    }
-
-    private func find(in view: NSView, where match: (NSView) -> Bool) -> NSView? {
-        if match(view) { return view }
-        for sub in view.subviews { if let hit = find(in: sub, where: match) { return hit } }
-        return nil
     }
 
     // MARK: Fixtures (invented)

@@ -16,7 +16,9 @@ struct KeylingApp: App {
                 .id(accent)
                 .frame(minWidth: 860, minHeight: 580)
         }
-        .windowToolbarStyle(.unified)
+        // No toolbar: the rail and the vault strip run up to the top edge.
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
         Settings {
             AppearanceSettings()
                 .tint(Theme.accent)
@@ -122,23 +124,31 @@ final class Store: ObservableObject {
 struct ContentView: View {
     @EnvironmentObject private var store: Store
     @State private var selection: String?
+    @State private var space: Space = .home
+    /// The last pick in each list, so going back to a space shows what was open there.
+    @State private var lastPick: [Space: String] = [:]
     @State private var creating = false
     @State private var creatingSecret = false
-    /// Help has no sidebar row (it opens from the footer's ?), so it is its own state, not a selection.
+    /// Help has no list row (it opens from the rail's ?), so it is its own state, not a selection.
     @State private var showingHelp = false
+    @State private var showingPalette = false
     @State private var search = ""
     @State private var toast: String?
+    @State private var windowWidth: CGFloat = 0
     @ObservedObject private var watch = WatchCenter.shared
+    @Environment(\.openSettings) private var openSettings
 
     init() {}
 
     #if DEBUG
     /// Render tests open the window on one page.
-    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false) {
+    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false, palette: Bool = false) {
         _selection = State(initialValue: selection)
+        _space = State(initialValue: selection.map(Space.init(tag:)) ?? (creating ? .logins : creatingSecret ? .secrets : .home))
         _showingHelp = State(initialValue: help)
         _creating = State(initialValue: creating)
         _creatingSecret = State(initialValue: creatingSecret)
+        _showingPalette = State(initialValue: palette)
     }
     #endif
 
@@ -162,25 +172,41 @@ struct ContentView: View {
         return selected?.meta.environment.tint
     }
 
-    private var emptyArt: KeyholeArt.State {
-        if watch.snapshot.unseenAlerts > 0 { return .alert }
-        return store.secrets.contains(where: \.unlocked) ? .unlocked : .locked
-    }
-
     private var selected: Account? { store.accounts.first { $0.id == selection } }
     private var selectedSecret: SecretOps.Info? { store.secrets.first { "secret:\($0.id)" == selection } }
 
     var body: some View {
-        NavigationSplitView {
-            sidebar
-        } detail: {
-            detail
-                .background { Backdrop(tint: backdropTint) }
+        HStack(spacing: 0) {
+            Rail(space: showingHelp ? nil : space, watchAlert: watch.snapshot.unseenAlerts > 0,
+                 anyOpen: store.secrets.contains(where: \.unlocked), helpOpen: showingHelp,
+                 onSelect: go, onPalette: { showingPalette.toggle() }, onHelp: openHelp)
+            VStack(spacing: 0) {
+                VaultStrip(secrets: store.secrets, alerts: watch.snapshot.unseenAlerts, onLock: lock, onLockAll: lockAll,
+                           onOpenWatch: { go(.watch) }, onPalette: { showingPalette = true })
+                if store.keychainLocked { keychainBanner }
+                HStack(spacing: 0) {
+                    if space.hasList && !showingHelp { list }
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background { Backdrop(tint: backdropTint) }
+                }
+            }
         }
-        .toolbar(removing: .title)
+        // The rail and the strip run up to the window's top edge; the traffic lights sit on the rail.
+        .ignoresSafeArea(.container, edges: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .background(Theme.background)
+        .background { shortcuts }
         .onChange(of: selection) { _, new in
-            if new != nil { creating = false; creatingSecret = false; showingHelp = false }
+            guard let new else { return }
+            creating = false
+            creatingSecret = false
+            showingHelp = false
+            let owner = Space(tag: new)
+            space = owner
+            lastPick[owner] = new
         }
+        .onChange(of: space) { search = "" }
         .onAppear {
             store.reload()
             openSecurityIfAsked()
@@ -193,28 +219,21 @@ struct ContentView: View {
                 store.reload()
             }
         }
+        .overlay {
+            if showingPalette {
+                CommandPalette(items: paletteItems) { showingPalette = false }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: showingPalette)
         .overlay(alignment: .top) {
             if let toast {
                 ToastView(text: toast)
-                    .padding(.top, 12)
+                    .padding(.top, VaultStrip.height + 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: toast)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if store.keychainLocked {
-                HStack(spacing: 10) {
-                    Image(systemName: "lock.fill")
-                    Text("Your login keychain is locked, so Keyling can't read logins or secrets.")
-                    Spacer()
-                    Button("Unlock…") { store.unlockKeychain() }
-                }
-                .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Theme.warning.opacity(0.18))
-            }
-        }
         .alert("Keychain error", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: {
@@ -222,91 +241,122 @@ struct ContentView: View {
         }
     }
 
-    private var sidebar: some View {
-        List(selection: $selection) {
-            if search.isEmpty || !filtered.isEmpty {
-                Section {
-                    ForEach(filtered) { account in
-                        AccountRow(account: account).tag(account.id)
-                    }
-                    if store.accounts.isEmpty {
-                        SidebarEmptyRow(sprite: Sprites.avatar(seed: "new"), text: "Add a login…", action: startCreating)
-                    }
-                } header: {
-                    SidebarHeader(title: "Logins", count: store.accounts.count)
-                }
-            }
-            if search.isEmpty {
-                Section {
-                    SecurityRow().tag(Self.security)
-                }
-            }
-            if search.isEmpty || !filteredSecrets.isEmpty {
-                Section {
-                    ForEach(filteredSecrets) { secret in
-                        SecretRow(secret: secret).tag("secret:\(secret.id)")
-                    }
-                    if store.secrets.isEmpty {
-                        SidebarEmptyRow(sprite: Sprites.lock(open: false), text: "Add a token…", action: startCreatingSecret)
-                    }
-                } header: {
-                    SidebarHeader(title: "Secrets", count: store.secrets.count)
-                }
-            }
-            if search.isEmpty {
-                Section {
-                    ForEach(Tool.allCases) { tool in
-                        ToolRow(tool: tool).tag(tool.tag)
-                    }
-                } header: {
-                    SidebarHeader(title: "Tools", count: Tool.allCases.count)
-                }
-            }
+    private var keychainBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock.fill")
+            Text("Your login keychain is locked, so Keyling can't read logins or secrets.")
+            Spacer()
+            Button("Unlock…") { store.unlockKeychain() }
         }
-        .overlay {
-            if !search.isEmpty && filtered.isEmpty && filteredSecrets.isEmpty {
-                ContentUnavailableView.search(text: search)
-            }
+        .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Theme.warning.opacity(0.18))
+    }
+
+    /// Shortcuts that belong to no visible button.
+    private var shortcuts: some View {
+        ZStack {
+            Button("New Login", action: startCreating).keyboardShortcut("n")
+            Button("New Secret", action: startCreatingSecret).keyboardShortcut("n", modifiers: [.command, .shift])
         }
-        .searchable(text: $search, placement: .sidebar, prompt: "Search logins and secrets")
-        .navigationSplitViewColumnWidth(min: 240, ideal: 270)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filtered.map(\.id))
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: filteredSecrets.map(\.id))
-        .safeAreaInset(edge: .bottom) {
-            StatusStrip(logins: store.accounts, secrets: store.secrets, helpOpen: showingHelp) {
-                Task.detached {
-                    _ = Agent.lock()
-                    await MainActor.run { store.reload() }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: List column
+
+    @ViewBuilder
+    private var list: some View {
+        switch space {
+        case .logins:
+            SpaceList(title: "Logins", count: store.accounts.count, search: $search, prompt: "Search logins",
+                      addTitle: "Add login", onAdd: startCreating, width: listWidth) {
+                ForEach(filtered) { account in
+                    SpaceRow(selected: selection == account.id) { pick(account.id) } content: { AccountRow(account: account, compact: true) }
                 }
-                showToast("Locked")
-            } onHelp: {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    selection = nil
-                    creating = false
-                    creatingSecret = false
-                    showingHelp = true
+                if !search.isEmpty && filtered.isEmpty { noMatch }
+            }
+        case .secrets:
+            SpaceList(title: "Secrets", count: store.secrets.count, search: $search, prompt: "Search secrets",
+                      addTitle: "Add secret", onAdd: startCreatingSecret, width: listWidth) {
+                ForEach(filteredSecrets) { secret in
+                    let tag = "secret:\(secret.id)"
+                    SpaceRow(selected: selection == tag) { pick(tag) } content: { SecretRow(secret: secret, compact: true) }
+                }
+                if !search.isEmpty && filteredSecrets.isEmpty { noMatch }
+            }
+        case .tools:
+            SpaceList(title: "Tools", count: Tool.allCases.count, width: listWidth) {
+                ForEach(Tool.allCases) { tool in
+                    SpaceRow(selected: selection == tool.tag) { pick(tool.tag) } content: { ToolRow(tool: tool) }
                 }
             }
-        }
-        .toolbar {
-            ToolbarItem {
-                Button(action: startCreating) {
-                    Label("New Login", systemImage: "person.badge.plus")
-                }
-                .keyboardShortcut("n")
-                .help("New login (⌘N)")
-            }
-            ToolbarItem {
-                Button(action: startCreatingSecret) {
-                    Label("New Secret", systemImage: "key")
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-                .help("New secret: a token for a terminal program, behind Touch ID (⇧⌘N)")
-            }
+        case .home, .watch:
+            EmptyView()
         }
     }
 
+    private var listWidth: CGFloat { SpaceList<EmptyView>.width(window: windowWidth) }
+
+    private var noMatch: some View {
+        Text("No match for “\(search)”")
+            .font(.callout)
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+    }
+
+    // MARK: Navigation
+
     static let security = "security"
+
+    /// A rail button: the space, on what was picked there last (or its first entry).
+    private func go(_ target: Space) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            showingHelp = false
+            creating = false
+            creatingSecret = false
+            switch target {
+            case .home:
+                selection = nil
+            case .watch:
+                selection = Self.security
+            case .logins:
+                selection = valid(lastPick[.logins]) ?? store.accounts.first?.id
+            case .secrets:
+                selection = valid(lastPick[.secrets]) ?? store.secrets.first.map { "secret:\($0.id)" }
+            case .tools:
+                selection = lastPick[.tools] ?? Tool.allCases[0].tag
+            }
+            space = target
+        }
+    }
+
+    /// A list row, a Home tile or ⌘K: that entry, wherever the window was (Help, a new login form).
+    private func pick(_ tag: String) {
+        creating = false
+        creatingSecret = false
+        showingHelp = false
+        selection = tag
+        space = Space(tag: tag)
+    }
+
+    /// A remembered pick that still exists.
+    private func valid(_ tag: String?) -> String? {
+        guard let tag else { return nil }
+        let exists = store.accounts.contains { $0.id == tag } || store.secrets.contains { "secret:\($0.id)" == tag }
+        return exists ? tag : nil
+    }
+
+    private func openHelp() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            creating = false
+            creatingSecret = false
+            showingHelp = true
+        }
+    }
 
     /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
     /// created after the request, so this also runs on appear.
@@ -317,6 +367,7 @@ struct ContentView: View {
         creatingSecret = false
         showingHelp = false
         selection = Self.security
+        space = .watch
     }
 
     @ViewBuilder
@@ -325,15 +376,33 @@ struct ContentView: View {
             HelpView()
                 .id("help")
                 .transition(.opacity)
-        } else if selection == Self.security {
-            SecurityView(toast: showToast)
-                .id(Self.security)
-                .transition(.opacity)
-        } else if let tool = Tool(tag: selection) {
-            ToolPage(tool: tool, toast: showToast)
-                .id(tool.tag)
-                .transition(.opacity)
-        } else if creatingSecret {
+        } else {
+            switch space {
+            case .home:
+                HomeView(logins: store.accounts, secrets: store.secrets, onLockAll: lockAll, onGo: go,
+                         onTool: { pick($0.tag) }, onNewLogin: startCreating, onNewSecret: startCreatingSecret)
+                    .id("home")
+                    .transition(.opacity)
+            case .watch:
+                SecurityView(toast: showToast)
+                    .id(Self.security)
+                    .transition(.opacity)
+            case .tools:
+                let tool = Tool(tag: selection) ?? Tool.allCases[0]
+                ToolPage(tool: tool, toast: showToast)
+                    .id(tool.tag)
+                    .transition(.opacity)
+            case .secrets:
+                secretDetail
+            case .logins:
+                loginDetail
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var secretDetail: some View {
+        if creatingSecret {
             NewSecretView(toast: showToast) { id in
                 creatingSecret = false
                 store.reload()
@@ -345,7 +414,16 @@ struct ContentView: View {
             SecretDetail(secret: secret, toast: showToast) { selection = nil }
                 .id(secret.id)
                 .transition(.opacity)
-        } else if creating {
+        } else {
+            SpacePlaceholder(symbol: "key", title: store.secrets.isEmpty ? "No secrets yet" : "Pick a secret",
+                             text: "Tokens for terminal tools like gh, released to one pinned program after Touch ID.",
+                             button: "New Secret", action: startCreatingSecret)
+        }
+    }
+
+    @ViewBuilder
+    private var loginDetail: some View {
+        if creating {
             AccountDetail(original: nil, toast: showToast) { id in
                 creating = false
                 selection = id
@@ -357,8 +435,9 @@ struct ContentView: View {
                 .id(account.id)
                 .transition(.opacity)
         } else {
-            EmptyStateView(isEmpty: store.accounts.isEmpty && store.secrets.isEmpty, art: emptyArt,
-                           onNewLogin: startCreating, onNewSecret: startCreatingSecret)
+            SpacePlaceholder(symbol: "person.crop.circle", title: store.accounts.isEmpty ? "No logins yet" : "Pick a login",
+                             text: "Test accounts agents fill into simulators, Android and Firefox without seeing the password.",
+                             button: "New Login", action: startCreating)
         }
     }
 
@@ -368,6 +447,7 @@ struct ContentView: View {
             showingHelp = false
             creatingSecret = false
             creating = true
+            space = .logins
         }
     }
 
@@ -377,7 +457,57 @@ struct ContentView: View {
             showingHelp = false
             creating = false
             creatingSecret = true
+            space = .secrets
         }
+    }
+
+    // MARK: Locking
+
+    /// Every Lock all button (strip, Home, ⌘K): `keyling lock`, off the main thread.
+    private func lockAll() {
+        Task.detached {
+            _ = Agent.lock()
+            await MainActor.run { store.reload() }
+        }
+        showToast("Locked")
+    }
+
+    /// A pill's own Lock, as the secret page's and the menu bar's: only this secret's window closes.
+    private func lock(_ id: String) {
+        Task.detached {
+            _ = Agent.lock(id: id)
+            await MainActor.run { store.reload() }
+        }
+        showToast("Locked \(id)")
+    }
+
+    // MARK: Command palette
+
+    private var paletteItems: [CommandPalette.Item] {
+        var items: [CommandPalette.Item] = []
+        if store.secrets.contains(where: \.unlocked) {
+            items.append(.init(id: "lock-all", symbol: "lock.fill", title: "Lock all", kind: "Action", run: lockAll))
+        }
+        items.append(.init(id: "new-login", symbol: "person.badge.plus", title: "New login", kind: "Action", run: startCreating))
+        items.append(.init(id: "new-secret", symbol: "key", title: "New secret", kind: "Action", run: startCreatingSecret))
+        items.append(.init(id: "settings", symbol: "gearshape", title: "Settings", kind: "Action", run: { openSettings() }))
+        for item in Space.allCases {
+            items.append(.init(id: "space:\(item.rawValue)", symbol: item.symbol, title: "Go to \(item.title)", kind: "⌘\(item.shortcut.character)") {
+                go(item)
+            })
+        }
+        for account in store.accounts {
+            items.append(.init(id: "login:\(account.id)", symbol: "person.crop.circle", title: account.name,
+                               detail: account.meta.email, kind: "Login") { pick(account.id) })
+        }
+        for secret in store.secrets {
+            items.append(.init(id: "secret:\(secret.id)", symbol: secret.unlocked ? "lock.open.fill" : "key", title: secret.id,
+                               detail: secret.programName, kind: "Secret") { pick("secret:\(secret.id)") })
+        }
+        for tool in Tool.allCases {
+            items.append(.init(id: tool.tag, symbol: tool.symbol, title: tool.title, kind: "Tool") { pick(tool.tag) })
+        }
+        return items
     }
 
     private func showToast(_ text: String) {

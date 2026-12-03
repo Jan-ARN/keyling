@@ -1,39 +1,6 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Sidebar row
-
-struct SecurityRow: View {
-    @ObservedObject var center = WatchCenter.shared
-
-    var body: some View {
-        let warnings = center.snapshot.unseenAlerts
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill((warnings > 0 ? Color.red : Theme.accent).opacity(0.18))
-                Image(systemName: warnings > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
-                    .foregroundStyle(warnings > 0 ? Color.red : Theme.accent)
-            }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Watch").fontWeight(.medium)
-                Text(center.summary + (center.snapshot.settings.off.isEmpty ? "" : " · some checks off"))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if warnings > 0 {
-                Text("\(warnings)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(.red, in: Capsule())
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
-
 // MARK: - Security screen
 
 struct SecurityView: View {

@@ -288,8 +288,9 @@ struct DetailHeader<Tile: View, Title: View, Chips: View>: View {
                     Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 6) { chips }
                     .padding(.top, 2)

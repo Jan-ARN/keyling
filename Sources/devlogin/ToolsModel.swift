@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Tools section of the sidebar: small jobs Keyling runs for Jan. A plain list; a second tool
+/// The Tools list: small jobs Keyling runs for Jan. A plain list; a second tool
 /// is one more case here and one more page in `ToolPage`.
 enum Tool: String, CaseIterable, Identifiable {
     case androidRelease = "android-release"
@@ -9,7 +9,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case diskSpace = "disk-space"
 
     var id: String { rawValue }
-    /// The sidebar selection tag, like "secret:<id>" for secrets.
+    /// The selection tag, like "secret:<id>" for secrets.
     var tag: String { "tool:\(rawValue)" }
 
     init?(tag: String?) {

@@ -2,12 +2,18 @@
 import XCTest
 
 final class UITextTests: XCTestCase {
-    func testSidebarSummaryReadsNaturally() {
-        XCTAssertEqual(StatusStrip.summary(logins: 1, forAgents: 1, secrets: 1), "1 secret · 1 login, agents may fill it")
-        XCTAssertEqual(StatusStrip.summary(logins: 3, forAgents: 1, secrets: 2), "2 secrets · 3 logins, agents may fill 1")
-        XCTAssertEqual(StatusStrip.summary(logins: 2, forAgents: 2, secrets: 0), "No secrets · 2 logins, agents may fill all")
-        XCTAssertEqual(StatusStrip.summary(logins: 2, forAgents: 0, secrets: 1), "1 secret · 2 logins, none for agents")
-        XCTAssertEqual(StatusStrip.summary(logins: 0, forAgents: 0, secrets: 3), "3 secrets · no logins")
+    func testHomeLoginTileReadsNaturally() {
+        func login(_ id: String, prod: Bool = false, agents: Bool = false) -> Account {
+            var meta = AccountMeta()
+            if prod { meta.environment = .prod }
+            meta.agentAllowed = agents
+            return Account(id: id, name: id, meta: meta)
+        }
+        XCTAssertEqual(HomeView.loginText([login("a", agents: true)]), "1 Dev · agents may fill it")
+        XCTAssertEqual(HomeView.loginText([login("a", agents: true), login("b"), login("c", prod: true)]), "2 Dev, 1 Prod · agents may fill 1")
+        XCTAssertEqual(HomeView.loginText([login("a", prod: true, agents: true), login("b", agents: true)]), "1 Dev, 1 Prod · agents may fill all")
+        XCTAssertEqual(HomeView.loginText([login("a", prod: true), login("b", prod: true)]), "2 Prod · none for agents")
+        XCTAssertEqual(HomeView.loginText([]), "Test accounts agents fill without seeing the password")
     }
 
     func testWindowText() {

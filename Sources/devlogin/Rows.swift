@@ -1,14 +1,17 @@
 import SwiftUI
 
-// MARK: - Sidebar rows
+// MARK: - List rows
 
 struct AccountRow: View {
     let account: Account
+    /// In the narrow list column: the environment as a dot on the tile instead of a badge.
+    var compact = false
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
             AvatarTile(seed: account.id, size: 30)
+                .overlay(alignment: .bottomTrailing) { if compact { TileDot(environment: account.meta.environment) } }
                 .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.name).fontWeight(.medium).lineLimit(1)
@@ -27,7 +30,7 @@ struct AccountRow: View {
                     .foregroundStyle(.tertiary)
                     .help("Agents can't use this login")
             }
-            EnvBadge(environment: account.meta.environment)
+            if !compact { EnvBadge(environment: account.meta.environment) }
         }
         .padding(.vertical, 2)
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
@@ -36,11 +39,13 @@ struct AccountRow: View {
 
 struct SecretRow: View {
     let secret: SecretOps.Info
+    var compact = false
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
             SecretTile(seed: secret.id, unlocked: secret.unlocked, size: 30)
+                .overlay(alignment: .bottomTrailing) { if compact, let env = secret.environment { TileDot(environment: env) } }
                 .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(secret.id).fontWeight(.medium).lineLimit(1)
@@ -60,56 +65,26 @@ struct SecretRow: View {
                     .foregroundStyle(Theme.accent)
                     .help("Unlocked right now")
             }
-            if let env = secret.environment { EnvBadge(environment: env) }
+            if !compact, let env = secret.environment { EnvBadge(environment: env) }
         }
         .padding(.vertical, 2)
         .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
     }
 }
 
-/// Section title with a count, the same for Logins and Secrets (and later Accounts).
-struct SidebarHeader: View {
-    let title: String
-    let count: Int
+/// DEV or PROD as a dot on a tile's corner, ringed in the list's background.
+private struct TileDot: View {
+    let environment: AccountEnvironment
 
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text("\(count)")
-                .font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(.quaternary, in: Capsule())
-                .contentTransition(.numericText())
-        }
-        // Headers sit wider than the rows; this lines the count up with the rows' DEV/PROD badges.
-        .padding(.trailing, 14)
-        .animation(.default, value: count)
-    }
-}
-
-/// Stands in for an empty sidebar section: a faded pixel sprite and one way to fill it.
-struct SidebarEmptyRow: View {
-    let sprite: PixelSprite
-    let text: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                PixelSpriteView(sprite: sprite)
-                    .frame(width: 30, height: 22)
-                    .opacity(0.45)
-                Text(text)
-                Spacer()
-            }
-            .foregroundStyle(.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 2)
+        Circle()
+            .fill(environment.tint)
+            .frame(width: 9, height: 9)
+            .padding(2)
+            .background(Theme.sidebar, in: Circle())
+            .offset(x: 3, y: 3)
+            .help(environment.label)
+            .accessibilityLabel(environment.label)
     }
 }
 
