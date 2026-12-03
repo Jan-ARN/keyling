@@ -576,6 +576,14 @@ to stop reading them. Watch now alerts only where a false alarm is unlikely:
 
 Brand icons (`BrandIcons.swift`) are path data from Simple Icons, CC0; the trademarks belong to their owners. Only the path strings are kept, drawn by Keyling's own parser; no SVG file is loaded at runtime.
 
+A login or secret can show one of these marks on its tile. The choice is stored as an optional
+`icon` slug: in the login's metadata (the keychain item's generic attribute, saved with the
+login), and in the secret's record outside the sealed policy. It is display only: changing a
+secret's icon needs no Touch ID, does not reseal, and leaves `digest` and an open window as they
+are; a policy change carries it over. Old items without it show their first letter. `keyling list`
+(text and `--json`), `keyling secret list` and every other CLI output leave it out
+(`ItemIconTests`).
+
 ## Testing
 
 - `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real

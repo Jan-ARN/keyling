@@ -22,7 +22,7 @@ struct NewSecretView: View {
     var body: some View {
         DetailPage {
             DetailHeader(detail: "A token for one terminal program, behind Touch ID") {
-                SecretTile(seed: id, unlocked: false, size: Theme.headerTile)
+                ItemTile(icon: nil, name: id, size: PickableTile.size, ring: Theme.background, placeholder: "key.fill")
             } title: {
                 Text(id.isEmpty ? "New secret" : id)
             } chips: {

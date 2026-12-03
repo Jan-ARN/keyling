@@ -62,6 +62,9 @@ struct SecretRecord: Codable, Equatable {
     /// v1 only, not sealed. v2 keeps both in the policy.
     var expires: Date?
     var renewURL: String?
+    /// A BrandIcons slug for the app's tile. Not sealed and not in `digest`: it is only for display,
+    /// so changing it needs no Touch ID and leaves an open window open.
+    var icon: String?
 
     func decodedPolicy() throws -> SecretPolicy {
         try JSONDecoder().decode(SecretPolicy.self, from: policy)
@@ -396,6 +399,7 @@ enum SecretOps {
         var unlocked: Bool
         /// When the unlock window closes if unused; nil when locked.
         var unlockedUntil: Date? = nil
+        var icon: String? = nil
     }
 
     /// For display: served from the record cache (see Secrets.cachedAll).
@@ -403,7 +407,8 @@ enum SecretOps {
         let open = Agent.unlockedWindows()
         return try Secrets.cachedAll().map { id, record in
             return Info(id: id, policy: try record.decodedPolicy(), expires: record.effectiveExpiry,
-                        renewURL: record.effectiveRenewURL, unlocked: open[id] != nil, unlockedUntil: open[id] ?? nil)
+                        renewURL: record.effectiveRenewURL, unlocked: open[id] != nil, unlockedUntil: open[id] ?? nil,
+                        icon: record.icon)
         }
     }
 
@@ -473,8 +478,11 @@ enum SecretOps {
         }
         policy.expires = expires
         try pin(&policy, program: program)
-        if (try? Secrets.load(id)) != nil { try presence.confirm(PromptText.touchID("replace the stored \(id) token", by: Callers.who())) }
-        try Secrets.save(Secrets.seal(trimmed, policy: policy), id: id)
+        let existing = try? Secrets.load(id)
+        if existing != nil { try presence.confirm(PromptText.touchID("replace the stored \(id) token", by: Callers.who())) }
+        var record = try Secrets.seal(trimmed, policy: policy)
+        record.icon = existing?.icon
+        try Secrets.save(record, id: id)
         _ = Agent.lock()
         return policy
     }
@@ -495,7 +503,8 @@ enum SecretOps {
         // A tier C record opens without a fingerprint, so a change to it asks for one on its own.
         if (try record.decodedPolicy()).tierValue == .c || policy.tierValue == .c { try presence.confirm(prompt) }
         let value = try presence.open(record, prompt)
-        let resealed = try Secrets.seal(value, policy: policy)
+        var resealed = try Secrets.seal(value, policy: policy)
+        resealed.icon = record.icon
         let wasOpen = Agent.isOpen(id, digest: record.digest)
         try Secrets.save(resealed, id: id)
         _ = Agent.lock()
@@ -556,6 +565,14 @@ enum SecretOps {
             guard $0.isProxy else { throw CLIError("\(id) is not a proxy secret") }
             $0.extraAllow = Array(Set(($0.extraAllow ?? []) + [canonical])).sorted()
         }.0
+    }
+
+    /// The tile's brand mark, nil for the letter. Display only, so no Touch ID and no reseal.
+    static func setIcon(_ id: String, _ slug: String?) throws {
+        var record = try Secrets.load(id)
+        guard record.icon != slug else { return }
+        record.icon = slug
+        try Secrets.save(record, id: id)
     }
 
     static func remove(_ id: String, presence: Presence = .touchID) throws {

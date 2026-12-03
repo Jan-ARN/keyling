@@ -274,7 +274,7 @@ struct ContentView: View {
             SpaceList(title: "Logins", count: store.accounts.count, search: $search, prompt: "Search logins",
                       addTitle: "Add login", onAdd: startCreating, width: listWidth) {
                 ForEach(filtered) { account in
-                    SpaceRow(selected: selection == account.id) { pick(account.id) } content: { AccountRow(account: account, compact: true) }
+                    SpaceRow(selected: selection == account.id) { pick(account.id) } content: { AccountRow(account: account) }
                 }
                 if !search.isEmpty && filtered.isEmpty { noMatch }
             }
@@ -283,7 +283,7 @@ struct ContentView: View {
                       addTitle: "Add secret", onAdd: startCreatingSecret, width: listWidth) {
                 ForEach(filteredSecrets) { secret in
                     let tag = "secret:\(secret.id)"
-                    SpaceRow(selected: selection == tag) { pick(tag) } content: { SecretRow(secret: secret, compact: true) }
+                    SpaceRow(selected: selection == tag) { pick(tag) } content: { SecretRow(secret: secret) }
                 }
                 if !search.isEmpty && filteredSecrets.isEmpty { noMatch }
             }
@@ -498,11 +498,13 @@ struct ContentView: View {
         }
         for account in store.accounts {
             items.append(.init(id: "login:\(account.id)", symbol: "person.crop.circle", title: account.name,
-                               detail: account.meta.email, kind: "Login") { pick(account.id) })
+                               detail: account.meta.email, kind: "Login",
+                               tile: ItemTile(icon: account.meta.icon, name: account.name, size: 20)) { pick(account.id) })
         }
         for secret in store.secrets {
-            items.append(.init(id: "secret:\(secret.id)", symbol: secret.unlocked ? "lock.open.fill" : "key", title: secret.id,
-                               detail: secret.programName, kind: "Secret") { pick("secret:\(secret.id)") })
+            items.append(.init(id: "secret:\(secret.id)", symbol: "key", title: secret.id, detail: secret.programName, kind: "Secret",
+                               tile: ItemTile(icon: secret.icon, name: secret.id, size: 20, unlocked: secret.unlocked,
+                                              placeholder: "key.fill")) { pick("secret:\(secret.id)") })
         }
         for tool in Tool.allCases {
             items.append(.init(id: tool.tag, symbol: tool.symbol, title: tool.title, kind: "Tool") { pick(tool.tag) })

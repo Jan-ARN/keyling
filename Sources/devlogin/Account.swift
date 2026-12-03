@@ -45,9 +45,12 @@ struct AccountMeta: Codable, Equatable {
     var servers: [String] = []
     var platform: LoginPlatform = .both
     var agentAllowed = true
+    /// A BrandIcons slug for the login's tile; nil shows its first letter. Only the app shows it:
+    /// `keyling list` and every other CLI output leave it out.
+    var icon: String?
 
     private enum CodingKeys: String, CodingKey {
-        case email, environment, role, description, server, servers, platform, agentAllowed
+        case email, environment, role, description, server, servers, platform, agentAllowed, icon
     }
 
     /// Trimmed, without empties or repeats (ignoring case), in the order given.
@@ -81,6 +84,7 @@ struct AccountMeta: Codable, Equatable {
         }
         platform = try c.decodeIfPresent(LoginPlatform.self, forKey: .platform) ?? .both
         agentAllowed = try c.decodeIfPresent(Bool.self, forKey: .agentAllowed) ?? false
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -93,6 +97,7 @@ struct AccountMeta: Codable, Equatable {
         try c.encode(servers.first ?? "", forKey: .server) // for an older build reading it back
         try c.encode(platform, forKey: .platform)
         try c.encode(agentAllowed, forKey: .agentAllowed)
+        try c.encodeIfPresent(icon, forKey: .icon)
     }
 }
 

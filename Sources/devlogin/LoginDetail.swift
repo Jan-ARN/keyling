@@ -16,7 +16,6 @@ struct AccountDetail: View {
     @State private var scramble: String?
     @State private var idEdited: Bool
     @State private var confirmDelete = false
-    @State private var saveBurst = 0.0
     @State private var shake = 0
     /// What is typed in the Server field but not yet a chip. Save adds it.
     @State private var serverPending = ""
@@ -29,6 +28,14 @@ struct AccountDetail: View {
         _idEdited = State(initialValue: original != nil)
     }
 
+    #if DEBUG
+    /// Render tests: a page with unsaved edits.
+    init(original: Account, editedTo draft: Account) {
+        self.init(original: original, toast: { _ in }, onDone: { _ in })
+        _draft = State(initialValue: draft)
+    }
+    #endif
+
     private var env: AccountEnvironment { draft.meta.environment }
     private var isDirty: Bool {
         original == nil || draft != original || (!password.isEmpty && password != loadedPassword)
@@ -36,22 +43,28 @@ struct AccountDetail: View {
     }
 
     var body: some View {
-        DetailPage {
+        DetailPage(spacing: 14) {
             header
-            FormSection("Login", symbol: "person.fill") { loginRows }
-            FormSection("What agents see", symbol: "eye",
-                        footer: "Everything here except the password shows up in `keyling list`.") { contextRows }
-            FormSection("Agent access", symbol: "sparkles") { agentRows }
+                .padding(.bottom, 8)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) { formRows }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+                Text("Everything here except the password shows up in `keyling list`.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+            VStack(alignment: .leading, spacing: 0) { agentRow }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
             if let original, original == draft {
-                FormSection("Terminal", symbol: "terminal") {
-                    CommandRow(command: "keyling fill \(original.id) email --target ios")
-                    RowDivider()
-                    CommandRow(command: "keyling fill \(original.id) password --target android")
-                }
-                .transition(.opacity)
+                TerminalDisclosure(commands: ["keyling fill \(original.id) email --target ios",
+                                              "keyling fill \(original.id) password --target android"])
+                    .transition(.opacity)
             }
             if original != nil {
-                DeleteButton(title: "Delete Login…") { confirmDelete = true }
+                QuietDeleteButton(title: "Delete Login…") { confirmDelete = true }
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -77,30 +90,37 @@ struct AccountDetail: View {
     // MARK: Header
 
     private var header: some View {
-        DetailHeader(detail: draft.meta.email) {
-            AvatarTile(seed: draft.id, size: Theme.headerTile)
-        } title: {
-            TextField("Login name", text: $draft.name, prompt: Text("Name this login").foregroundStyle(.tertiary))
-                .textFieldStyle(.plain)
-                .onChange(of: draft.name) { _, name in
-                    if !idEdited { draft.id = slugify(name) }
+        HStack(spacing: 16) {
+            PickableTile(icon: draft.meta.icon, name: draft.name, environment: env) { draft.meta.icon = $0 }
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Login name", text: $draft.name, prompt: Text("Name this login").foregroundStyle(.tertiary), axis: .vertical)
+                    .lineLimit(1...3)
+                    .textFieldStyle(.plain)
+                    .font(Theme.titleFont)
+                    .onChange(of: draft.name) { _, name in
+                        if !idEdited { draft.id = slugify(name) }
+                    }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    EnvBadge(environment: env)
+                    if let place = draft.meta.servers.first ?? (draft.meta.email.isEmpty ? nil : draft.meta.email) {
+                        Text(place)
+                            .font(.callout.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-        } chips: {
-            EnvBadge(environment: env, large: true)
-            if !draft.meta.role.isEmpty { Chip(text: draft.meta.role) }
-            if draft.meta.platform != .both { Chip(text: draft.meta.platform.label, symbol: draft.meta.platform.symbol) }
-            Chip(text: draft.meta.agentAllowed ? "Agents can fill" : "Agents locked out",
-                 symbol: draft.meta.agentAllowed ? "sparkles" : "lock.fill",
-                 tint: draft.meta.agentAllowed ? Theme.accent : nil)
+            }
         }
     }
 
     // MARK: Rows
 
     @ViewBuilder
-    private var loginRows: some View {
+    private var formRows: some View {
         FormRow("Email") {
-            TextField("Email", text: $draft.meta.email, prompt: Text("dev-owner@example.com").foregroundStyle(.tertiary))
+            TextField("Email", text: $draft.meta.email, prompt: Text("dev-owner@example.com").foregroundStyle(.tertiary), axis: .vertical)
+                .lineLimit(1...3)
                 .textContentType(.username)
         }
         RowDivider()
@@ -131,14 +151,6 @@ struct AccountDetail: View {
         if !password.allSatisfy(\.isASCII) {
             RowNote(text: "Android can only type ASCII characters.", systemImage: "exclamationmark.triangle", color: Theme.warning)
         }
-    }
-
-    @ViewBuilder
-    private var contextRows: some View {
-        FormRow("ID") {
-            TextField("ID", text: Binding(get: { draft.id }, set: { draft.id = $0; idEdited = true }), prompt: Text("dev-owner").foregroundStyle(.tertiary))
-                .font(.body.monospaced())
-        }
         RowDivider()
         FormRow("Environment") {
             EnvironmentPicker(selection: $draft.meta.environment)
@@ -163,13 +175,21 @@ struct AccountDetail: View {
             TextField("Notes", text: $draft.meta.description, prompt: Text("What this login is good for").foregroundStyle(.tertiary), axis: .vertical)
                 .lineLimit(1...4)
         }
+        RowDivider()
+        FormRow("ID") {
+            TextField("ID", text: Binding(get: { draft.id }, set: { draft.id = $0; idEdited = true }), prompt: Text("dev-owner").foregroundStyle(.tertiary))
+                .font(.body.monospaced())
+        }
     }
 
     @ViewBuilder
-    private var agentRows: some View {
-        HStack(spacing: 14) {
-            BlinkingRobot(awake: draft.meta.agentAllowed)
-                .frame(width: 30, height: 30)
+    private var agentRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: draft.meta.agentAllowed ? "sparkles" : "lock.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(draft.meta.agentAllowed ? Theme.accent : Theme.muted)
+                .frame(width: 22)
+                .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text(draft.meta.agentAllowed ? "Agents can fill this login" : "Agents can't fill this login")
                 Text(draft.meta.agentAllowed
@@ -177,9 +197,10 @@ struct AccountDetail: View {
                      : "Agents still see it in the list and can ask you to log in.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .contentTransition(.opacity)
-            Spacer()
+            Spacer(minLength: 8)
             Toggle("Agents can fill this login", isOn: $draft.meta.agentAllowed)
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -204,7 +225,6 @@ struct AccountDetail: View {
             Button(original == nil ? "Add Login" : "Save", action: save)
                 .buttonStyle(.accent)
                 .keyboardShortcut(.defaultAction)
-                .overlay { PixelBurst(progress: saveBurst).allowsHitTesting(false) }
         }
     }
 
@@ -269,8 +289,6 @@ struct AccountDetail: View {
         password = ""
         loadedPassword = nil
         revealed = false
-        saveBurst = 0
-        withAnimation(.easeOut(duration: 0.6)) { saveBurst = 1 }
         toast(original == nil ? "Added \(draft.name)" : "Saved")
         if original == nil || original?.id != draft.id { onDone(draft.id) }
     }
@@ -289,7 +307,7 @@ struct ServerField: View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
             ForEach(servers, id: \.self) { server in
                 HStack(spacing: 4) {
-                    Text(server).lineLimit(1)
+                    Text(server).fixedSize(horizontal: false, vertical: true)
                     Button {
                         servers.removeAll { $0 == server }
                     } label: {
@@ -359,7 +377,7 @@ struct FlowLayout: Layout {
         var row = Row()
         for (index, subview) in subviews.enumerated() {
             var size = subview.sizeThatFits(.unspecified)
-            size.width = min(size.width, width)
+            if size.width > width { size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
             let needed = row.items.isEmpty ? size.width : row.width + spacing + size.width
             if needed > width, !row.items.isEmpty {
                 rows.append(row)

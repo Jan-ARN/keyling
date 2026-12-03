@@ -28,8 +28,9 @@ struct SecretDetail: View {
     private var tier: Tier? { policy.isProxy ? policy.tierValue : nil }
 
     var body: some View {
-        DetailPage {
+        DetailPage(spacing: 18) {
             header
+                .padding(.bottom, 4)
             SecretHero(secret: secret) { run("Locked \(secret.id)") { _ = Agent.lock(id: secret.id) } }
             if let expires = secret.expires, let note = expiryNote(expires) {
                 Banner(text: note, systemImage: "exclamationmark.triangle.fill",
@@ -45,12 +46,8 @@ struct SecretDetail: View {
             expiryCard
             whoCard
             if policy.isProxy { RecentRequests(secret: secret) }
-            FormSection("Terminal", symbol: "terminal") {
-                CommandRow(command: "keyling exec \(secret.id) -- …")
-                RowDivider()
-                CommandRow(command: "keyling unlock \(secret.id)")
-            }
-            DeleteButton(title: "Delete Secret…") { confirmDelete = true }
+            TerminalDisclosure(commands: ["keyling exec \(secret.id) -- …", "keyling unlock \(secret.id)"])
+            QuietDeleteButton(title: "Delete Secret…") { confirmDelete = true }
         }
         .animation(.easeInOut(duration: 0.25), value: secret.unlocked)
         .confirmationDialog("Delete \(secret.id)?", isPresented: $confirmDelete) {
@@ -66,22 +63,31 @@ struct SecretDetail: View {
     // MARK: Header
 
     private var header: some View {
-        DetailHeader(detail: subtitle) {
-            SecretTile(seed: secret.id, unlocked: secret.unlocked, size: Theme.headerTile)
-        } title: {
-            HStack(spacing: 10) {
-                Text(secret.id)
-                if let env = secret.environment { EnvBadge(environment: env, large: true) }
+        HStack(spacing: 16) {
+            PickableTile(icon: secret.icon, name: secret.id, environment: secret.environment, unlocked: secret.unlocked,
+                         placeholder: "key.fill") { slug in
+                _ = store.perform { try SecretOps.setIcon(secret.id, slug) }
             }
-        } chips: {
-            if let profile = policy.profile { Chip(text: profile, symbol: "point.3.connected.trianglepath.dotted") }
-            if let tier { Chip(text: "Tier \(tier.rawValue)", symbol: "touchid") }
-            if let upstream = policy.upstream { Chip(text: upstream, symbol: "globe") }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(secret.id)
+                    .font(Theme.titleFont)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let env = secret.environment { EnvBadge(environment: env) }
+                    Text(facts)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
     }
 
-    private var subtitle: String {
-        policy.isProxy ? "\(secret.programName) through Keyling's proxy" : "\(secret.programName) gets it in \(policy.envVar)"
+    /// "gh through Keyling's proxy · github · Tier A · api.github.com".
+    private var facts: String {
+        let how = policy.isProxy ? "\(secret.programName) through Keyling's proxy" : "\(secret.programName) gets it in \(policy.envVar)"
+        return ([how, policy.profile, tier.map { "Tier \($0.rawValue)" }, policy.upstream].compactMap { $0 }).joined(separator: " · ")
     }
 
     // MARK: Cards
@@ -130,7 +136,9 @@ struct SecretDetail: View {
             .padding(14)
             if let url = secret.renewURL.flatMap(URL.init(string:)) {
                 RowDivider()
-                FormRow("Renew at") { Link(url.absoluteString, destination: url).lineLimit(1) }
+                FormRow("Renew at", alignment: .firstTextBaseline) {
+                    Link(url.absoluteString, destination: url).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -138,15 +146,15 @@ struct SecretDetail: View {
     private var whoCard: some View {
         FormSection("Who gets it", symbol: "person.badge.key",
                     footer: "Only this program, unchanged, can use it. After an update Keyling refuses until you trust the new one (`keyling repin \(secret.id)`).") {
-            FormRow("Program") { Text(policy.requestedPath).font(.body.monospaced()).textSelection(.enabled).lineLimit(1).truncationMode(.middle) }
+            FormRow("Program", alignment: .firstTextBaseline) { FactText(policy.requestedPath) }
             RowDivider()
-            FormRow(policy.isProxy ? "Stand-in in" : "Variable") { Text(policy.envVar).font(.body.monospaced()) }
+            FormRow(policy.isProxy ? "Stand-in in" : "Variable", alignment: .firstTextBaseline) { FactText(policy.envVar) }
             if let port = policy.port {
                 RowDivider()
-                FormRow("Listens on") { Text(verbatim: "127.0.0.1:\(port)").font(.body.monospaced()) }
+                FormRow("Listens on", alignment: .firstTextBaseline) { FactText("127.0.0.1:\(port)") }
             }
             RowDivider()
-            FormRow("Fingerprint") { Text(String(policy.binarySHA256.prefix(16)) + "…").font(.body.monospaced()).foregroundStyle(.secondary) }
+            FormRow("Fingerprint", alignment: .firstTextBaseline) { FactText(String(policy.binarySHA256.prefix(16)) + "…").foregroundStyle(.secondary) }
         }
     }
 
@@ -188,8 +196,8 @@ struct ApplyRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            Spacer()
+            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
             Button("Revert", action: revert).disabled(busy)
             Button(action: apply) {
                 Label("Apply", systemImage: "touchid")
@@ -213,5 +221,18 @@ struct RowText: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A stored value in a label/value row: monospaced, selectable, and wrapped rather than cut off.
+struct FactText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.body.monospaced())
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

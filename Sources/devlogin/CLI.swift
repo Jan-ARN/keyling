@@ -268,7 +268,12 @@ func runCLI(_ raw: [String]) -> Int32 {
 }
 
 private func list(json: Bool) throws {
-    let accounts = try Keychain.list()
+    print(try listOutput(Keychain.list(), json: json), terminator: "")
+}
+
+/// What `keyling list` prints, newlines included. Agents read it, so it names each field it shows;
+/// anything not named here (the app's tile icon) never reaches them.
+func listOutput(_ accounts: [Account], json: Bool) throws -> String {
     if json {
         let rows = accounts.map { a -> [String: Any] in
             [
@@ -279,22 +284,20 @@ private func list(json: Bool) throws {
             ]
         }
         let data = try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
-        print(String(decoding: data, as: UTF8.self))
-        return
+        return String(decoding: data, as: UTF8.self) + "\n"
     }
-    if accounts.isEmpty {
-        print("No logins stored. Add one in the Keyling app.")
-        return
-    }
+    if accounts.isEmpty { return "No logins stored. Add one in the Keyling app.\n" }
+    var out = ""
     for a in accounts {
         let lock = a.meta.agentAllowed ? "" : "  [not for agents]"
-        print("\(a.id)  (\(a.meta.environment.rawValue))  \(a.meta.email)\(lock)")
+        out += "\(a.id)  (\(a.meta.environment.rawValue))  \(a.meta.email)\(lock)\n"
         let details = [a.meta.platform == .both ? nil : a.meta.platform.label.lowercased(),
                        a.meta.role.isEmpty ? nil : "role: \(a.meta.role)",
                        a.meta.servers.isEmpty ? nil : "server: \(a.meta.servers.joined(separator: ", "))"].compactMap { $0 }
-        if !details.isEmpty { print("    " + details.joined(separator: ", ")) }
-        if !a.meta.description.isEmpty { print("    " + a.meta.description) }
+        if !details.isEmpty { out += "    " + details.joined(separator: ", ") + "\n" }
+        if !a.meta.description.isEmpty { out += "    " + a.meta.description + "\n" }
     }
+    return out
 }
 
 private func fill(_ args: LoginArgs) throws {

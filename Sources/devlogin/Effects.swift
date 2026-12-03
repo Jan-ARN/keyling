@@ -17,32 +17,6 @@ struct ToastView: View {
     }
 }
 
-/// A few square "pixels" popping out of the Save button: the one place the pixel style meets the controls.
-struct PixelBurst: View, Animatable {
-    var progress: Double
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            guard progress > 0, progress < 1 else { return }
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let colors: [Color] = [Theme.accentFill, Theme.accentDeep]
-            for i in 0..<10 {
-                let angle = Double(i) / 10 * 2 * .pi + 0.3
-                let distance = 16 + progress * 30
-                let s = 4 * (1 - progress * 0.5)
-                let p = CGPoint(x: center.x + cos(angle) * distance * 1.7, y: center.y + sin(angle) * distance)
-                context.fill(Path(CGRect(x: p.x - s / 2, y: p.y - s / 2, width: s, height: s)),
-                             with: .color(colors[i % colors.count].opacity(1 - progress)))
-            }
-        }
-        .frame(width: 200, height: 110)
-    }
-}
-
 struct Shake: GeometryEffect {
     var animatableData: CGFloat
     func effectValue(size: CGSize) -> ProjectionTransform {

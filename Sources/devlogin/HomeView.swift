@@ -130,7 +130,8 @@ struct HomeView: View {
             }
             HomeTile(title: secrets.isEmpty ? "No secrets yet" : Plural.count(secrets.count, "secret"),
                      text: secretText, action: secrets.isEmpty ? onNewSecret : { onGo(.secrets) }) {
-                SecretTile(seed: open.first?.id ?? secrets.first?.id ?? "gh", unlocked: !open.isEmpty, size: 36)
+                let shown = open.first ?? secrets.first
+                ItemTile(icon: shown?.icon, name: shown?.id ?? "", size: 36, unlocked: !open.isEmpty, placeholder: "key.fill")
             }
             VStack(spacing: 0) {
                 ForEach(Tool.allCases) { tool in
@@ -158,10 +159,10 @@ struct HomeView: View {
         if logins.isEmpty {
             IconTile(symbol: "person.crop.circle.badge.plus", color: Theme.accent)
         } else {
-            HStack(spacing: -12) {
+            HStack(spacing: -8) {
                 ForEach(logins.prefix(3)) { account in
-                    AvatarTile(seed: account.id, size: 36)
-                        .overlay { RoundedRectangle(cornerRadius: 36 * 0.27, style: .continuous).strokeBorder(Theme.surface, lineWidth: 2) }
+                    ItemTile(icon: account.meta.icon, name: account.name, size: 36)
+                        .background(Theme.surface, in: .rect(cornerRadius: 36 * 0.29 + 2).inset(by: -2))
                 }
             }
         }

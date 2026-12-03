@@ -175,7 +175,7 @@ private struct VaultPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            SecretTile(seed: secret.id, unlocked: true, size: 20)
+            ItemTile(icon: secret.icon, name: secret.id, size: 20, unlocked: true, placeholder: "key.fill")
             if !compact {
                 Text(secret.id).fontWeight(.semibold).lineLimit(1)
             }

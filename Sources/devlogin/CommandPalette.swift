@@ -8,6 +8,8 @@ struct CommandPalette: View {
         let title: String
         var detail: String?
         let kind: String
+        /// A login's or secret's own tile instead of the symbol.
+        var tile: ItemTile?
         let run: () -> Void
     }
 
@@ -105,10 +107,14 @@ struct CommandPalette: View {
 
     private func row(_ item: Item, on: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 14))
-                .foregroundStyle(on ? Theme.accent : Theme.muted)
-                .frame(width: 20)
+            if let tile = item.tile {
+                tile
+            } else {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(on ? Theme.accent : Theme.muted)
+                    .frame(width: 20)
+            }
             Text(item.title).lineLimit(1)
             if let detail = item.detail {
                 Text(detail).foregroundStyle(Theme.muted).lineLimit(1)

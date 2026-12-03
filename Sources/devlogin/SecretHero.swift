@@ -1,58 +1,70 @@
 import SwiftUI
 
-/// The top of a secret's page: locked or unlocked in big letters, how long is left, and what the
-/// next use will do.
+/// The top of a secret's page: locked or unlocked, the time left as a clock, and the keyhole art
+/// in the same state.
 struct SecretHero: View {
     let secret: SecretOps.Info
     let onLock: () -> Void
 
     private var tier: Tier { secret.policy.isProxy ? secret.policy.tierValue : .a }
 
-    /// Below this card width the Lock button moves under the text, so the title and the countdown
-    /// keep the room they need.
+    /// Below this card width the art moves above the text, so the clock keeps the whole width.
     static let stackBelow: CGFloat = 500
     @State private var narrow = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: narrow ? 16 : 18) {
-            MascotTile(awake: secret.unlocked, size: narrow ? 64 : 84)
-            VStack(alignment: .leading, spacing: 12) {
-                text
-                if narrow, secret.unlocked { lockButton }
+        Group {
+            if narrow {
+                VStack(alignment: .leading, spacing: 12) {
+                    art(size: 112).frame(maxWidth: .infinity)
+                    text
+                }
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    text.frame(maxWidth: .infinity, alignment: .leading)
+                    art(size: secret.unlocked ? 148 : 112)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !narrow, secret.unlocked { lockButton }
         }
-        .padding(18)
+        .padding(.leading, 22)
+        .padding(.trailing, 16)
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .card(tint: secret.unlocked ? Theme.accent : nil)
         .onGeometryChange(for: Bool.self) { $0.size.width < Self.stackBelow } action: { narrow = $0 }
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: secret.unlocked)
     }
 
+    private func art(size: CGFloat) -> some View {
+        KeyholeArt(state: secret.unlocked ? .unlocked : .locked)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
     private var text: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: secret.unlocked ? "lock.open.fill" : "lock.fill")
                     .contentTransition(.symbolEffect(.replace))
                 Text(secret.unlocked ? "UNLOCKED" : "LOCKED")
+                    .tracking(1.4)
             }
-            .font(Theme.heroFont)
-            .lineLimit(1)
-            .minimumScaleFactor(0.6)
-            .foregroundStyle(secret.unlocked ? Theme.accent : .primary)
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .foregroundStyle(secret.unlocked ? Theme.accent : Theme.muted)
             if secret.unlocked {
                 remaining
+                Button(action: onLock) {
+                    Label("Lock", systemImage: "lock.fill")
+                }
+                .controlSize(.large)
+                .help("Closes this secret's unlock window now")
+                .padding(.top, 8)
             } else {
-                Text(lockedLine).font(.callout).foregroundStyle(.secondary)
+                Text(lockedLine)
+                    .font(.system(size: 20, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var lockButton: some View {
-        Button("Lock", action: onLock)
-            .controlSize(.large)
-            .help("Closes this secret's unlock window now")
     }
 
     private var lockedLine: String {
@@ -69,48 +81,53 @@ struct SecretHero: View {
         return MenuBarLock.long(left) + " left"
     }
 
-    /// Minutes left and a bar that drains towards the close.
+    /// "13:20" under an hour, "7:39:12" above (tier B runs for hours).
+    static func clock(_ left: TimeInterval) -> String {
+        let total = Int(left.rounded(.down))
+        let h = total / 3600, m = total % 3600 / 60, sec = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
+    }
+
+    /// The clock, what happens when it runs out, and a bar that drains towards the close.
     private var remaining: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = context.date
             let total = max(AgentServer.idleSeconds(secret.policy), 60)
-            let left = secret.unlockedUntil.map { max($0.timeIntervalSince(now), 0) }
-            VStack(alignment: .leading, spacing: 8) {
-                // One Text, so a narrow card wraps it between words instead of squeezing each half.
-                Group {
-                    if let left {
-                        Text(Self.leftText(left)).fontWeight(.semibold)
-                            + Text(tier == .a ? " · each use restarts the clock" : " · then Touch ID again").foregroundStyle(.secondary)
-                    } else {
-                        Text("Open").fontWeight(.semibold)
-                    }
-                }
-                .font(.callout)
-                .monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
+            let left = secret.unlockedUntil.map { max($0.timeIntervalSince(context.date), 0) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(left.map(Self.clock) ?? "Open")
+                    .font(.system(size: 44, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .accessibilityLabel(left.map(Self.leftText) ?? "Open")
+                Text(left == nil ? "until you lock it" : tier == .a ? "left if unused · each use restarts the clock" : "left · then Touch ID again")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let left {
                     DrainBar(fraction: min(left / total, 1))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 6)
+                        .frame(maxWidth: 360)
+                        .frame(height: 5)
+                        .padding(.top, 6)
                 }
             }
         }
     }
 }
 
-/// A thin accent bar of pixel-ish segments.
+/// A thin accent bar that drains towards the close.
 struct DrainBar: View {
     let fraction: Double
-    private let segments = 24
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<segments, id: \.self) { i in
-                Rectangle()
-                    .fill(Double(i) < fraction * Double(segments) ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.accent.opacity(0.18)))
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.accentFill.opacity(0.18))
+                Capsule()
+                    .fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: geo.size.width * fraction)
             }
         }
-        .clipShape(.rect(cornerRadius: 1.5))
         .animation(.easeOut(duration: 0.4), value: fraction)
     }
 }

@@ -202,24 +202,6 @@ extension LoginPlatform {
     }
 }
 
-/// The pixel robot that sleeps when agents are locked out and blinks now and then when awake.
-struct BlinkingRobot: View {
-    let awake: Bool
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.12)) { context in
-            let tick = Int(context.date.timeIntervalSinceReferenceDate / 0.12)
-            PixelSpriteView(sprite: Sprites.robot(awake: awake, blink: awake && tick % 32 == 0))
-        }
-        .keyframeAnimator(initialValue: 1.0, trigger: awake) { content, scale in
-            content.scaleEffect(scale)
-        } keyframes: { _ in
-            SpringKeyframe(1.2, duration: 0.12)
-            SpringKeyframe(1.0, duration: 0.3)
-        }
-    }
-}
-
 struct CommandRow: View {
     let command: String
     @State private var copied = false
@@ -257,11 +239,12 @@ struct CommandRow: View {
 
 /// The scrolling column every detail view sits in: same width, padding and spacing for logins and secrets.
 struct DetailPage<Content: View>: View {
+    var spacing = Theme.sectionSpacing
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.sectionSpacing) { content }
+            VStack(alignment: .leading, spacing: spacing) { content }
                 .padding(.horizontal, Theme.pagePadding)
                 .padding(.top, 24)
                 .padding(.bottom, 40)
@@ -380,14 +363,55 @@ struct ActionBar<Buttons: View>: View {
     }
 }
 
-/// The last thing on a page: removing the item, set a little apart from the sections.
-struct DeleteButton: View {
+/// "Use from the terminal", closed until asked for: the page is set up once, the commands are for later.
+struct TerminalDisclosure: View {
+    let commands: [String]
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Image(systemName: "terminal").font(.system(size: 11))
+                    Text("Use from the terminal")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 4)
+            if open {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(commands.enumerated()), id: \.element) { index, command in
+                        if index > 0 { RowDivider() }
+                        CommandRow(command: command)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+/// Removing the item as a small red link at the end of a page, not a button that asks to be pressed.
+struct QuietDeleteButton: View {
     let title: String
     let action: () -> Void
 
     var body: some View {
         Button(title, role: .destructive, action: action)
-            .buttonStyle(.bordered)
-            .padding(.top, 6)
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(Theme.warning)
+            .padding(.horizontal, 4)
+            .padding(.top, 2)
     }
 }
