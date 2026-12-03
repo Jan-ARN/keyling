@@ -4,7 +4,7 @@ import SwiftUI
 struct StatusStrip: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
-    /// The Help page is showing: the ? turns amber.
+    /// The Help page is showing: the ? takes the accent.
     var helpOpen = false
     let onLockAll: () -> Void
     let onHelp: () -> Void

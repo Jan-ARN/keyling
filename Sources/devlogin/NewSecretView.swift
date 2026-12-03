@@ -61,7 +61,7 @@ struct NewSecretView: View {
             ActionBar(message: validationError, shake: shake) {
                 Button("Cancel") { onDone(nil) }
                 Button("Add Secret", action: add)
-                    .buttonStyle(.amber)
+                    .buttonStyle(.accent)
                     .keyboardShortcut(.defaultAction)
             }
         }

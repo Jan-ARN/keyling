@@ -3,16 +3,55 @@ import SwiftUI
 struct KeylingApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store()
+    @AppStorage(AccentChoice.key) private var accent = AccentChoice.blue
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.dark
 
     var body: some Scene {
         WindowGroup("Keyling") {
             ContentView()
                 .environmentObject(store)
                 .tint(Theme.accent)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(appearance.colorScheme)
+                // Theme colours read the accent when drawn, so nothing else tells a view it changed.
+                .id(accent)
                 .frame(minWidth: 860, minHeight: 580)
         }
         .windowToolbarStyle(.unified)
+        Settings {
+            AppearanceSettings()
+                .tint(Theme.accent)
+                .preferredColorScheme(appearance.colorScheme)
+                .id(accent)
+        }
+    }
+}
+
+/// Keyling > Settings (⌘,): how the app looks.
+struct AppearanceSettings: View {
+    @AppStorage(AccentChoice.key) private var accent = AccentChoice.blue
+    @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.dark
+
+    var body: some View {
+        Form {
+            Picker("Accent", selection: $accent) {
+                ForEach(AccentChoice.allCases) { choice in
+                    Label {
+                        Text(choice.label)
+                    } icon: {
+                        Image(systemName: "circle.fill").foregroundStyle(Color(nsColor: choice.stops(dark: true).fill))
+                    }
+                    .tag(choice)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        }
+        .formStyle(.grouped)
+        .frame(width: 380)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -123,6 +162,11 @@ struct ContentView: View {
         return selected?.meta.environment.tint
     }
 
+    private var emptyArt: KeyholeArt.State {
+        if watch.snapshot.unseenAlerts > 0 { return .alert }
+        return store.secrets.contains(where: \.unlocked) ? .unlocked : .locked
+    }
+
     private var selected: Account? { store.accounts.first { $0.id == selection } }
     private var selectedSecret: SecretOps.Info? { store.secrets.first { "secret:\($0.id)" == selection } }
 
@@ -168,7 +212,7 @@ struct ContentView: View {
                 .font(.callout)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.yellow.opacity(0.25))
+                .background(Theme.warning.opacity(0.18))
             }
         }
         .alert("Keychain error", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
@@ -313,7 +357,7 @@ struct ContentView: View {
                 .id(account.id)
                 .transition(.opacity)
         } else {
-            EmptyStateView(isEmpty: store.accounts.isEmpty && store.secrets.isEmpty,
+            EmptyStateView(isEmpty: store.accounts.isEmpty && store.secrets.isEmpty, art: emptyArt,
                            onNewLogin: startCreating, onNewSecret: startCreatingSecret)
         }
     }

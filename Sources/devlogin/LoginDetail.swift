@@ -202,7 +202,7 @@ struct AccountDetail: View {
                 Button("Revert", action: revert)
             }
             Button(original == nil ? "Add Login" : "Save", action: save)
-                .buttonStyle(.amber)
+                .buttonStyle(.accent)
                 .keyboardShortcut(.defaultAction)
                 .overlay { PixelBurst(progress: saveBurst).allowsHitTesting(false) }
         }

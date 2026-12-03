@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Form building blocks
 
-/// A titled card holding divided rows. The title is a small amber-ticked label above the card.
+/// A titled card holding divided rows. The title is a small accent-ticked label above the card.
 struct FormSection<Content: View>: View {
     let title: String
     let symbol: String?
@@ -57,7 +57,7 @@ struct SectionLabel: View {
 }
 
 extension View {
-    /// The one card surface: warm dark fill, a faint top light and a hairline edge.
+    /// The one card surface: a surface fill, a faint top light and a hairline edge.
     func card(tint: Color? = nil) -> some View {
         background {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
@@ -71,7 +71,7 @@ extension View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [(tint ?? .white).opacity(tint == nil ? 0.12 : 0.45), Theme.stroke],
+                .strokeBorder(LinearGradient(colors: [tint?.opacity(0.45) ?? Theme.strokeStrong, Theme.stroke],
                                              startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
         }
         .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))

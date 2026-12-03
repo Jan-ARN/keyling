@@ -572,6 +572,10 @@ to stop reading them. Watch now alerts only where a false alarm is unlikely:
   file replaced by another plain file in Homebrew's bin folder (including `brew` itself). Watch
   cannot stop an installer before it runs.
 
+## Brand icons
+
+Brand icons (`BrandIcons.swift`) are path data from Simple Icons, CC0; the trademarks belong to their owners. Only the path strings are kept, drawn by Keyling's own parser; no SVG file is loaded at runtime.
+
 ## Testing
 
 - `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real

@@ -194,7 +194,7 @@ struct ApplyRow: View {
             Button(action: apply) {
                 Label("Apply", systemImage: "touchid")
             }
-            .buttonStyle(.amber)
+            .buttonStyle(.accent)
             .disabled(busy)
         }
         .transition(.move(edge: .top).combined(with: .opacity))

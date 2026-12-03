@@ -98,7 +98,7 @@ struct SecretHero: View {
     }
 }
 
-/// A thin amber bar of pixel-ish segments.
+/// A thin accent bar of pixel-ish segments.
 struct DrainBar: View {
     let fraction: Double
     private let segments = 24

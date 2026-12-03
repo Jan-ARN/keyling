@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A row of capsule choices; the chosen one is filled amber.
+/// A row of capsule choices; the chosen one is filled with the accent.
 struct ChoiceChips<Value: Hashable>: View {
     let options: [Value]
     let selected: Value?
@@ -20,7 +20,7 @@ struct ChoiceChips<Value: Hashable>: View {
                         .foregroundStyle(on ? AnyShapeStyle(Theme.onAccent) : AnyShapeStyle(.primary))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
-                        .background(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.surfaceRaised), in: Capsule())
+                        .background(on ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.surfaceRaised), in: Capsule())
                         .overlay { Capsule().strokeBorder(on ? .clear : Theme.stroke, lineWidth: 0.75) }
                         .contentShape(Capsule())
                 }

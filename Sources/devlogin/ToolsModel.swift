@@ -36,7 +36,7 @@ enum Tool: String, CaseIterable, Identifiable {
     }
 }
 
-/// A tool's symbol on an amber tile, as Watch's shield sits on its tile.
+/// A tool's symbol on an accent tile, as Watch's shield sits on its tile.
 struct ToolTile: View {
     let symbol: String
     let size: CGFloat

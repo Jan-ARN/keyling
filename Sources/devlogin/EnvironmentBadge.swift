@@ -18,7 +18,7 @@ struct EnvBadge: View {
         Text(environment.label.uppercased())
             .font(.system(size: large ? 11 : 9, weight: .heavy, design: .monospaced))
             .tracking(0.8)
-            .foregroundStyle(environment == .prod ? Color.white : Theme.onAccent)
+            .foregroundStyle(Theme.onStatus)
             .padding(.horizontal, large ? 7 : 5)
             .padding(.vertical, large ? 3 : 1.5)
             .background(environment.tint, in: .rect(cornerRadius: 4, style: .continuous))
@@ -57,7 +57,7 @@ struct EnvironmentCard: View {
                     Spacer()
                     if draft != current {
                         Button("Switch to \(draft.label)…") { apply(draft) }
-                            .buttonStyle(.amber)
+                            .buttonStyle(.accent)
                             .disabled(busy)
                             .transition(.opacity)
                     }

@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// Shown when nothing is selected: the mascot floating above one card per kind of thing the app keeps.
+/// Shown when nothing is selected: the keyhole art above one card per kind of thing the app keeps.
 struct EmptyStateView: View {
     let isEmpty: Bool
+    var art: KeyholeArt.State = .locked
     let onNewLogin: () -> Void
     let onNewSecret: () -> Void
-    @State private var reveal = 0.0
 
     var body: some View {
         VStack(spacing: 14) {
-            PixelSpriteView(sprite: Sprites.robotKey, reveal: reveal, shadow: true)
-                .frame(width: 180, height: 100)
-                .phaseAnimator([false, true]) { content, up in
-                    content.offset(y: up ? -5 : 3)
-                } animation: { _ in .easeInOut(duration: 2.4) }
-                .padding(.bottom, 10)
+            KeyholeArt(state: art)
+                .frame(width: 200, height: 200)
             Text(isEmpty ? "Nothing stored yet" : "Pick something on the left")
                 .font(Theme.titleFont)
             HStack(alignment: .top, spacing: 14) {
@@ -37,7 +33,6 @@ struct EmptyStateView: View {
         // view (and with it the sidebar's rows) out of the window.
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipped()
-        .onAppear { withAnimation(.easeOut(duration: 1)) { reveal = 1 } }
     }
 }
 
@@ -63,7 +58,7 @@ private struct StartCard: View {
             Spacer(minLength: 0)
             Group {
                 if prominent {
-                    Button(button, action: action).buttonStyle(.amber)
+                    Button(button, action: action).buttonStyle(.accent)
                 } else {
                     Button(button, action: action).buttonStyle(.bordered)
                 }

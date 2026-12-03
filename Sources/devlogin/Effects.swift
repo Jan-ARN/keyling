@@ -29,7 +29,7 @@ struct PixelBurst: View, Animatable {
         Canvas { context, size in
             guard progress > 0, progress < 1 else { return }
             let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let colors: [Color] = [Theme.accent, Color(red: 0.96, green: 0.72, blue: 0.19)]
+            let colors: [Color] = [Theme.accentFill, Theme.accentDeep]
             for i in 0..<10 {
                 let angle = Double(i) / 10 * 2 * .pi + 0.3
                 let distance = 16 + progress * 30
@@ -50,8 +50,8 @@ struct Shake: GeometryEffect {
     }
 }
 
-/// Warm black behind the detail pane with a slow amber glow, and a faint hint of the selection's
-/// state (an environment, or amber while a secret is unlocked).
+/// The page background behind the detail pane with a slow accent glow, and a faint hint of the
+/// selection's state (an environment, or the accent while a secret is unlocked).
 struct Backdrop: View {
     let tint: Color?
 
