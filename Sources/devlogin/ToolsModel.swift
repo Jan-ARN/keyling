@@ -5,6 +5,7 @@ import SwiftUI
 enum Tool: String, CaseIterable, Identifiable {
     case androidRelease = "android-release"
     case iosRelease = "ios-release"
+    case versionBump = "version-bump"
     case diskSpace = "disk-space"
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .androidRelease: "Android release"
         case .iosRelease: "iOS release"
+        case .versionBump: "Version"
         case .diskSpace: "Disk space"
         }
     }
@@ -28,6 +30,7 @@ enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .androidRelease: "shippingbox.fill"
         case .iosRelease: "paperplane.fill"
+        case .versionBump: "number.circle.fill"
         case .diskSpace: "internaldrive.fill"
         }
     }
@@ -55,6 +58,7 @@ struct ToolRow: View {
     @ObservedObject var release = AndroidReleaseModel.shared
     @ObservedObject var space = DiskSpaceModel.shared
     @ObservedObject var ios = IOSReleaseModel.shared
+    @ObservedObject var bump = VersionBumpModel.shared
 
     var body: some View {
         HStack(spacing: 10) {
@@ -79,6 +83,7 @@ struct ToolRow: View {
         switch tool {
         case .androidRelease: release.isRunning
         case .iosRelease: ios.isRunning
+        case .versionBump: false
         case .diskSpace: space.scanning || space.removing
         }
     }
@@ -97,6 +102,8 @@ struct ToolRow: View {
             if ios.isRunning { return ios.phase?.title ?? "Starting…" }
             guard let last = ios.history.first else { return "Archive and upload my-app" }
             return "\(last.version.text): \(last.headline.lowercased())"
+        case .versionBump:
+            return bump.versions.map(VersionBumpModel.text) ?? "Bump my-app's version"
         case .diskSpace:
             guard let free = space.free else { return "What takes space, what can go" }
             return "\(DeleteGuard.size(free.free)) free"
@@ -114,6 +121,7 @@ struct ToolPage: View {
         switch tool {
         case .androidRelease: AndroidReleaseView(model: release, toast: toast)
         case .iosRelease: IOSReleaseView(model: IOSReleaseModel.shared, toast: toast)
+        case .versionBump: VersionBumpView(model: VersionBumpModel.shared, toast: toast)
         case .diskSpace: DiskSpaceView(model: DiskSpaceModel.shared, toast: toast)
         }
     }
