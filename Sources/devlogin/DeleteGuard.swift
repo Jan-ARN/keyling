@@ -352,6 +352,19 @@ enum DeleteGuard {
     struct Ask: Equatable {
         var title: String
         var body: String
+        /// The same facts as `body`, laid out for the popup. Empty: the popup shows `body`.
+        var items: [Item] = []
+        var more: String?
+        var closing: [String] = []
+    }
+
+    /// One target as the popup lists it: the full path, plain facts, and the work that only exists here.
+    struct Item: Equatable {
+        var heading: String
+        var path: String
+        var warning: String?
+        var facts: [String] = []
+        var risks: [String] = []
     }
 
     static func size(_ bytes: Int64) -> String {
@@ -405,6 +418,35 @@ enum DeleteGuard {
         return "• " + head.prefix(1).uppercased() + head.dropFirst() + ". " + parts.joined(separator: " ")
     }
 
+    static func item(_ f: Facts, home: String) -> Item {
+        // The path is on its own line below, so the heading leaves the place out.
+        let head = name(f, home: home)
+        let kind = !f.exists ? "" : (f.isDirectory ? "folder " : "file ")
+        let heading = f.path.isEmpty || f.path == "/" || f.path == home
+            ? head.prefix(1).uppercased() + head.dropFirst()
+            : "The \(kind)“\(URL(fileURLWithPath: f.path).lastPathComponent)”"
+        var item = Item(heading: heading, path: display(f.path, home: home), warning: f.warning)
+        if !f.exists && !f.path.isEmpty {
+            item.facts.append("Does not exist right now")
+        } else if f.isDirectory {
+            let more = f.countIsPartial ? "at least " : ""
+            item.facts += ["\(more)\(size(f.bytes))", "\(more)\(count(f.files)) file\(f.files == 1 ? "" : "s")"]
+        } else if f.exists {
+            item.facts.append(size(f.bytes))
+        }
+        if f.repos > 0 {
+            let repos = "\(count(f.repos)) project\(f.repos == 1 ? "" : "s")"
+            if f.dirtyRepos == 0 && f.unpushedRepos == 0 {
+                item.facts.append(repos + ", all saved on GitHub")
+            } else {
+                item.facts.append(repos)
+                if f.dirtyRepos > 0 { item.risks.append("\(f.dirtyRepos) with unsaved changes") }
+                if f.unpushedRepos > 0 { item.risks.append("\(f.unpushedRepos) with commits that were never pushed") }
+            }
+        }
+        return item
+    }
+
     static let footer = "This can't be undone. Approve only if you asked Claude to delete this."
 
     static func ask(facts: [Facts], extra: Int, home: String) -> Ask {
@@ -416,19 +458,27 @@ enum DeleteGuard {
             title = "Claude wants to delete \(count(total)) things"
         }
         var lines = facts.prefix(6).map { sentence($0, home: home) }
+        var more: String?
         if total > 6 {
             let rest = facts.dropFirst(6).reduce(Int64(0)) { $0 + $1.bytes }
-            lines.append("• And \(count(total - 6)) more" + (rest > 0 ? ", \(size(rest)) together." : "."))
+            let line = "And \(count(total - 6)) more" + (rest > 0 ? ", \(size(rest)) together." : ".")
+            lines.append("• " + line)
+            more = line
         }
         lines.append(footer)
-        return Ask(title: title, body: lines.joined(separator: "\n\n"))
+        return Ask(title: title, body: lines.joined(separator: "\n\n"), items: facts.prefix(6).map { item($0, home: home) },
+                   more: more, closing: [footer])
     }
 
     static func protectedAsk(_ path: String, home: String) -> Ask {
         let url = URL(fileURLWithPath: path)
         let place = display(url.deletingLastPathComponent().path, home: home)
+        let closing = ["This file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.",
+                       "Approve only if you asked Claude to change this file."]
         return Ask(title: "Claude wants to change one of its safety files",
-                   body: "“\(url.lastPathComponent)” in \(place).\n\nThis file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.\n\nApprove only if you asked Claude to change this file.")
+                   body: (["“\(url.lastPathComponent)” in \(place)."] + closing).joined(separator: "\n\n"),
+                   items: [Item(heading: "The file “\(url.lastPathComponent)”", path: display(path, home: home))],
+                   closing: closing)
     }
 
     // MARK: Decision
@@ -559,19 +609,26 @@ enum DeleteGuard {
     static func showPopup(_ ask: Ask) -> Bool {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = ask.title
-        alert.informativeText = ask.body
-        alert.addButton(withTitle: "Don't Delete")
-        let approve = alert.addButton(withTitle: "Approve…")
-        approve.keyEquivalent = ""
+        let alert = popup(ask)
         alert.window.level = .floating
         app.activate(ignoringOtherApps: true)
         let timer = Timer(timeInterval: popupTimeout, repeats: false) { _ in app.abortModal() }
         RunLoop.main.add(timer, forMode: .modalPanel)
         defer { timer.invalidate() }
         return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// The alert without showing it. Its buttons and their keys are the safety; the rest is looks.
+    static func popup(_ ask: Ask) -> NSAlert {
+        let alert = NSAlert()
+        // Not .critical: that draws the app icon, in the accent, with the shield only as a badge.
+        alert.alertStyle = .warning
+        alert.messageText = ask.title
+        DeleteGuardPopup.dress(alert, ask: ask)
+        alert.addButton(withTitle: "Don't Delete")
+        let approve = alert.addButton(withTitle: "Approve…")
+        approve.keyEquivalent = ""
+        return alert
     }
 
     static func touchID(_ reason: String) throws {
