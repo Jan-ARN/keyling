@@ -297,7 +297,8 @@ enum ShellSandbox {
         var keep: [String]
     }
 
-    static let maximumKept = 5_000
+    /// sandbox-exec aborts somewhere below 5,000 path rules and takes seconds well before that.
+    static let maximumKept = 200
 
     /// No allowance for a repo at home or directly in a top-level folder: there `git init` would
     /// turn everything into "the repo".
@@ -321,15 +322,32 @@ enum ShellSandbox {
         for record in stage.output.split(separator: "\0") where record.hasPrefix("160000 ") {
             if let tab = record.firstIndex(of: "\t") { keep.insert(repo + "/" + record[record.index(after: tab)...] + "/") }
         }
-        guard keep.count <= maximumKept else { return nil }
-        var folders: Set<String> = [repo]
-        for entry in keep {
-            var folder = ((entry.hasSuffix("/") ? String(entry.dropLast()) : entry) as NSString).deletingLastPathComponent
-            while folder.count > repo.count, folders.insert(folder).inserted {
-                folder = (folder as NSString).deletingLastPathComponent
+        guard let kept = fold(keep, repo: repo) else { return nil }
+        return GitAllowance(repo: repo, keep: kept)
+    }
+
+    /// Adds the folders above each entry, and while that is too many rules, keeps the deepest
+    /// entries' parent folders whole instead: more protection, fewer rules. Nil when only the
+    /// whole repo would fit.
+    static func fold(_ entries: Set<String>, repo: String) -> [String]? {
+        var keep = entries
+        let depth = { (entry: String) in entry.split(separator: "/").count }
+        while true {
+            var folders: Set<String> = [repo]
+            for entry in keep {
+                var folder = ((entry.hasSuffix("/") ? String(entry.dropLast()) : entry) as NSString).deletingLastPathComponent
+                while folder.count > repo.count, folders.insert(folder).inserted {
+                    folder = (folder as NSString).deletingLastPathComponent
+                }
             }
+            let all = keep.union(folders)
+            if all.count <= maximumKept { return all.sorted() }
+            guard let deepest = keep.map(depth).max(), deepest > depth(repo) + 1 else { return nil }
+            keep = Set(keep.map { entry in
+                guard depth(entry) == deepest else { return entry }
+                return ((entry.hasSuffix("/") ? String(entry.dropLast()) : entry) as NSString).deletingLastPathComponent + "/"
+            })
         }
-        return GitAllowance(repo: repo, keep: (keep.union(folders)).sorted())
     }
 
     /// Found by looking for `.git`, not by asking git: git would run programs named in the repo's config.

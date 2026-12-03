@@ -161,10 +161,15 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     /// The allowance must not grow with the repo: thousands of rules crash sandbox-exec.
-    func testLargeAllowanceStartsQuickly() {
-        let keep = (0..<ShellSandbox.maximumKept).map { home + "/workspace/big/dir\($0 / 10)/file-\($0).tsx" }
+    func testLargeAllowanceStartsQuickly() throws {
+        let repo = home + "/workspace/big"
+        XCTAssertNil(ShellSandbox.fold(Set((0..<400).map { repo + "/dir\($0)/f" }), repo: repo), "too wide: no allowance")
+        let many = Set((0..<20_000).map { repo + "/dir\($0 / 200)/sub\($0 % 7)/file-\($0).tsx" })
+        let keep = try XCTUnwrap(ShellSandbox.fold(many, repo: repo))
+        XCTAssertLessThanOrEqual(keep.count, ShellSandbox.maximumKept)
+        XCTAssertTrue(keep.contains(repo + "/dir0/"), "folded into the folder, still protected")
         let start = Date()
-        XCTAssertEqual(run("true", git: ShellSandbox.GitAllowance(repo: home + "/workspace/big", keep: keep)), 0)
+        XCTAssertEqual(run("true", git: ShellSandbox.GitAllowance(repo: repo, keep: keep)), 0)
         XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
     }
 
