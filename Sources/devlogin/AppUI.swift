@@ -287,13 +287,7 @@ struct ContentView: View {
                 }
                 if !search.isEmpty && filteredSecrets.isEmpty { noMatch }
             }
-        case .tools:
-            SpaceList(title: "Tools", count: Tool.allCases.count, width: listWidth) {
-                ForEach(Tool.allCases) { tool in
-                    SpaceRow(selected: selection == tool.tag) { pick(tool.tag) } content: { ToolRow(tool: tool) }
-                }
-            }
-        case .home, .watch:
+        case .home, .watch, .tools:
             EmptyView()
         }
     }
@@ -328,7 +322,7 @@ struct ContentView: View {
             case .secrets:
                 selection = valid(lastPick[.secrets]) ?? store.secrets.first.map { "secret:\($0.id)" }
             case .tools:
-                selection = lastPick[.tools] ?? Tool.allCases[0].tag
+                selection = lastPick[.tools] ?? Tool.tabOrder[0].tag
             }
             space = target
         }
@@ -388,9 +382,8 @@ struct ContentView: View {
                     .id(Self.security)
                     .transition(.opacity)
             case .tools:
-                let tool = Tool(tag: selection) ?? Tool.allCases[0]
-                ToolPage(tool: tool, toast: showToast)
-                    .id(tool.tag)
+                ToolsSpace(tool: Tool(tag: selection) ?? Tool.tabOrder[0], toast: showToast) { pick($0.tag) }
+                    .id("tools")
                     .transition(.opacity)
             case .secrets:
                 secretDetail

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The five places on the rail. Logins, Secrets and Tools add a list column; Home and Watch are one pane.
+/// The five places on the rail. Logins and Secrets add a list column; Tools has tabs over its page;
+/// Home and Watch are one pane.
 enum Space: String, CaseIterable, Identifiable {
     case home, logins, secrets, watch, tools
 
@@ -28,7 +29,7 @@ enum Space: String, CaseIterable, Identifiable {
 
     var shortcut: KeyEquivalent { KeyEquivalent(Character("\(Self.allCases.firstIndex(of: self)! + 1)")) }
 
-    var hasList: Bool { self == .logins || self == .secrets || self == .tools }
+    var hasList: Bool { self == .logins || self == .secrets }
 
     /// The space a selection tag ("secret:<id>", "tool:<name>", "security" or a login id) belongs to.
     init(tag: String) {
@@ -146,7 +147,7 @@ private struct RailButton: View {
 
 // MARK: - List column
 
-/// The narrow list next to the rail for Logins, Secrets and Tools.
+/// The narrow list next to the rail for Logins and Secrets.
 struct SpaceList<Rows: View>: View {
     let title: String
     let count: Int

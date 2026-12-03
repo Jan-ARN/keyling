@@ -38,6 +38,8 @@ enum Theme {
     static var dev: Color { token(\.dev) }
     static var prod: Color { token(\.prod) }
     static var warning: Color { token(\.bad) }
+    /// Passed, or safe to remove: the same green as DEV, as in the design's tokens.
+    static var ok: Color { token(\.dev) }
     /// Text on a filled DEV or PROD badge.
     static var onStatus: Color { token(\.onStatus) }
 
@@ -47,6 +49,8 @@ enum Theme {
     static let heroFont = Font.system(size: 30, weight: .heavy, design: .rounded)
     static let sectionFont = Font.system(size: 11, weight: .semibold, design: .monospaced)
     static let pageWidth: CGFloat = 700
+    /// Tools have no list column, so their pages may use more of the window.
+    static let widePageWidth: CGFloat = 860
     static let pagePadding: CGFloat = 32
     static let sectionSpacing: CGFloat = 22
     static let headerTile: CGFloat = 72
@@ -201,7 +205,10 @@ struct AccentButtonStyle: ButtonStyle {
             .background {
                 Capsule().fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
             }
-            .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
+            // A light along the top only: a full ring drew grey slivers at both ends that read as a clipped edge.
+            .overlay {
+                Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.3), .clear], startPoint: .top, endPoint: .center), lineWidth: 0.5)
+            }
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)

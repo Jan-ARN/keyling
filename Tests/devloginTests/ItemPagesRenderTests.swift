@@ -62,11 +62,14 @@ final class ItemPagesRenderTests: XCTestCase {
         var edited = Self.accounts[0]
         edited.meta.role = "admin"
         edited.meta.icon = "docker"
+        var invalid = edited
+        invalid.meta.email = ""
         let pages: [(String, AnyView)] = [
             ("login-icon", AnyView(ContentView(selection: "dev-owner"))),
             ("login-long", AnyView(ContentView(selection: "checkout-flow"))),
             ("login-prod", AnyView(ContentView(selection: "prod-support"))),
             ("login-dirty", Self.shell { AccountDetail(original: Self.accounts[0], editedTo: edited) }),
+            ("login-invalid", Self.shell { AccountDetail(original: Self.accounts[0], editedTo: invalid) }),
             ("login-new", AnyView(ContentView(selection: nil, creating: true))),
             ("secret-unlocked", AnyView(ContentView(selection: "secret:gh"))),
             ("secret-locked", AnyView(ContentView(selection: "secret:myapi"))),

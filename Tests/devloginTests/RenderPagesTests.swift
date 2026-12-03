@@ -77,7 +77,7 @@ final class RenderPagesTests: XCTestCase {
 
     /// A tool page in the window's shell, on a model of its own.
     private static func tool(_ model: AndroidReleaseModel) -> AnyView {
-        shell(list: true) { AndroidReleaseView(model: model, toast: { _ in }) }
+        shell(list: false) { AndroidReleaseView(model: model, toast: { _ in }) }
     }
 
     /// Stand-ins for the rail, the vault strip and the list column, so a page gets the width it has in the app.

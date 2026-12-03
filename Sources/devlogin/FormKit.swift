@@ -240,15 +240,17 @@ struct CommandRow: View {
 /// The scrolling column every detail view sits in: same width, padding and spacing for logins and secrets.
 struct DetailPage<Content: View>: View {
     var spacing = Theme.sectionSpacing
+    var width = Theme.pageWidth
+    var top: CGFloat = 24
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: spacing) { content }
                 .padding(.horizontal, Theme.pagePadding)
-                .padding(.top, 24)
+                .padding(.top, top)
                 .padding(.bottom, 40)
-                .frame(maxWidth: Theme.pageWidth)
+                .frame(maxWidth: width)
                 .frame(maxWidth: .infinity)
         }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
@@ -350,7 +352,8 @@ struct ActionBar<Buttons: View>: View {
                         .transition(.opacity)
                 }
                 Spacer(minLength: 12)
-                buttons
+                HStack(spacing: 10) { buttons }
+                    .fixedSize()
             }
             .controlSize(.large)
             .padding(.horizontal, Theme.pagePadding)
