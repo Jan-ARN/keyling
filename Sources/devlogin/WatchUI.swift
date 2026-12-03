@@ -1,93 +1,131 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Security screen
+// MARK: - Watch space
 
+/// The Watch log first, the checks as one strip of chips above it. Checks, Activity and the
+/// allowlist open as pages of their own with a way back to the log.
 struct SecurityView: View {
-    enum Tab: String, CaseIterable { case alerts = "Alerts", activity = "Activity", watching = "What Keyling watches", allowlist = "Allowlist" }
+    enum Page: String, CaseIterable { case log, checks, activity, allowlist }
 
     @ObservedObject var center = WatchCenter.shared
     let toast: (String) -> Void
-    @State private var tab: Tab
-    @State private var selected: UUID?
+    @State private var page: Page
+    @State private var focus: WatchDetector?
+    @State private var filter: WatchLogFilter
+    @State private var search: String
+    @State private var expanded: UUID?
 
-    init(toast: @escaping (String) -> Void, tab: Tab = .alerts, selected: UUID? = nil) {
+    init(toast: @escaping (String) -> Void, page: Page = .log, focus: WatchDetector? = nil,
+         filter: WatchLogFilter = .all, search: String = "", expanded: UUID? = nil) {
         self.toast = toast
-        _tab = State(initialValue: tab)
-        _selected = State(initialValue: selected)
+        _page = State(initialValue: page)
+        _focus = State(initialValue: focus)
+        _filter = State(initialValue: filter)
+        _search = State(initialValue: search)
+        _expanded = State(initialValue: expanded)
     }
 
+    private var snapshot: Watcher.Snapshot { center.snapshot }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                PillPicker(options: Tab.allCases, selection: $tab) { Text($0.rawValue) }
-                switch tab {
-                case .alerts:
-                    if let id = selected, let event = center.snapshot.events.first(where: { $0.id == id }) {
-                        WatchEventDetail(event: event, toast: toast) { selected = nil }
-                    } else {
-                        AlertsList(events: center.snapshot.events) { selected = $0.id; center.watcher?.markSeen($0.id) }
+        ScrollViewReader { scroller in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch page {
+                    case .log:
+                        if snapshot.events.isEmpty { quiet } else { header }
+                        if let paused = center.snoozeText {
+                            Banner(text: paused, systemImage: "bell.slash", color: .orange)
+                        }
+                        WatchChecksStrip(snapshot: snapshot, open: openPage)
+                        if !snapshot.events.isEmpty {
+                            WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
+                                     unseen: snapshot.unseenAlerts, toast: toast)
+                        }
+                    case .checks:
+                        back
+                        WatchingList(snapshot: snapshot, focus: focus)
+                    case .activity:
+                        back
+                        ActivityList(events: snapshot.events)
+                    case .allowlist:
+                        back
+                        AllowlistList(rules: snapshot.rules)
                     }
-                case .activity: ActivityList(events: center.snapshot.events)
-                case .watching: WatchingList(snapshot: center.snapshot)
-                case .allowlist: AllowlistList(rules: center.snapshot.rules)
                 }
+                .padding(.horizontal, Theme.pagePadding)
+                .padding(.top, 24)
+                .padding(.bottom, 40)
+                .frame(maxWidth: Theme.widePageWidth)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 24)
-            .padding(.bottom, 40)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .task(id: page) {
+                guard page == .checks, let focus else { return }
+                try? await Task.sleep(for: .milliseconds(80))
+                withAnimation { scroller.scrollTo(focus, anchor: .top) }
+            }
         }
         .onAppear { center.acknowledge() }
         // New alerts while Jan is looking at this screen need no red icon; in the background they do.
         .onChange(of: center.snapshot.unseenAlerts) { if NSApp.isActive { center.acknowledge() } }
-        .animation(.easeInOut(duration: 0.2), value: tab)
+        .animation(.easeInOut(duration: 0.2), value: page)
+    }
+
+    private func openPage(_ page: Page, _ detector: WatchDetector?) {
+        focus = detector
+        self.page = page
+    }
+
+    private var back: some View {
+        Button { page = .log } label: { Label("Watch log", systemImage: "chevron.left") }
+            .buttonStyle(.borderless)
     }
 
     private var header: some View {
-        let warnings = center.snapshot.unseenAlerts
-        return HStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill((warnings > 0 ? Color.red : Theme.accent).opacity(0.16))
-                Image(systemName: warnings > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(warnings > 0 ? Color.red : Theme.accent)
-            }
-            .frame(width: 72, height: 72)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Watch").font(Theme.titleFont)
-                Text(warnings == 0 ? "All quiet. Keyling watches for password stealers and warns you."
-                                   : "\(center.summary). Read them before you type any password.")
+        let warnings = snapshot.unseenAlerts
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("WATCH").font(Theme.sectionFont).tracking(1.1).foregroundStyle(Theme.muted)
+                Text(center.summary)
+                    .font(Theme.titleFont)
+                    .foregroundStyle(warnings > 0 ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.primary))
+                Text(warnings == 0 ? "Keyling watches for password stealers and warns you." : "Read them before you type any password.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if warnings > 0 {
-                Button("Mark all seen") { center.markAllSeen() }
-            }
-            Menu(center.snoozeText == nil ? "Pause banners" : "Banners paused") {
-                Button("For 1 hour") { center.snooze(.hour) }
-                Button("Until tomorrow") { center.snooze(.tomorrow) }
-                if center.snoozeText != nil { Button("Show banners again") { center.snooze(nil) } }
-            }
-            .fixedSize()
-            .help(center.snoozeText ?? "Events are still recorded. Fake password windows and keychain grabs always show.")
+            snoozeMenu.padding(.top, 4)
         }
     }
-}
 
-struct SeverityDot: View {
-    let severity: WatchSeverity
-    var seen = true
+    /// No events at all: the keyhole at rest instead of an empty log.
+    private var quiet: some View {
+        HStack(spacing: 18) {
+            KeyholeArt(state: .locked)
+                .frame(width: 92, height: 92)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("All quiet").font(Theme.titleFont)
+                Text("Keyling watches for password stealers and warns you. It hasn't seen anything unusual.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            snoozeMenu
+        }
+        .padding(16)
+        .card()
+    }
 
-    var body: some View {
-        Circle()
-            .fill(severity == .alert ? Color.red : Color.gray)
-            .opacity(severity == .alert && seen ? 0.5 : 1)
-            .frame(width: 8, height: 8)
+    private var snoozeMenu: some View {
+        Menu(center.snoozeText == nil ? "Pause banners" : "Banners paused") {
+            Button("For 1 hour") { center.snooze(.hour) }
+            Button("Until tomorrow") { center.snooze(.tomorrow) }
+            if center.snoozeText != nil { Button("Show banners again") { center.snooze(nil) } }
+        }
+        .fixedSize()
+        .help(center.snoozeText ?? "Events are still recorded. Fake password windows and keychain grabs always show.")
     }
 }
 
@@ -99,108 +137,188 @@ private let relative: RelativeDateTimeFormatter = {
 
 private func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
 
-// MARK: Alerts
+// MARK: Checks strip
 
-struct AlertsList: View {
-    let events: [WatchEvent]
-    let open: (WatchEvent) -> Void
+/// The nine checks as chips: green on, grey off, red with an unseen alert. A chip opens its check.
+struct WatchChecksStrip: View {
+    let snapshot: Watcher.Snapshot
+    let open: (SecurityView.Page, WatchDetector?) -> Void
+
+    private var onCount: Int { WatchDetector.allCases.filter(snapshot.settings.isOn).count }
+
+    private var lastCheck: String {
+        guard let last = snapshot.lastChecked.values.max() else { return "Starting…" }
+        return "Last checked \(ago(last))"
+    }
 
     var body: some View {
-        FormSection("Alerts", footer: "Keyling warns, it doesn't block. Red: worth a look. Grey: for your information.") {
-            if events.isEmpty {
-                FormRow("Nothing yet") { Text("Keyling hasn't seen anything unusual.").foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(onCount == WatchDetector.allCases.count ? "All \(onCount) checks on" : "\(onCount) of \(WatchDetector.allCases.count) checks on")
+                    .fontWeight(.semibold)
+                    .fixedSize()
+                Text(lastCheck).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 8)
+                link("Checks and switches") { open(.checks, nil) }
+                link(snapshot.rules.isEmpty ? "Allowlist" : "Allowlist (\(snapshot.rules.count))") { open(.allowlist, nil) }
+                link("Activity") { open(.activity, nil) }
             }
-            ForEach(Array(events.prefix(200).enumerated()), id: \.element.id) { index, event in
-                if index > 0 { RowDivider() }
-                Button { open(event) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        SeverityDot(severity: event.severity, seen: event.seen)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(event.title).fontWeight(event.seen ? .regular : .semibold).lineLimit(1)
-                            Text(event.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Text((event.count > 1 ? "\(event.count)× · " : "") + ago(event.lastDate ?? event.date))
-                            .font(.caption).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .contentShape(Rectangle())
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(WatchDetector.allCases) { d in
+                    Button { open(.checks, d) } label: { chip(d) }
+                        .buttonStyle(.plain)
+                        .help(d.explanation)
                 }
-                .buttonStyle(.plain)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func link(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .foregroundStyle(Theme.accent)
+            .fixedSize()
+    }
+
+    private func chip(_ d: WatchDetector) -> some View {
+        let on = snapshot.settings.isOn(d)
+        let alerting = snapshot.events.contains { $0.detector == d && $0.severity == .alert && !$0.seen }
+        let blind = on && d == .passwordPrompts && !snapshot.canInspectWindows
+        let color: Color = !on ? Theme.faint : alerting ? Theme.warning : blind ? .orange : Theme.ok
+        return HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(on ? d.title : "\(d.title) · off").lineLimit(1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(alerting ? AnyShapeStyle(Theme.warning) : on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Theme.well, in: Capsule())
+        .overlay { Capsule().strokeBorder(alerting ? Theme.warning.opacity(0.45) : Theme.stroke, lineWidth: 0.75) }
+        .contentShape(Capsule())
     }
 }
 
-struct WatchEventDetail: View {
-    let event: WatchEvent
+// MARK: Log
+
+enum WatchLogFilter: String, CaseIterable { case all = "All", alerts = "Alerts", info = "Info" }
+
+/// Every recorded event, by when it last happened, newest first.
+struct WatchLog: View {
+    let events: [WatchEvent]
+    @Binding var filter: WatchLogFilter
+    @Binding var search: String
+    @Binding var expanded: UUID?
+    let unseen: Int
     let toast: (String) -> Void
-    let back: () -> Void
-    @State private var confirmStop = false
+
+    /// A repeat moves an event's last time but not its place in the file, so the list sorts by it.
+    private var sorted: [WatchEvent] { events.sorted { ($0.lastDate ?? $0.date) > ($1.lastDate ?? $1.date) } }
+
+    private var shown: [WatchEvent] {
+        sorted.filter { Self.passes($0, filter) && Self.matches($0, search) }
+    }
+
+    static func passes(_ e: WatchEvent, _ filter: WatchLogFilter) -> Bool {
+        switch filter {
+        case .all: true
+        case .alerts: e.severity == .alert
+        case .info: e.severity == .info
+        }
+    }
+
+    static func matches(_ e: WatchEvent, _ search: String) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        let fields = [e.title, e.detail, e.detector.title, e.process?.path ?? "", e.process?.chainText ?? "", e.file ?? ""]
+        return fields.contains { $0.localizedCaseInsensitiveContains(q) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Button(action: back) { Label("All alerts", systemImage: "chevron.left") }
-                .buttonStyle(.borderless)
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                SeverityDot(severity: event.severity, seen: false)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(event.title).font(.title2.weight(.semibold))
-                    Text(event.detail).foregroundStyle(.secondary).textSelection(.enabled)
-                }
+        VStack(spacing: 0) {
+            bar
+            Rectangle().fill(Theme.stroke).frame(height: 0.5)
+            let rows = Array(shown.prefix(200))
+            if rows.isEmpty {
+                Text("Nothing matches.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
             }
-            FormSection("When") {
-                FormRow("First seen") { Text(event.date.formatted(date: .abbreviated, time: .standard)) }
-                if event.count > 1 {
-                    RowDivider()
-                    FormRow("Seen") { Text("\(event.count) times, last \(ago(event.lastDate ?? event.date))") }
-                }
-                RowDivider()
-                FormRow("Check") { Text(event.detector.title).foregroundStyle(.secondary) }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
+                if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 0.5) }
+                WatchLogRow(event: event, open: expanded == event.id, toast: toast) { toggle(event) }
             }
-            if let p = event.process {
-                FormSection("Program", footer: "Started by lists the programs above it, nearest first.") {
-                    FormRow("Name") { Text(verbatim: "\(p.name) (pid \(p.pid))") }
-                    RowDivider()
-                    FormRow("Path") { Text(p.path).font(.body.monospaced()).textSelection(.enabled).lineLimit(2) }
-                    RowDivider()
-                    FormRow("Signed by") { Text(p.signer) }
-                    RowDivider()
-                    FormRow("Started by") { Text(p.chainText).textSelection(.enabled) }
-                    if p.arguments.count > 1 {
-                        RowDivider()
-                        FormRow("Command", alignment: .firstTextBaseline) {
-                            Text(p.arguments.joined(separator: " ")).font(.callout.monospaced()).textSelection(.enabled).lineLimit(6)
-                        }
-                    }
-                }
-            }
-            if let file = event.file {
-                FormSection("File") {
-                    FormRow("Path") { Text(file).font(.body.monospaced()).textSelection(.enabled).lineLimit(2) }
-                }
-            }
-            HStack(spacing: 10) {
-                if event.suggestedRule != nil {
-                    Button("That was me") {
-                        WatchCenter.shared.watcher?.allow(event)
-                        toast("Allowed. Keyling won't warn about this again.")
-                        back()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .help("Adds a precise exception to the allowlist")
-                }
-                if event.process != nil {
-                    Button("Stop it…", role: .destructive) { confirmStop = true }
-                }
-                if let path = event.file ?? event.process?.path, FileManager.default.fileExists(atPath: path) {
-                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                }
-                Spacer()
-            }
-            .controlSize(.large)
         }
+        .card()
+        .animation(.easeInOut(duration: 0.18), value: expanded)
+    }
+
+    private var bar: some View {
+        HStack(spacing: 10) {
+            PillPicker(options: WatchLogFilter.allCases, selection: $filter) { f in
+                HStack(spacing: 4) {
+                    Text(f.rawValue)
+                    Text("\(events.filter { Self.passes($0, f) }.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search the log", text: $search)
+                    .textFieldStyle(.plain)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .frame(minWidth: 120, maxWidth: .infinity)
+            .background(Theme.field, in: .rect(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke, lineWidth: 0.75) }
+            if unseen > 0 {
+                Button("Mark all seen") { WatchCenter.shared.markAllSeen() }
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func toggle(_ event: WatchEvent) {
+        expanded = expanded == event.id ? nil : event.id
+        if expanded == event.id, !event.seen { WatchCenter.shared.watcher?.markSeen(event.id) }
+    }
+}
+
+/// One event: a line that opens to the facts Watch recorded and the actions it allows.
+struct WatchLogRow: View {
+    let event: WatchEvent
+    let open: Bool
+    let toast: (String) -> Void
+    let onToggle: () -> Void
+    @State private var confirmStop = false
+
+    /// The program or file the event is about, for the column beside the title.
+    private var subject: String? {
+        if let p = event.process { return p.name }
+        return event.file.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    private var when: String {
+        (event.count > 1 ? "\(event.count)× · " : "") + ago(event.lastDate ?? event.date)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) { line }
+                .buttonStyle(.plain)
+            if open { details.transition(.opacity) }
+        }
+        .background(open ? Theme.hover.opacity(0.5) : .clear)
         .confirmationDialog("Stop \(event.process?.name ?? "it")?", isPresented: $confirmStop) {
             Button("Stop \(event.process?.name ?? "it")", role: .destructive) {
                 guard let p = event.process else { return }
@@ -213,7 +331,133 @@ struct WatchEventDetail: View {
             Text(verbatim: "Keyling ends this program right away (pid \(event.process?.pid ?? 0)). Unsaved work in it is lost.")
         }
     }
+
+    private var line: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Circle()
+                .fill(event.severity == .alert ? Theme.warning : Theme.faint)
+                .opacity(event.severity == .alert && event.seen ? 0.45 : 1)
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.title)
+                    .fontWeight(event.seen ? .regular : .semibold)
+                    .lineLimit(1)
+                Text(event.detail)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(open ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: open)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let subject {
+                Text(subject)
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Theme.well, in: .rect(cornerRadius: 6))
+                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.stroke, lineWidth: 0.75) }
+                    .frame(maxWidth: 150, alignment: .trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(when)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(open ? 90 : 0))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 7) {
+                fact("What Keyling does", event.response)
+                fact("Check", event.detector.title)
+                fact("First seen", event.date.formatted(date: .abbreviated, time: .standard))
+                if event.count > 1 {
+                    fact("Seen", "\(event.count) times, last \(ago(event.lastDate ?? event.date))")
+                }
+                if let p = event.process {
+                    fact("Program", "\(p.name) (pid \(p.pid))")
+                    fact("Path", p.path, mono: true)
+                    fact("Signed by", p.signer)
+                    fact("Started by", p.chainText)
+                    if p.arguments.count > 1 {
+                        fact("Command", p.arguments.joined(separator: " "), mono: true, lines: 6)
+                    }
+                }
+                if let file = event.file { fact("File", file, mono: true) }
+            }
+            .font(.callout)
+            actions
+        }
+        .padding(.leading, 36)
+        .padding(.trailing, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fact(_ label: String, _ value: String, mono: Bool = false, lines: Int = 3) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).frame(width: Theme.labelWidth + 16, alignment: .leading)
+            Text(value)
+                .font(mono ? .callout.monospaced() : .callout)
+                .lineLimit(lines)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        let reveal = (event.file ?? event.process?.path).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+        if event.suggestedRule != nil || event.process != nil || reveal != nil {
+            HStack(spacing: 8) {
+                if event.suggestedRule != nil {
+                    Button("That was me") {
+                        WatchCenter.shared.watcher?.allow(event)
+                        toast("Allowed. Keyling won't warn about this again.")
+                    }
+                    .buttonStyle(.accent)
+                    .help("Adds a precise exception to the allowlist")
+                }
+                if event.process != nil {
+                    Button("Stop it…", role: .destructive) { confirmStop = true }
+                }
+                if let reveal {
+                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
+                }
+            }
+        }
+    }
 }
+
+extension WatchEvent {
+    /// What Keyling does with an event like this. Not recorded per event: it follows from the rank
+    /// and the check, as `Watcher.record`, `banner(for:snoozed:)` and `readUnlockNotices` do.
+    var response: String {
+        let repeats = count > 1 ? " Repeats only add to the count." : ""
+        if detector == .unlockUse {
+            return "Logged it. A fresh one makes a banner with Lock and Lock & Stop App, unless banners are paused or it came from your terminal or Claude Code." + repeats
+        }
+        switch rank {
+        case 3: return "Makes a banner, even while banners are paused. Keyling warns, it doesn't block." + repeats
+        case 2: return "Makes a banner unless banners are paused. Keyling warns, it doesn't block." + repeats
+        default: return "Logged it. Info never makes a banner." + repeats
+        }
+    }
+}
+
 
 // MARK: Activity
 
@@ -280,6 +524,8 @@ struct ActivityList: View {
 struct WatchingList: View {
     @EnvironmentObject private var store: Store
     let snapshot: Watcher.Snapshot
+    /// The check a chip in the strip opened: scrolled to and marked.
+    var focus: WatchDetector?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -300,6 +546,8 @@ struct WatchingList: View {
                             .toggleStyle(.switch).labelsHidden()
                     }
                     .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(focus == d ? Theme.accent.opacity(0.1) : .clear)
+                    .id(d)
                 }
                 if !snapshot.canInspectWindows {
                     RowNote(text: "Fake password windows need the Accessibility permission (System Settings › Privacy & Security › Accessibility).",

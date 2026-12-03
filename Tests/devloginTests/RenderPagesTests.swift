@@ -54,10 +54,10 @@ final class RenderPagesTests: XCTestCase {
             try render(view, store: store, name: name, tall: tall, dir: dir)
         }
         guard only == nil else { return }
-        for tab in SecurityView.Tab.allCases {
-            try render(Self.security(tab: tab), store: store, name: "security-\(Self.slug(tab.rawValue))", tall: true, dir: dir)
+        for page in SecurityView.Page.allCases {
+            try render(Self.security(page: page), store: store, name: "security-\(page.rawValue)", tall: true, dir: dir)
         }
-        try render(Self.security(tab: .alerts, selected: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
+        try render(Self.security(page: .log, expanded: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
         // A finished, signed and checked build (the shared model above shows the idle page).
         try render(Self.tool(ReleaseFixtures.finished()), store: store, name: "tool-android-release-signed", tall: true, dir: dir)
         // A narrow pane: the hero stacks its Lock button.
@@ -70,9 +70,9 @@ final class RenderPagesTests: XCTestCase {
         try render(AnyView(heroPage), store: store, name: "hero-narrow", tall: false, dir: dir, sizes: [("460", CGSize(width: 460, height: 400))])
     }
 
-    /// The Security page in the window's shell, opened on a tab (ContentView can only open its first).
-    private static func security(tab: SecurityView.Tab, selected: UUID? = nil) -> AnyView {
-        shell(list: false) { SecurityView(toast: { _ in }, tab: tab, selected: selected) }
+    /// The Security page in the window's shell, opened on a page (ContentView can only open the log).
+    private static func security(page: SecurityView.Page, expanded: UUID? = nil) -> AnyView {
+        shell(list: false) { SecurityView(toast: { _ in }, page: page, expanded: expanded) }
     }
 
     /// A tool page in the window's shell, on a model of its own.
@@ -81,7 +81,7 @@ final class RenderPagesTests: XCTestCase {
     }
 
     /// Stand-ins for the rail, the vault strip and the list column, so a page gets the width it has in the app.
-    private static func shell(list: Bool, @ViewBuilder page: () -> some View) -> AnyView {
+    static func shell(list: Bool, @ViewBuilder page: () -> some View) -> AnyView {
         AnyView(HStack(spacing: 0) {
             Theme.sidebar.frame(width: Rail.width)
             VStack(spacing: 0) {
@@ -94,8 +94,6 @@ final class RenderPagesTests: XCTestCase {
         }
         .ignoresSafeArea(.container, edges: .top))
     }
-
-    private static func slug(_ s: String) -> String { slugify(s) }
 
     private func render(_ view: AnyView, store: Store, name: String, tall: Bool, dir: URL,
                         sizes fixed: [(String, CGSize)]? = nil) throws {
