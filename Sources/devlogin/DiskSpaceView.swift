@@ -12,7 +12,7 @@ struct DiskSpaceSection: Identifiable, Equatable {
     var group: DiskSpace.Group
     var rows: [DiskSpaceRowData]
     var total: Int64
-    /// What "Remove all green" in this section takes; only for build folders and caches.
+    /// What "Remove all green" in this section takes: green build folders and caches, finished worktrees.
     var bulk: [DiskSpace.Item]
     var id: String { group.rawValue }
 }
@@ -38,7 +38,8 @@ struct DiskSpaceSnapshot: Equatable {
                 DiskSpaceRowData(item: item, size: item.unreadable ? "≥ " + DeleteGuard.size(item.bytes ?? 0) : DeleteGuard.size(item.bytes ?? 0),
                                  note: Self.note(item, formatter: formatter, now: now))
             }
-            let bulk = Self.bulkGroups.contains(group) ? members.filter { $0.verdict == .safe && $0.removal != .none } : []
+            let bulk = group == .worktrees ? DiskSpace.finished(members)
+                : Self.bulkGroups.contains(group) ? members.filter { $0.verdict == .safe && $0.removal != .none } : []
             return DiskSpaceSection(group: group, rows: rows, total: members.reduce(0) { $0 + ($1.bytes ?? 0) }, bulk: bulk)
         }
         total = shown.reduce(0) { $0 + ($1.bytes ?? 0) }
@@ -52,6 +53,7 @@ struct DiskSpaceSnapshot: Equatable {
             switch item.group {
             case .worktrees: parts.append("Last git activity " + formatter.localizedString(for: used, relativeTo: now))
             case .claudeTemp: parts.append("Last written " + formatter.localizedString(for: used, relativeTo: now))
+            case .simulators: parts.append("Last used " + formatter.localizedString(for: used, relativeTo: now))
             default: break
             }
         }
@@ -102,7 +104,7 @@ final class DiskSpaceModel: ObservableObject {
                     guard let next = pending.next() else { return }
                     group.addTask {
                         var item = next
-                        DiskSpace.apply(DiskSpace.measure(item.path), to: &item)
+                        if let measured = DiskSpace.measure(item) { DiskSpace.apply(measured, to: &item) }
                         return item
                     }
                 }
@@ -137,7 +139,8 @@ final class DiskSpaceModel: ObservableObject {
         for checkout in repos + keptWorktrees {
             found += DiskSpace.buildFolders(in: checkout, home: home, processes: processes)
         }
-        return found + DiskSpace.cacheItems(home: home) + DiskSpace.claudeTempItems(processes: processes) + DiskSpace.keptItems(home: home)
+        return found + DiskSpace.cacheItems(home: home) + DiskSpace.claudeTempItems(processes: processes)
+            + DiskSpace.simulatorGroupItems(home: home) + DiskSpace.keptItems(home: home)
     }
 
     private func setFree(_ value: (free: Int64, total: Int64)?) { free = value }
@@ -264,13 +267,21 @@ struct DiskSpaceView: View {
                     DiskSpaceRow(row: row, first: row.id == section.rows.first?.id, removing: model.removing) { confirming = [row.item] }
                 }
             }
-            if section.bulk.count > 1 && !model.scanning {
-                Button("Remove all green \(section.group == .caches ? "caches" : "build folders") (\(DeleteGuard.size(section.bulk.reduce(0) { $0 + ($1.bytes ?? 0) })))…") {
+            if section.bulk.count > (section.group == .worktrees ? 0 : 1) && !model.scanning {
+                Button("\(bulkLabel(section)) (\(DeleteGuard.size(section.bulk.reduce(0) { $0 + ($1.bytes ?? 0) })))…") {
                     confirming = section.bulk
                 }
                 .controlSize(.small)
                 .disabled(model.removing)
             }
+        }
+    }
+
+    private func bulkLabel(_ section: DiskSpaceSection) -> String {
+        switch section.group {
+        case .worktrees: "Remove \(section.bulk.count) finished worktree\(section.bulk.count == 1 ? "" : "s")"
+        case .caches: "Remove all green caches"
+        default: "Remove all green build folders"
         }
     }
 
@@ -280,6 +291,7 @@ struct DiskSpaceView: View {
         case .buildOutput: "hammer"
         case .caches: "archivebox"
         case .claudeTemp: "sparkles"
+        case .simulators: "iphone"
         case .kept: "lock"
         }
     }
@@ -295,13 +307,15 @@ struct DiskSpaceView: View {
     private var confirmMessage: String {
         guard let chosen = confirming else { return "" }
         let deleted = chosen.filter { $0.removal == .delete }.count
-        let trashed = chosen.count - deleted
+        let simulators = chosen.filter { $0.removal.isSimctl }.count
+        let trashed = chosen.count - deleted - simulators
         var lines = chosen.prefix(8).map { "• \($0.title), \($0.place)" }
         if chosen.count > 8 { lines.append("• and \(chosen.count - 8) more") }
         lines.append("")
-        if deleted > 0 { lines.append("Build folders and caches are deleted. Tools bring them back.") }
+        if deleted > 0 { lines.append("Build folders, caches and debug files are deleted. Tools make them again when needed.") }
+        if simulators > 0 { lines.append("Simulators and runtimes are deleted with simctl. Their apps and data go with them.") }
         if trashed > 0 { lines.append("Worktrees and Claude temp folders go to the Trash, so you can still get them back. Branches and commits stay in git.") }
-        if chosen.contains(where: { $0.verdict == .check }) { lines.append("Some of these hold files that are not in git. Read their notes first.") }
+        if chosen.contains(where: { $0.verdict == .check && [.worktrees, .claudeTemp].contains($0.group) }) { lines.append("Some of these hold files that are not in git. Read their notes first.") }
         lines.append("Touch ID comes next.")
         return lines.joined(separator: "\n")
     }
@@ -338,7 +352,7 @@ struct DiskSpaceRow: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     Text(row.size).font(.callout.monospacedDigit()).fontWeight(.semibold)
                     if item.removal != .none && item.verdict != .keep {
-                        Button(item.removal == .delete ? "Delete…" : "Move to Trash…", action: remove)
+                        Button(item.removal.deletes ? "Delete…" : "Move to Trash…", action: remove)
                             .controlSize(.small)
                             .disabled(removing)
                     }
@@ -365,5 +379,47 @@ struct DiskSpaceRow: View {
         case .keep: Theme.warning
         case .info: .secondary
         }
+    }
+}
+
+/// Once a week at most, while the app runs: a reminder that finished worktrees take space.
+/// Only a notification; removing still happens on the page, with Touch ID.
+enum DiskSpaceNudge {
+    struct State: Codable, Equatable {
+        var lastNudge: Date?
+    }
+
+    static let fileName = "disk-space-nudge.json"
+    static let every: TimeInterval = 7 * 24 * 3600
+    private static var timer: DispatchSourceTimer?
+
+    static func isDue(_ state: State, now: Date) -> Bool {
+        guard let last = state.lastNudge else { return true }
+        return now.timeIntervalSince(last) >= every
+    }
+
+    static func message(count: Int, bytes: Int64) -> String {
+        "\(count) finished worktree\(count == 1 ? " uses" : "s use") \(DeleteGuard.size(bytes)). Review them in Disk space."
+    }
+
+    static func start() {
+        guard timer == nil else { return }
+        let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        source.schedule(deadline: .now() + 600, repeating: 6 * 3600)
+        source.setEventHandler { check() }
+        source.resume()
+        timer = source
+    }
+
+    /// The date is read before scanning, so the git reads run at most once a week once it nudged.
+    static func check(path: String = Support.path(fileName), now: Date = Date(),
+                      find: () -> [DiskSpace.Item] = { DiskSpace.finishedWorktrees(home: DeleteGuard.canonical(Home.path)) },
+                      post: (String, String) -> Void = { AgentNotify.post($0, body: $1) }) {
+        let state = WatchFiles.load(State.self, from: path) ?? State()
+        guard isDue(state, now: now) else { return }
+        let finished = find()
+        guard !finished.isEmpty else { return }
+        post("Keyling", message(count: finished.count, bytes: finished.reduce(0) { $0 + ($1.bytes ?? 0) }))
+        WatchFiles.save(State(lastNudge: now), to: path)
     }
 }

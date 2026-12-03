@@ -376,8 +376,24 @@ deleted ~/workspace, so removing is Jan's alone:
   process (libproc); "check" when it has uncommitted, new, or ignored files that aren't build
   output (plan docs in `.git/info/exclude`); otherwise safe. Removing deletes its build
   folders, moves the rest to the Trash and prunes; the branch and commits stay.
-- **Deleted for good** only build folders and caches. Everything that can hold work goes to the
-  Trash. Android emulators, the SDK, Xcode archives, toolchains and the Trash are shown only.
+- **Finished worktrees** are safe ones whose branch was pushed and is merged as of the last
+  fetch: upstream `[gone]` (squash merges) or the tip is in origin's main branch. An unpushed
+  branch never counts, since a new one is also "in" main. "Remove N finished worktrees" takes
+  them with one Touch ID through the same path and gate. At most once a week, the running app
+  posts a notification when some exist (last date in `disk-space-nudge.json`); it never removes.
+- **Simulators** are removed only by `/usr/bin/xcrun simctl delete <udid>` or
+  `simctl runtime delete <id>`, with a fixed argv and the id checked against an uppercase-UUID
+  regex; a device's row must be exactly `CoreSimulator/Devices/<udid>`. Right before removing,
+  simctl is asked again: the device must still be shut down, the runtime deletable and used by no
+  device. Booted devices and runtimes in use are kept; one used in the last 14 days needs a look.
+- **Xcode device support**: entries one level below `iOS DeviceSupport` are deleted, except the
+  newest per major iOS version (recomputed at the click) and names whose version can't be read.
+- **Android**: an AVD is never removed (Jan's only Android device), only its `snapshots` folder
+  (`~/.android/avd/<name>.avd/snapshots`), and not while the emulator runs: a live qemu process,
+  or a `*.lock` holding the pid of a live emulator (stale locks stay after a crash).
+- **Deleted for good** only build folders, caches, simulators, device support and AVD snapshots.
+  Everything that can hold work goes to the Trash. AVDs, the SDK, Xcode archives, toolchains and
+  the Trash are shown only.
 - **git runs hardened** (`SafeGit`): reads in the no-write sandbox with fsmonitor, hooks and the
   untracked cache off; prune with those off. Sizes never follow links.
 

@@ -59,7 +59,8 @@ final class DiskSpaceTests: XCTestCase {
     /// made `rm -rf` take ~/workspace.
     func testGateRefusesTheTopLevelPaths() {
         for path in ["", "/", home!, home + "/workspace", home + "/Library", main!, home + "/workspace/"] {
-            for removal in [DiskSpace.Removal.delete, .trash, .worktree(main: main, admin: main + "/.git/worktrees/x")] {
+            for removal in [DiskSpace.Removal.delete, .trash, .worktree(main: main, admin: main + "/.git/worktrees/x"),
+                            .simulator(udid: "2C112FFC-FEB7-4805-BD0C-774D986482E6")] {
                 let item = DiskSpace.Item(group: .caches, title: "x", place: "", path: path, verdict: .safe, reasons: [], removal: removal)
                 XCTAssertNotNil(DiskSpace.mayRemove(item, home: home, mainRepos: [main]), "\(path) \(removal)")
             }

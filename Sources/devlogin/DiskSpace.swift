@@ -12,7 +12,7 @@ enum DiskSpace {
     }
 
     enum Group: String, CaseIterable {
-        case worktrees, buildOutput, caches, claudeTemp, kept
+        case worktrees, buildOutput, caches, claudeTemp, simulators, kept
 
         var title: String {
             switch self {
@@ -20,6 +20,7 @@ enum DiskSpace {
             case .buildOutput: "Build folders in projects"
             case .caches: "Developer caches"
             case .claudeTemp: "Claude's temp folders"
+            case .simulators: "Simulators and emulators"
             case .kept: "Big, but kept on purpose"
             }
         }
@@ -30,6 +31,7 @@ enum DiskSpace {
             case .buildOutput: "Only folders git ignores. npm ci, cargo build or the next build brings them back."
             case .caches: "Downloads and build caches. Tools fill them again when needed."
             case .claudeTemp: "Scratch files from Claude sessions. They go to the Trash, since they have held lost work before."
+            case .simulators: "Simulators and runtimes are removed by Xcode's own tool (simctl), never by deleting their folders. Android emulators stay; only their quick-boot snapshots can go."
             case .kept: "Shown so you know where the space is. Keyling doesn't remove these."
             }
         }
@@ -42,7 +44,19 @@ enum DiskSpace {
         case trash
         /// Build folders deleted, the rest to the Trash, then `git worktree prune` in the main checkout.
         case worktree(main: String, admin: String)
+        /// `xcrun simctl delete <udid>`
+        case simulator(udid: String)
+        /// `xcrun simctl runtime delete <id>`
+        case runtime(id: String)
         case none
+
+        /// Gone for good rather than to the Trash.
+        var deletes: Bool {
+            switch self {
+            case .delete, .simulator, .runtime: true
+            case .trash, .worktree, .none: false
+            }
+        }
     }
 
     struct Item: Identifiable, Equatable {
@@ -60,6 +74,10 @@ enum DiskSpace {
         var lastUsed: Date?
         /// Some of it could not be read (macOS privacy), so the size is too low.
         var unreadable = false
+        /// A worktree whose branch is merged, as of the last fetch.
+        var merged = false
+        /// Subfolders listed as rows of their own, left out of this one's size.
+        var without: [String] = []
     }
 
     // MARK: Places
@@ -76,7 +94,6 @@ enum DiskSpace {
 
     static let caches = [
         Cache(relative: "Library/Developer/Xcode/DerivedData", title: "Xcode build data", reason: "Xcode rebuilds it on the next build."),
-        Cache(relative: "Library/Developer/Xcode/iOS DeviceSupport", title: "iPhone debug symbols", reason: "Xcode copies them again from a connected iPhone."),
         Cache(relative: "Library/Developer/CoreSimulator/Caches", title: "Simulator caches", reason: "The Simulator fills them again."),
         Cache(relative: ".npm/_cacache", title: "npm download cache", reason: "npm downloads packages again when needed."),
         Cache(relative: ".cargo/registry", title: "Rust package downloads", reason: "cargo downloads crates again when needed."),
@@ -107,7 +124,7 @@ enum DiskSpace {
         let bytes = item.bytes ?? 0
         switch item.group {
         case .caches: return bytes < minimumCacheBytes
-        case .buildOutput, .claudeTemp: return bytes < minimumBytes
+        case .buildOutput, .claudeTemp, .simulators: return bytes < minimumBytes
         case .worktrees, .kept: return false
         }
     }
@@ -118,6 +135,16 @@ enum DiskSpace {
     /// removal is for, so a wrong scan, an empty path or a planted link can't reach real work.
     static func mayRemove(_ item: Item, home: String, mainRepos: [String]) -> String? {
         let path = item.path
+        switch item.removal {
+        case .simulator(let udid):
+            guard Simctl.isID(udid) else { return "its simulator id is not valid" }
+            guard path == simulatorDevices(home) + "/" + udid else { return "it is not a simulator's folder" }
+            return nil
+        case .runtime(let id):
+            return Simctl.isID(id) ? nil : "its runtime id is not valid"
+        default:
+            break
+        }
         guard !path.isEmpty, path.hasPrefix("/") else { return "the path is empty" }
         guard canonical(path) == path else { return "the path goes through a link" }
         var st = stat()
@@ -135,8 +162,10 @@ enum DiskSpace {
         case .delete:
             let name = (path as NSString).lastPathComponent
             if ShellSandbox.rebuildableNames.contains(name) { return nil }
-            if isUnderCache(path, home: home) { return nil }
+            if isUnderCache(path, home: home) || isSimulatorFolder(path, home: home) { return nil }
             return "it is not a build or cache folder"
+        case .simulator, .runtime:
+            return nil
         case .trash:
             guard isClaudeTemp(path) else { return "it is not a Claude temp folder" }
             return nil
@@ -244,6 +273,14 @@ enum DiskSpace {
     }
 
     static func size(_ path: String) -> Int64 { measure(path).bytes }
+
+    /// nil when the size is already known (a runtime's, from simctl).
+    static func measure(_ item: Item) -> Measure? {
+        guard item.bytes == nil else { return nil }
+        var m = measure(item.path)
+        m.bytes = max(0, item.without.reduce(m.bytes) { $0 - measure($1).bytes })
+        return m
+    }
 
     /// Fills in what only the measuring walk knows: size, and for Claude's temp folders, how recently they were written.
     static func apply(_ m: Measure, to item: inout Item, now: Date = Date()) {
@@ -437,29 +474,69 @@ enum DiskSpace {
             item.verdict = max(item.verdict, .check)
             item.reasons.append("git couldn't read its status.")
         }
-        item.reasons += branchFacts(record.path)
+        let branch = branchFacts(record.path)
+        item.reasons += branch.facts
         if item.verdict == .safe {
             item.reasons.insert("Nothing in it is missing from git.", at: 0)
+            item.merged = branch.merged
         }
         return item
     }
 
-    /// Reassurance only; never changes the verdict, since removing a worktree keeps the branch.
-    static func branchFacts(_ checkout: String) -> [String] {
+    /// Reassurance, and whether the branch is merged; never changes the verdict, since removing a
+    /// worktree keeps the branch.
+    static func branchFacts(_ checkout: String) -> (facts: [String], merged: Bool) {
         guard let branch = SafeGit.output(SafeGit.tool, checkout, ["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
-            return ["Not on a branch (detached)."]
+            return (["Not on a branch (detached)."], false)
         }
         var facts: [String] = []
-        let track = SafeGit.output(SafeGit.tool, checkout, ["for-each-ref", "--format=%(upstream:track)", "refs/heads/" + branch]) ?? ""
-        if track.contains("gone") { facts.append("Branch “\(branch)” was deleted on GitHub, usually after its PR was merged.") }
-        if let base = SafeGit.output(SafeGit.tool, checkout, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]),
-           SafeGit.run(SafeGit.tool, checkout, ["merge-base", "--is-ancestor", "HEAD", base])?.status == 0 {
-            facts.append("Branch “\(branch)” is merged into \(base.replacingOccurrences(of: "origin/", with: "")).")
+        let tracking = SafeGit.output(SafeGit.tool, checkout, ["for-each-ref", "--format=%(upstream) %(upstream:track)", "refs/heads/" + branch]) ?? ""
+        let upstream = String(tracking.prefix { $0 != " " })
+        let gone = tracking.contains("[gone]")
+        if gone { facts.append("Branch “\(branch)” was deleted on GitHub, usually after its PR was merged (as of the last fetch).") }
+        var inMain = false
+        if let base = mainBranchRef(checkout), SafeGit.run(SafeGit.tool, checkout, ["merge-base", "--is-ancestor", "HEAD", base])?.status == 0 {
+            inMain = true
+            facts.append("Branch “\(branch)” is merged into \(base.replacingOccurrences(of: "origin/", with: "")) (as of the last fetch).")
         }
         if let ahead = SafeGit.output(SafeGit.tool, checkout, ["rev-list", "--count", "HEAD", "--not", "--remotes"]), let n = Int(ahead), n > 0 {
             facts.append("\(n) commit\(n == 1 ? " is" : "s are") not on GitHub. \(n == 1 ? "It stays" : "They stay") in the repo on branch “\(branch)”.")
         }
-        return facts
+        return (facts, isMerged(upstream: upstream, gone: gone, tipInMain: inMain))
+    }
+
+    /// `git branch --merged` misses squash merges, so a branch counts as merged when GitHub deleted
+    /// it or its tip is in the main branch. Only a pushed branch counts: a new one with no commits
+    /// yet is also "in" the main branch.
+    static func isMerged(upstream: String, gone: Bool, tipInMain: Bool) -> Bool {
+        !upstream.isEmpty && (gone || tipInMain)
+    }
+
+    /// origin/HEAD is missing when the remote was added by hand rather than cloned.
+    static func mainBranchRef(_ checkout: String) -> String? {
+        if let head = SafeGit.output(SafeGit.tool, checkout, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) { return head }
+        return ["origin/main", "origin/master"].first {
+            SafeGit.run(SafeGit.tool, checkout, ["rev-parse", "--verify", "--quiet", "refs/remotes/" + $0])?.status == 0
+        }
+    }
+
+    /// Worktrees that can go in one batch: safe by every check, and the branch is merged.
+    static func finished(_ items: [Item]) -> [Item] {
+        items.filter { item in
+            guard item.group == .worktrees, item.verdict == .safe, item.merged, case .worktree = item.removal else { return false }
+            return true
+        }
+    }
+
+    static func finishedWorktrees(home: String) -> [Item] {
+        let repos = mainRepos(home: home)
+        let processes = runningProcesses()
+        let all = repos.flatMap { worktrees(of: $0).map { worktreeItem($0, home: home, mainRepos: repos, processes: processes) } }
+        return finished(all).map { item in
+            var item = item
+            item.bytes = size(item.path)
+            return item
+        }
     }
 
     /// Build folders git ignores, in a checkout (not inside node_modules and the like).
@@ -582,7 +659,8 @@ enum DiskSpace {
             let path = home + "/" + k.relative
             guard FileManager.default.fileExists(atPath: path) else { return nil }
             return Item(group: .kept, title: k.title, place: Doctor.shortPath(path, home: home), path: path,
-                        verdict: .info, reasons: [k.reason], removal: .none)
+                        verdict: .info, reasons: [k.reason], removal: .none,
+                        without: k.relative == ".android/avd" ? avdSnapshotFolders(home: home) : [])
         }
     }
 
@@ -597,7 +675,8 @@ enum DiskSpace {
     /// Runs only from the app, after Jan's click and Touch ID. Each item is checked again first.
     static func moveToTrash(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
 
-    static func remove(_ items: [Item], home: String, trash: (URL) throws -> Void = moveToTrash) -> Outcome {
+    static func remove(_ items: [Item], home: String, trash: (URL) throws -> Void = moveToTrash, simctl: Simctl = .system,
+                       avdRunning: (String) -> Bool = avdIsRunning) -> Outcome {
         var outcome = Outcome()
         let repos = mainRepos(home: home)
         let processes = runningProcesses()
@@ -607,8 +686,19 @@ enum DiskSpace {
                 outcome.problems.append("\(item.title): not removed, \(refusal).")
                 continue
             }
-            if item.removal == .delete, !isUnderCache(item.path, home: home), !isIgnoredBuildFolder(item.path) {
+            let simulatorFolder = isSimulatorFolder(item.path, home: home)
+            if item.removal == .delete, !isUnderCache(item.path, home: home), !simulatorFolder, !isIgnoredBuildFolder(item.path) {
                 outcome.problems.append("\(item.title): not removed, git doesn't ignore it.")
+                continue
+            }
+            if simulatorFolder || item.removal.isSimctl,
+               let refusal = simulatorRefusal(item, home: home, simctl: simctl, avdRunning: avdRunning) {
+                outcome.problems.append("\(item.title): not removed, \(refusal).")
+                continue
+            }
+            if item.merged, case .worktree(let main, let admin) = item.removal,
+               worktreeItem(WorktreeRecord(path: item.path, main: main, admin: admin), home: home, mainRepos: repos, processes: processes).verdict != .safe {
+                outcome.problems.append("\(item.title): not removed, it changed since the scan. Scan again.")
                 continue
             }
             if item.removal != .delete, let process = user(of: item.path, in: processes) {
@@ -628,6 +718,10 @@ enum DiskSpace {
                     }
                     try trash(URL(fileURLWithPath: item.path))
                     _ = SafeGit.run(SafeGit.tool, main, ["worktree", "prune"], writes: true)
+                case .simulator(let udid):
+                    try simctl.deleteDevice(udid)
+                case .runtime(let id):
+                    try simctl.deleteRuntime(id)
                 case .none:
                     continue
                 }

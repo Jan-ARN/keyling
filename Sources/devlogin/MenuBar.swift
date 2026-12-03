@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = MenuBarLock()
         WatchCenter.shared.start()
+        DiskSpaceNudge.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let closing = note.object as? NSWindow
             DispatchQueue.main.async { AppDelegate.dockIconFollowsWindows(closing: closing) }
