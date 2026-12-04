@@ -118,7 +118,8 @@ enum ShellSandbox {
     /// Outside home: programs Jan's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
-    static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json"]
+    static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json",
+                                        SecretReads.exceptionsName]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
@@ -184,6 +185,8 @@ enum ShellSandbox {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
+        // Renaming the folder away, editing a copy and renaming it back would forge its files.
+        lines.append("(deny file-write-unlink (literal \(q(support))))")
         lines.append("(deny file-read* (subpath \(q(support + "/delete-passes"))))")
         lines += escapeDenials
         return lines.joined(separator: "\n")
