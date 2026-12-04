@@ -27,10 +27,12 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     @discardableResult
-    private func run(_ command: String, allowed: [String] = [], git: ShellSandbox.GitAllowance? = nil) -> Int32 {
+    private func run(_ command: String, allowed: [String] = [], git: ShellSandbox.GitAllowance? = nil,
+                     secretReadExceptions: [String]? = nil, hook: Bool = false) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, git: git),
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, git: git,
+                                                  secretReadExceptions: secretReadExceptions, hook: hook),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
@@ -81,6 +83,33 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
         XCTAssertNotEqual(run("/bin/launchctl list"), 0)
         XCTAssertNotEqual(run("mkdir -p '\(support!)/delete-passes' && ls '\(support!)/delete-passes'"), 0)
+    }
+
+    func testSecretFilesAreUnreadableExceptAllowedOnes() throws {
+        let fm = FileManager.default
+        for dir in ["/.ssh", "/.config/gh", "/workspace/wt"] { try fm.createDirectory(atPath: home + dir, withIntermediateDirectories: true) }
+        for file in ["/.ssh/id_test", "/.ssh/id_test.pub", "/.ssh/config", "/.npmrc", "/.config/gh/hosts.yml",
+                     "/workspace/app/.env", "/workspace/app/.env.example", "/workspace/app/.env.development"] {
+            fm.createFile(atPath: home + file, contents: Data("x".utf8))
+        }
+        try fm.createSymbolicLink(atPath: home + "/workspace/wt/.env.development", withDestinationPath: home + "/workspace/app/.env.development")
+        let exception = try SecretReads.exceptionPath(home + "/workspace/wt/.env.development", home: home, support: support)
+        let read = { (path: String) in self.run("cat \(self.home!)/\(path)", secretReadExceptions: [exception]) }
+        for path in [".ssh/id_test", ".SSH/ID_TEST", ".config/gh/hosts.yml", "workspace/app/.env"] {
+            XCTAssertNotEqual(read(path), 0, path)
+        }
+        XCTAssertNotEqual(run("ln \(home!)/.ssh/id_test \(home!)/workspace/k && cat \(home!)/workspace/k", secretReadExceptions: []), 0)
+        for path in [".ssh/id_test.pub", ".ssh/config", ".npmrc", "workspace/app/.env.example", "workspace/wt/.env.development",
+                     "workspace/app/.env.development"] {
+            XCTAssertEqual(read(path), 0, path)
+        }
+        XCTAssertEqual(run("test -e \(home!)/.ssh/id_test", secretReadExceptions: []), 0, "existence checks still work")
+        try fm.createDirectory(atPath: home + "/.claude-mem", withIntermediateDirectories: true)
+        fm.createFile(atPath: home + "/.claude-mem/settings.json", contents: Data("x".utf8))
+        XCTAssertEqual(run("cat \(home!)/.claude-mem/settings.json", secretReadExceptions: [], hook: true), 0, "claude-mem's hooks")
+        XCTAssertNotEqual(run("cat \(home!)/.claude-mem/settings.json", secretReadExceptions: []), 0)
+        XCTAssertNotEqual(run("cat \(home!)/.ssh/id_test", secretReadExceptions: [], hook: true), 0)
+        XCTAssertNotEqual(run("mv '\(support!)' \(home!)/moved"), 0)
     }
 
     func testPassIsBoundToTheExactCommandAndUsedOnce() throws {

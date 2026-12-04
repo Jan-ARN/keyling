@@ -181,7 +181,8 @@ enum DeleteGuard {
         (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl")
             (literal "/usr/bin/sudo") (literal "/sbin/shutdown") (literal "/sbin/reboot") (literal "/usr/sbin/diskutil"))
         (deny mach-lookup (global-name-regex #"^com\\.apple\\.CoreSimulator"))
-        """ + "\n" + ShellSandbox.escapeDenials.joined(separator: "\n")
+        """ + "\n" + (ShellSandbox.escapeDenials + SecretReads.profileLines(home: Home.path, exceptions: SecretReads.load().map(\.path)))
+            .joined(separator: "\n")
     }
 
     static func shellArguments(shell: String, command: String) -> [String] {

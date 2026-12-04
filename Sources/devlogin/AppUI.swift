@@ -20,7 +20,7 @@ struct KeylingApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
         Settings {
-            AppearanceSettings()
+            SettingsTabs()
                 .tint(Theme.accent)
                 .preferredColorScheme(appearance.colorScheme)
                 .id(accent)
@@ -28,7 +28,21 @@ struct KeylingApp: App {
     }
 }
 
-/// Keyling > Settings (⌘,): how the app looks.
+/// Keyling > Settings (⌘,).
+struct SettingsTabs: View {
+    @StateObject private var secretFiles = SecretExceptionsModel()
+
+    var body: some View {
+        TabView {
+            AppearanceSettings()
+                .tabItem { Label("Appearance", systemImage: "paintpalette") }
+            SecretFilesSettings(model: secretFiles)
+                .tabItem { Label("Secret files", systemImage: "lock.doc") }
+        }
+    }
+}
+
+/// How the app looks.
 struct AppearanceSettings: View {
     @AppStorage(AccentChoice.key) private var accent = AccentChoice.blue
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.dark

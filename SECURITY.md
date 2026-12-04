@@ -309,7 +309,8 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   Fails closed: a missing or bad pass gives the strict profile, a broken profile runs nothing.
 - **It also closes the ways out:** no writes to Claude Code settings (any
   `.claude/settings*.json`, hooks, plugins), Keyling's binary and app, shell rc files,
-  `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks; no `osascript`, `open`, LaunchServices,
+  `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks, Keyling's support folder itself (no
+  renaming it); no `osascript`, `open`, LaunchServices,
   Apple events, `launchctl`, `crontab`, `at`, `shortcuts`, `automator`, `sudo`, `screen`, `tmux`;
   no ssh to this Mac. The sandbox is inherited by every child process and cannot be lifted
   from inside.
@@ -358,6 +359,55 @@ deleted `~/workspace`. Two parts: the kernel blocks, the hook asks.
   program: `swift build` needs `--disable-sandbox`, Keyling's own preview tests and Xcode's
   script sandboxing fail, and `ps` is refused (`pgrep` works). Every decision is appended to
   `delete-guard.log`.
+
+## Secret files (`SecretReads.swift`, `ShellSandbox.swift`)
+
+Agents could `cat` a key or a `.env` through Bash. Now the same `keyling-shell` sandbox refuses
+to read secret files (`file-read-data`, plus hard links and clones of them). Existence checks on
+a file (`test -e`, `stat`) still work, so tools fail loudly with "Operation not permitted"
+instead of treating the file as missing; listing a denied folder fails.
+
+- **Denied**: `~/.ssh` except `config*`, `known_hosts*`, `*.pub`, `allowed_signers`,
+  `authorized_keys` and the `agent/` sockets (so git over ssh and 1Password commit signing keep
+  working); also `id_*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.ppk` in its subfolders.
+  `~/.aws`, `~/.config/gh` (Keyling's gh uses its own `GH_CONFIG_DIR` in the support folder, so
+  the gate does not need it), `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`,
+  `~/.docker/config.json`, `~/.kube/config`, `~/.gnupg/private-keys-v1.d` and `secring.gpg`,
+  `~/.config/op/config`, `~/.local/share/atuin/key`, `~/.claude-mem`, and `.env` / `.env.*`
+  anywhere under `~/workspace` except
+  `.env.example`, `.env.sample` and `.env.template`. Matching ignores case, as APFS does.
+- **Kept readable on purpose**: `~/.npmrc` (it holds `min-release-age=7`; denying it would
+  switch the npm cooldown off without a word), `~/.android/adbkey` (emulator testing).
+- **Hooks** get the same rules except `~/.claude-mem`: claude-mem's hooks and the worker they
+  start read it. A Bash call is told apart by Claude Code's `eval` wrapper; anything else counts
+  as a hook, so a change in that wrapper reopens only `~/.claude-mem`. claude-mem's MCP search
+  (outside the sandbox) reaches its contents anyway.
+- **Committed `.env` files** (such as `.env.development`) are
+  denied too. They are not secret, but `npm start`, `vite build` and git (when it must re-read
+  them) fail on them until they are added as exceptions.
+- **Exceptions.** Settings > Secret files lists what is protected and the files agents may read
+  anyway (a dev `.env` with fake data). Adding one needs Touch ID and happens only in the app:
+  there is no CLI, socket, URL or hook path. Each shows its path and when it was added, can be
+  limited to 1 hour or 1 day, and is removed without Touch ID. They live in
+  `secret-read-exceptions.json` in the support folder, which the sandbox write-protects; the
+  folder itself can't be renamed from inside, so it can't be swapped for an edited copy. The
+  stored path is the real one: the sandbox matches where a symlink leads, and a worktree's
+  `.env` is a link to the main checkout's. A broken file means no exceptions. An exception can't
+  be `/`, home or a folder above the support folder, and never opens `delete-passes`.
+- **The delete-guard preview** applies the same rules, so a command can't smuggle a secret into
+  the popup as a path.
+- **Does not stop**:
+  - Claude Code's own Read, Grep and Glob tools: they read in the Claude process, not through
+    Bash. Close those with `permissions.deny` rules in `~/.claude/settings.json`.
+  - The keychain. `~/Library/Keychains` is not denied: Security.framework reads the keychain
+    files inside the calling process, so a denial would break `security`, git's credential
+    helper and Keyling's own CLI. `security find-generic-password` asks securityd for the
+    secret and still works wherever the item's access list allows it.
+  - MCP servers, which run outside the sandbox, and `xcrun simctl spawn`.
+  - The network: a file read by an allowed tool can still be sent anywhere.
+  - Secrets committed to git: `git show HEAD:.env` reads the object store, not the file.
+  - Files outside the list, `~/.zsh_history` and atuin's history among them.
+    `~/.config/web-app/*.env` hold only domains; the token is in Keyling.
 
 ## Disk space (`DiskSpace.swift`)
 
