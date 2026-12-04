@@ -68,7 +68,7 @@ final class ClaudeReviewTests: XCTestCase {
         model.ask(about: [event], target: .event(event.id))
         XCTAssertEqual(model.target, .log)
         await fulfillment(of: [started], timeout: 2)
-        try? await Task.sleep(for: .milliseconds(150))
+        for _ in 0..<100 where model.state == .thinking { try? await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(runs, 1)
         XCTAssertEqual(model.state, .answered(.init(verdict: .fine, text: "ok")))
     }
