@@ -29,6 +29,7 @@ usage:
   keyling status
       The short form: agent, keychain, unlocked secrets, lazy unlock.
   keyling version
+      The release or commit this build came from, and where it was built. Updates run only from the app.
   keyling help [<command>]
       Every command also answers --help / -h with its own usage.
   keyling prompt-check

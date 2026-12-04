@@ -584,6 +584,46 @@ are; a policy change carries it over. Old items without it show their first lett
 (text and `--json`), `keyling secret list` and every other CLI output leave it out
 (`ItemIconTests`).
 
+## Updates (`Updater.swift`, `build.sh update`)
+
+Keyling updates itself from Jan's checkout (`~/workspace/dev-login`, or the path stamped into
+Info.plist as `KeylingSource`) when Jan publishes a release: a `vX.Y.Z` tag on GitHub, made with
+`scripts/release.sh`. The new build gets keychain access and Accessibility, so:
+
+- **Only the app UI starts an update**, and only after Touch ID. There is no CLI command, socket
+  call, URL scheme or hook that starts one; `keyling version` only prints the stamp. An agent can't
+  click the button, but its Touch ID prompt names the release or commit.
+- **Releases come from GitHub, not from the checkout.** The remote is compiled in
+  (`git@github.com:Jan-ARN/dev-login.git`), not read from `.git/config`. The check is
+  `git ls-remote` run from `/` (so the checkout's config can't redirect it), over ssh only
+  (`protocol.allow=never` except ssh, `BatchMode`, a fixed `/usr/bin/ssh`). It runs on launch and
+  every 6 h; any failure is silent and keeps the last answer. Local tags, local commits on main and
+  `refs/remotes/origin/*` never nudge, since agents can write them.
+- **The installed release is the one GitHub listed.** Before building, Keyling fetches the tag and
+  main with hooks and fsmonitor off and checks that the local tag object and its commit equal what
+  `ls-remote` returned, and that the commit is an ancestor of GitHub's main. Release notes are only
+  shown from that verified tag.
+- **What's new comes before Touch ID.** An agent that can push to GitHub's main and tag a release, or
+  (for "Build latest main") commit to the local checkout, gets its code installed when Jan clicks.
+  The list of notes or commit subjects (cleaned of control and direction characters) is the
+  defence; "Build latest main" is a quiet link, behind the same Touch ID.
+- **The checkout is never moved anywhere unexpected.** A clean checkout on main that is strictly
+  behind the release is fast-forwarded; otherwise the release is built in a detached worktree under
+  the support folder (`update-build`), removed afterwards. A diverged main is never pulled.
+  A checkout whose own git config names a `filter.*` is refused, since checkout would run it.
+- **The built commit is pinned.** `build.sh update --expect <sha>` checks HEAD and a clean tree
+  before and after `swift build`, and builds in a fresh `--scratch-path`, so objects an agent left
+  in the checkout's `.build` are not linked in. Agents can still write the checkout's files during
+  the build; the after-build check catches committed and uncommitted changes, not a file written
+  and restored in between.
+- **The swap checks the signature.** The detached step that waits for the app to quit refuses
+  unless `codesign --verify --strict` passes on the staged `~/Applications/Keyling.app.new` and its
+  cdhash equals the one build.sh signed. Only Jan's signing keychain can produce that. On any
+  failure the old app stays (or is moved back) and is relaunched; `~/Library/Logs/Keyling/update-result`
+  tells the relaunched app what happened (agents can write that file; it only changes a message).
+- **Not stopped:** a build script or Package.swift in a release runs as Jan outside the agent
+  sandbox, like any `./build.sh install`. The signing keychain is unlocked during signing, as before.
+
 ## Testing
 
 - `swift test`: parser, policy, GraphQL scanner, broker, window, sessions (real

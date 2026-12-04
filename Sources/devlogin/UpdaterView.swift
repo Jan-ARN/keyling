@@ -1,0 +1,277 @@
+import AppKit
+import SwiftUI
+
+/// The update window, laid out like a Mac app updater: icon and headline, what's new, then a
+/// progress bar with named stages. The raw build output stays behind "Show details".
+struct UpdateView: View {
+    static let width: CGFloat = 540
+    /// Drawn from the same code as the bundle's icon, so it shows the same in a test or a dev run.
+    private static let icon = (try? IconRenderer.png(size: 128)).flatMap(NSImage.init(data:)) ?? NSApp.applicationIconImage ?? NSImage()
+
+    @ObservedObject var center: UpdateCenter
+    /// Jan picked "Build latest main" instead of the release.
+    @State private var showingMain = false
+    @State private var detailsOpen = false
+
+    private var shownOffer: UpdateOffer? { showingMain ? center.latestMain : center.offer }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            header
+            switch center.activity {
+            case .running(let p): running(p)
+            case .failed(let summary, let p): failed(summary, p)
+            case .idle, .checking:
+                if let offer = shownOffer { available(offer) } else { upToDate }
+            }
+            footer
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 30)
+        .padding(.bottom, 20)
+        .frame(width: Self.width, alignment: .leading)
+        .background(Theme.background)
+        .animation(.easeInOut(duration: 0.2), value: center.activity)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(nsImage: Self.icon)
+                .resizable()
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(headline)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subline)
+                    .font(.callout)
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var headline: String {
+        switch center.activity {
+        case .running(let p): return p.stage == .restarting ? "Restarting Keyling" : "Updating Keyling"
+        case .failed: return "The update did not finish"
+        case .idle, .checking:
+            guard let offer = shownOffer else { return "Keyling is up to date" }
+            return showingMain ? "Build Keyling from \(offer.title)" : "Keyling \(offer.title) is available"
+        }
+    }
+
+    private var subline: String {
+        let have = "You have \(center.installed.label)."
+        switch center.activity {
+        case .running(let p): return "\(p.stage.title)…"
+        case .failed: return "Your current Keyling stays as it is."
+        case .checking: return "Checking GitHub for a new release…"
+        case .idle:
+            if let notice = center.notice { return notice }
+            if shownOffer != nil { return have + (showingMain ? " This builds unreleased work on your Mac." : " Install it now?") }
+            return have + (center.lastChecked.map { " Last checked \(BuildStamp.format($0, "d MMM, HH:mm"))." } ?? "")
+        }
+    }
+
+    // MARK: States
+
+    private func available(_ offer: UpdateOffer) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            whatsNew(offer)
+            ForEach(offer.blockers, id: \.self) { Banner(text: $0, systemImage: "exclamationmark.triangle", color: Theme.warning) }
+            if offer.blockers.isEmpty {
+                Label("macOS will ask for the signing keychain password, then to use the key.", systemImage: "key")
+                    .font(.callout)
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func whatsNew(_ offer: UpdateOffer) -> some View {
+        let lines = offer.notes.isEmpty ? offer.commits.map(\.subject) : offer.notes
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(title: "What's new")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if lines.isEmpty {
+                        Text("No list of changes for this version.").foregroundStyle(Theme.muted)
+                    }
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle().fill(Theme.faint).frame(width: 4, height: 4).offset(y: -3)
+                            Text(line).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if offer.notes.isEmpty, offer.more > 0 {
+                        Text("and \(Plural.count(offer.more, "more change"))").foregroundStyle(Theme.muted)
+                    }
+                }
+                .font(.callout)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 200)
+            .fixedSize(horizontal: false, vertical: true)
+            .card()
+        }
+    }
+
+    private var upToDate: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let main = center.latestMain {
+                Button("Build latest main (\(main.target.prefix(7))\(main.changeCount > 0 ? ", " + Plural.count(main.changeCount, "change") : ""))…") {
+                    showingMain = true
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+            }
+        }
+    }
+
+    private func running(_ p: UpdateProgress) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ProgressBar(fraction: p.fraction)
+            HStack(spacing: 0) {
+                ForEach(UpdateStage.allCases, id: \.self) { stage in
+                    StageLabel(stage: stage, current: p.stage)
+                        .frame(maxWidth: .infinity, alignment: stage == .downloading ? .leading : stage == .restarting ? .trailing : .center)
+                }
+            }
+            if p.stage <= .signing {
+                Label("macOS will ask for the signing keychain password, then to use the key.", systemImage: "key")
+                    .font(.callout)
+                    .foregroundStyle(p.stage == .signing ? Theme.text : Theme.muted)
+            }
+            details(p.log)
+        }
+    }
+
+    private func failed(_ summary: String, _ p: UpdateProgress?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Banner(text: summary, systemImage: "exclamationmark.triangle", color: Theme.warning)
+            if let path = p?.logPath {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(title: "Log")
+                    CommandRow(command: path).card()
+                }
+            }
+            if let log = p?.log, !log.isEmpty { details(log) }
+        }
+    }
+
+    @ViewBuilder
+    private func details(_ log: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                detailsOpen.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(detailsOpen ? 90 : 0))
+                    Text(detailsOpen ? "Hide details" : "Show details")
+                }
+                .font(.callout)
+                .foregroundStyle(Theme.muted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if detailsOpen {
+                ScrollView {
+                    Text(log.suffix(400).joined(separator: "\n"))
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(height: 160)
+                .background(Theme.well, in: .rect(cornerRadius: 10))
+            }
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Toggle("Check automatically", isOn: $center.autoCheck)
+                .toggleStyle(.checkbox)
+                .font(.callout)
+            Spacer(minLength: 12)
+            buttons
+        }
+        .controlSize(.large)
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch center.activity {
+        case .running(let p):
+            Button("Cancel") { center.cancel() }
+                .disabled(!p.stage.cancellable)
+        case .failed:
+            Button("Close") { center.dismissFailure() }
+            if let offer = shownOffer, offer.blockers.isEmpty {
+                Button("Try Again") { center.install(offer) }.buttonStyle(.accent)
+            }
+        case .idle, .checking:
+            if let offer = shownOffer {
+                Button(showingMain ? "Back" : "Later") {
+                    if showingMain { showingMain = false } else { NSApp.keyWindow?.performClose(nil) }
+                }
+                Button(showingMain ? "Build and Restart" : "Update and Restart") { center.install(offer) }
+                    .buttonStyle(.accent)
+                    .disabled(!offer.blockers.isEmpty)
+            } else {
+                Button("Check Now") { center.check() }
+                    .disabled(center.activity == .checking)
+            }
+        }
+    }
+}
+
+/// One named stage under the progress bar: done, current or still ahead.
+private struct StageLabel: View {
+    let stage: UpdateStage
+    let current: UpdateStage
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if stage < current {
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+            }
+            Text(stage == .downloading ? "Download" : stage.title)
+        }
+        .font(.caption.weight(stage == current ? .semibold : .regular))
+        .foregroundStyle(stage == current ? Theme.accent : stage < current ? Theme.muted : Theme.faint)
+        .lineLimit(1)
+    }
+}
+
+/// The update's bar in the accent, whether or not the window is key (the system bar greys out).
+private struct ProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.well)
+                Capsule()
+                    .fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
+                    .frame(width: max(geo.size.width * min(max(fraction, 0), 1), 6))
+            }
+        }
+        .frame(height: 6)
+        .animation(.easeOut(duration: 0.3), value: fraction)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(Int(fraction * 100)) percent")
+    }
+}

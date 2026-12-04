@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = MenuBarLock()
         WatchCenter.shared.start()
         DiskSpaceNudge.start()
+        UpdateCenter.shared.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let closing = note.object as? NSWindow
             DispatchQueue.main.async { AppDelegate.dockIconFollowsWindows(closing: closing) }
@@ -192,6 +193,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         let login = action("Start at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
+        UpdateCenter.shared.addMenuItems(to: menu)
         menu.addItem(.separator())
         menu.addItem(action("Quit Keyling", #selector(quit)))
     }

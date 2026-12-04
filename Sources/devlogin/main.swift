@@ -42,7 +42,7 @@ if let first = arguments.first, cliCommands.contains(first) {
     }
     switch first {
     case "version", "--version":
-        print("keyling \(Doctor.version)")
+        print(BuildStamp.current.versionText())
         exit(0)
     case "doctor" where arguments.contains("--target"):
         // What the fill helper sees in the MCP's Firefox: front app, page, focused element. No values.
