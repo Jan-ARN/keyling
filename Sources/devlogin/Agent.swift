@@ -18,6 +18,9 @@ enum Agent {
         var capability: String?
         var noPrompt: Bool?
         var approved: Bool?
+        /// For `web-fill`: email, password or probe, and the Firefox pid the caller asked for.
+        var field: String?
+        var pid: Int32?
     }
 
     struct Response: Codable {
@@ -118,6 +121,15 @@ enum Agent {
 
     static func stuckEnd(_ key: String, answered: Bool) {
         _ = try? send(Request(op: "stuck-end", id: key, approved: answered), startIfNeeded: false, timeout: 5)
+    }
+
+    /// `keyling fill … --target web` from inside the sandbox: the agent starts the typing helper and
+    /// returns its answer. Waits as long as the helper may wait for a keychain dialog.
+    static func webFill(id: String, field: String, pid: Int32?) throws -> String {
+        let timeout = Int(WebFill.helperWait + WebFill.keychainWait) + 30
+        let r = try send(Request(op: "web-fill", id: id, field: field, pid: pid), startIfNeeded: true, timeout: timeout)
+        guard r.ok, let value = r.value else { throw CLIError(r.error ?? "the Keyling agent did not answer") }
+        return value
     }
 
     static func shutdown() {

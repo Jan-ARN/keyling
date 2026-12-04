@@ -69,7 +69,8 @@ enum AgentRules {
                  title: "Programs that run work outside the sandbox",
                  blocked: "These cannot run inside Bash calls: " + refusedTools.joined(separator: ", ")
                      + ". Also Apple events, LaunchServices and ssh to this Mac.",
-                 allowed: "There is no way around this. Ask Jan to do it himself.",
+                 allowed: "There is no way around this. Ask Jan to do it himself. Keyling's own commands are not affected: "
+                     + "`keyling fill … --target web` has the Keyling agent start its helper.",
                  recognise: "\"Operation not permitted\" when starting the program."),
             Rule(id: "github",
                  title: "GitHub (gh)",

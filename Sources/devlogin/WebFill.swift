@@ -6,7 +6,8 @@ import Foundation
 ///
 /// The CLI never touches the secret here. It relaunches the app bundle through LaunchServices
 /// (`open`), so macOS attributes the Accessibility permission to Keyling itself rather than to
-/// whatever terminal or agent ran the command. That helper process reads the keychain, checks
+/// whatever terminal or agent ran the command. Inside an agent's sandbox the Keyling agent does
+/// that relaunch (op `web-fill`). That helper process reads the keychain, checks
 /// that the focused element really is the right kind of field, and types the value as keystrokes.
 enum WebFill {
     static let helperCommand = "__web-type"
@@ -15,24 +16,43 @@ enum WebFill {
     /// `keyling doctor --target web`: what the helper sees in Firefox. Reads no login and types nothing.
     static let probeField = "probe"
 
+    static let fields = ["email", "password", probeField]
+    static let helperWait: TimeInterval = 30
+    static let keychainWait: TimeInterval = 120
+
     // MARK: CLI side
 
+    /// Inside an agent's sandbox `open` is refused, so the Keyling agent starts the helper instead.
     static func run(id: String, field: String, pid: String?) throws {
         if let pid, Int32(pid) == nil { throw CLIError("--device for web is the Firefox pid (a number)") }
-        let pid = try chooseFirefox(pid)
+        let requested = pid.flatMap { Int32($0) }
+        let sandboxed = ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] == "1"
+        print(sandboxed ? try Agent.webFill(id: id, field: field, pid: requested)
+                        : try fill(id: id, field: field, requested: requested, caller: getpid()))
+    }
+
+    /// Picks the Firefox for `caller` and has the helper type. Runs in the CLI, or in the agent with
+    /// the pid agent.sock's audit token gives for the CLI. Returns what the CLI prints.
+    static func fill(id: String, field: String, requested: Int32?, caller: pid_t, inAgent: Bool = false) throws -> String {
+        let pid = try chooseFirefox(requested, caller: caller)
         let status = try WebFillChecks.newStatusPath()
         let bundle = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
             .resolvingSymlinksInPath()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app") }
 
+        // Through LaunchServices, so macOS asks Accessibility about Keyling and not about the caller.
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-n", "-g", "-W", "-a", bundle.path, "--args", helperCommand, id, field, status.path] + (pid.map { [$0] } ?? [])
+        p.arguments = ["-n", "-g", "-W", "-a", bundle.path, "--args", helperCommand, id, field, status.path] + (pid.map { [String($0)] } ?? [])
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        do {
+            try p.run()
+        } catch {
+            throw CLIError(inAgent ? sandboxedAgent(id: id, field: field, pid: pid) : "could not start Keyling's helper: \(error.localizedDescription)")
+        }
         // `open -W` sometimes returns before the helper is done, so wait for its answer file instead.
-        var deadline = Date().addingTimeInterval(30)
+        var deadline = Date().addingTimeInterval(helperWait)
         var result: String?
         var waitingForUser = false
         while result == nil && Date() < deadline {
@@ -42,7 +62,7 @@ enum WebFill {
                 // asks the user first, give them time instead of failing and inviting a retry.
                 if !waitingForUser {
                     waitingForUser = true
-                    deadline = Date().addingTimeInterval(120)
+                    deadline = Date().addingTimeInterval(keychainWait)
                 }
                 result = nil
             }
@@ -58,32 +78,26 @@ enum WebFill {
                 : "Keyling's helper did not answer in 30 s; nothing was typed. Run `keyling doctor --target web` once to see what it sees in Firefox, then fill again once. If that fails too, show the user both outputs.")
         }
         try? FileManager.default.removeItem(at: status)
-        if answer.hasPrefix("ok\n") { print(answer.dropFirst(3)) } else if answer.hasPrefix("ok") { print(answer) } else { throw CLIError(String(answer.dropFirst("error: ".count))) }
+        if answer.hasPrefix("ok\n") { return String(answer.dropFirst(3)) }
+        if answer.hasPrefix("ok") { return answer }
+        throw CLIError(String(answer.dropFirst("error: ".count)))
     }
 
-    /// Picks the Firefox here, where the process tree still leads back to the agent: the helper is
-    /// started by launchd. The helper checks whatever pid it gets again. Nil leaves it to the helper.
-    private static func chooseFirefox(_ requested: String?) throws -> String? {
+    /// The agent inherits the sandbox of the command that started it (an agent's gh call, say),
+    /// and then `open` is refused to it too. Jan's own terminal has no sandbox.
+    static func sandboxedAgent(id: String, field: String, pid: Int32?) -> String {
+        let device = pid.map { " --device \($0)" } ?? ""
+        let command = field == probeField ? "keyling doctor --target web\(device)" : "keyling fill \(id) \(field) --target web\(device)"
+        return "Keyling's background agent was started from inside the sandbox, so it can't start the typing helper; nothing was typed. "
+            + "Do not retry. Ask the user to run `\(command)` in their own terminal, or to type the login into Firefox themselves."
+    }
+
+    /// The helper is started by launchd, so only here is the caller's process tree known. The
+    /// helper checks whatever pid it gets again. Nil leaves it to the helper.
+    private static func chooseFirefox(_ requested: Int32?, caller: pid_t) throws -> Int32? {
         guard let text = try? WebFillChecks.runningProcesses() else { return requested }
         let (parents, firefoxes) = WebFillChecks.parsePs(text)
-        if let requested {
-            guard firefoxes.contains(where: { $0.pid == Int32(requested) }) else { throw CLIError(notAutomated(requested, firefoxes)) }
-            return requested
-        }
-        switch firefoxes.count {
-        case 0: throw CLIError("no Firefox started by the Firefox MCP is running. Open the page with the Firefox MCP first.")
-        case 1: return String(firefoxes[0].pid)
-        default:
-            guard let own = WebFillChecks.ownFirefox(firefoxes, parents: parents, caller: getpid()) else {
-                throw CLIError(WebFillChecks.severalFirefoxes(firefoxes))
-            }
-            return String(own.pid)
-        }
-    }
-
-    private static func notAutomated(_ pid: String, _ firefoxes: [WebFillChecks.FirefoxProcess]) -> String {
-        "process \(pid) is not a Firefox started by the Firefox MCP (no -marionette or -remote-debugging-port); Keyling never types into the user's own Firefox. "
-            + (firefoxes.isEmpty ? "No automated Firefox is running." : "Automated ones:\n" + firefoxes.map { "  " + $0.label }.joined(separator: "\n"))
+        return try WebFillChecks.chooseFirefox(requested: requested, firefoxes: firefoxes, parents: parents, caller: caller)
     }
 
     // MARK: Helper side (runs inside Keyling.app)
@@ -91,7 +105,7 @@ enum WebFill {
     static func helperMain(_ args: [String]) -> Int32 {
         guard args.count >= 3 else { return 2 }
         let (id, field, statusPath) = (args[0], args[1], args[2])
-        guard ["email", "password", probeField].contains(field), WebFillChecks.isValidStatusPath(statusPath) else { return 2 }
+        guard fields.contains(field), WebFillChecks.isValidStatusPath(statusPath) else { return 2 }
         // One fill at a time: a second helper would ask and type on top of the first.
         let lock = open(WebFillChecks.statusFolder.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o600)
         defer { if lock >= 0 { close(lock) } }
@@ -534,11 +548,11 @@ enum WebFill {
     private static func automatedFirefox(_ requested: Int32?) throws -> Int32 {
         let firefoxes = WebFillChecks.parsePs(try WebFillChecks.runningProcesses()).firefoxes
         if let requested {
-            guard firefoxes.contains(where: { $0.pid == requested }) else { throw CLIError(notAutomated(String(requested), firefoxes)) }
+            guard firefoxes.contains(where: { $0.pid == requested }) else { throw CLIError(WebFillChecks.notAutomated(requested, firefoxes)) }
             return requested
         }
         switch firefoxes.count {
-        case 0: throw CLIError("no Firefox started by the Firefox MCP is running. Open the page with the Firefox MCP first.")
+        case 0: throw CLIError(WebFillChecks.noAutomatedFirefox)
         case 1: return firefoxes[0].pid
         default: throw CLIError(WebFillChecks.severalFirefoxes(firefoxes))
         }

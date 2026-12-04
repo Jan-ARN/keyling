@@ -160,14 +160,9 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(Doctor.promptHookCheck(nil).state, .fix)
     }
 
-    func testFirefoxFromPs() {
-        let ps = """
-          101 /Applications/Firefox.app/Contents/MacOS/firefox -marionette -profile /tmp/x
-          102 /Applications/Firefox.app/Contents/MacOS/firefox
-          103 /usr/bin/node server.js -marionette
-        """
-        XCTAssertEqual(Doctor.automatedFirefoxPIDs(psOutput: ps), [101])
+    func testFirefoxCheck() {
         XCTAssertEqual(Doctor.firefoxCheck([]).state, .info)
+        XCTAssertEqual(Doctor.firefoxCheck([101]).state, .ok)
     }
 
     func testSecretsWithoutReadingRecords() {

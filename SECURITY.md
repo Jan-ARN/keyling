@@ -642,6 +642,14 @@ and the password after `security … -p/-k/-P` and in `dscl -authonly` is never 
 - One fill runs at a time. A caller that stops waiting leaves a note, and the helper then types
   nothing. While typing, the focus is checked every 8 characters and typing stops if it moved.
 - `--device` for web accepts only a Firefox started by WebDriver.
+- The typing helper is Keyling.app started through LaunchServices (`open`), so Accessibility is
+  Keyling's. Inside the sandbox `open` is refused, so the CLI sends op `web-fill` (id, field,
+  optional pid) over agent.sock and the agent starts the helper. The agent picks the Firefox from
+  the process tree of the peer the kernel names (audit token), never from a pid the CLI chose;
+  a requested pid must still be an automated Firefox. The helper's checks are unchanged. The
+  agent inherits the sandbox of whatever started it: an agent started by a sandboxed command
+  (an agent's gh call) cannot start the helper either, and says so instead of typing. Processes
+  are listed through sysctl, not `ps`, which the sandbox refuses.
 - An iOS password leaves the pasteboard after 120 s, or at once if the fill fails. The Simulator
   still syncs its pasteboard to the Mac during that time.
 - Android types into exactly one ready device and refuses when the lock screen or notification

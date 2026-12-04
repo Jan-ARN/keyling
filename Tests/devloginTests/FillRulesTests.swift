@@ -117,6 +117,75 @@ final class FirefoxPickTests: XCTestCase {
     }
 }
 
+final class WebFillAgentTests: XCTestCase {
+    private let parents: [Int32: Int32] = [100: 1, 200: 100, 300: 200, 310: 300, 330: 310, 410: 200, 430: 410, 350: 300, 360: 350]
+    private let a = WebFillChecks.FirefoxProcess(pid: 330, parent: 310, age: 10, profile: nil)
+    private let b = WebFillChecks.FirefoxProcess(pid: 430, parent: 410, age: 10, profile: nil)
+
+    func testChoosesFromTheCallersTree() throws {
+        XCTAssertEqual(try WebFillChecks.chooseFirefox(requested: nil, firefoxes: [a], parents: parents, caller: 360), 330)
+        XCTAssertEqual(try WebFillChecks.chooseFirefox(requested: nil, firefoxes: [a, b], parents: parents, caller: 360), 330)
+        XCTAssertEqual(try WebFillChecks.chooseFirefox(requested: 430, firefoxes: [a, b], parents: parents, caller: 360), 430)
+    }
+
+    func testRefusesWhatItCannotTell() {
+        XCTAssertThrowsError(try WebFillChecks.chooseFirefox(requested: nil, firefoxes: [], parents: parents, caller: 360)) {
+            XCTAssertEqual("\($0)", WebFillChecks.noAutomatedFirefox)
+        }
+        XCTAssertThrowsError(try WebFillChecks.chooseFirefox(requested: 999, firefoxes: [a], parents: parents, caller: 360)) {
+            XCTAssertTrue("\($0)".hasPrefix("process 999 is not a Firefox started by the Firefox MCP"))
+        }
+        // A caller outside both trees (a launchd child) gets no guess.
+        XCTAssertThrowsError(try WebFillChecks.chooseFirefox(requested: nil, firefoxes: [a, b], parents: [500: 1], caller: 500)) {
+            XCTAssertTrue("\($0)".hasPrefix("several Firefox windows"))
+        }
+    }
+
+    func testListsProcessesWithoutPs() throws {
+        let (parents, _) = WebFillChecks.parsePs(try WebFillChecks.runningProcesses())
+        XCTAssertEqual(parents[getpid()], getppid())
+        XCTAssertNotNil(WebFillChecks.arguments(of: getpid()))
+    }
+
+    func testRequestRoundTrip() throws {
+        let request = Agent.Request(op: "web-fill", id: "team-admin", field: "password", pid: 4242)
+        let decoded = try JSONDecoder().decode(Agent.Request.self, from: JSONEncoder().encode(request))
+        XCTAssertEqual(decoded.op, "web-fill")
+        XCTAssertEqual(decoded.field, "password")
+        XCTAssertEqual(decoded.pid, 4242)
+        let old = try JSONDecoder().decode(Agent.Request.self, from: Data(#"{"op":"list"}"#.utf8))
+        XCTAssertNil(old.field)
+        XCTAssertNil(old.pid)
+    }
+
+    func testRequestValidation() throws {
+        XCTAssertEqual(try AgentServer.webFillRequest(.init(op: "web-fill", id: "a", field: "email")).field, "email")
+        XCTAssertEqual(try AgentServer.webFillRequest(.init(op: "web-fill", id: "-", field: "probe")).field, "probe")
+        for bad in [Agent.Request(op: "web-fill", id: "a", field: "token"), .init(op: "web-fill", field: "email"),
+                    .init(op: "web-fill", id: "", field: "email"), .init(op: "web-fill", id: "--x", field: "email"),
+                    .init(op: "web-fill", id: "a\nb", field: "email"), .init(op: "web-fill", id: "a")] {
+            XCTAssertThrowsError(try AgentServer.webFillRequest(bad))
+        }
+    }
+
+    func testSandboxedAgentSaysWhatToDo() {
+        XCTAssertEqual(WebFill.sandboxedAgent(id: "team-admin", field: "password", pid: 4242),
+                       "Keyling's background agent was started from inside the sandbox, so it can't start the typing helper; nothing was typed. "
+                           + "Do not retry. Ask the user to run `keyling fill team-admin password --target web --device 4242` in their own terminal, "
+                           + "or to type the login into Firefox themselves.")
+        XCTAssertTrue(WebFill.sandboxedAgent(id: "-", field: WebFill.probeField, pid: nil).contains("`keyling doctor --target web`"))
+    }
+
+    func testInFlightKeepsTheAgentUp() {
+        let inFlight = InFlight()
+        XCTAssertTrue(inFlight.isEmpty)
+        inFlight.enter()
+        XCTAssertFalse(inFlight.isEmpty)
+        inFlight.leave()
+        XCTAssertTrue(inFlight.isEmpty)
+    }
+}
+
 final class AndroidFillTests: XCTestCase {
     func testInputScript() {
         let rows: [(String, String)] = [

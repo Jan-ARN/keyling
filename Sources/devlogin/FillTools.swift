@@ -385,17 +385,66 @@ enum WebFillChecks {
         return ranked.first { $0.1 == best }?.0
     }
 
+    /// Which Firefox gets the keys. Decided where `caller`'s process tree is known: in the CLI, or in
+    /// the agent for the CLI on the other end of agent.sock. A requested pid must be an automated one.
+    static func chooseFirefox(requested: Int32?, firefoxes: [FirefoxProcess], parents: [Int32: Int32], caller: Int32) throws -> Int32 {
+        if let requested {
+            guard firefoxes.contains(where: { $0.pid == requested }) else { throw CLIError(notAutomated(requested, firefoxes)) }
+            return requested
+        }
+        switch firefoxes.count {
+        case 0: throw CLIError(noAutomatedFirefox)
+        case 1: return firefoxes[0].pid
+        default:
+            guard let own = ownFirefox(firefoxes, parents: parents, caller: caller) else { throw CLIError(severalFirefoxes(firefoxes)) }
+            return own.pid
+        }
+    }
+
+    static let noAutomatedFirefox = "no Firefox started by the Firefox MCP is running. Open the page with the Firefox MCP first."
+
+    static func notAutomated(_ pid: Int32, _ firefoxes: [FirefoxProcess]) -> String {
+        "process \(pid) is not a Firefox started by the Firefox MCP (no -marionette or -remote-debugging-port); Keyling never types into the user's own Firefox. "
+            + (firefoxes.isEmpty ? "No automated Firefox is running." : "Automated ones:\n" + firefoxes.map { "  " + $0.label }.joined(separator: "\n"))
+    }
+
+    /// Every process as `ps -axo pid=,ppid=,etime=,args=` prints it, read from the kernel: `ps` is
+    /// setuid, and the sandbox around agents' Bash calls refuses it.
     static func runningProcesses() throws -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-axo", "pid=,ppid=,etime=,args="]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
-        return text
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0 else { throw CLIError("could not list processes") }
+        size += size / 4
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+        guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { throw CLIError("could not list processes") }
+        let now = Int(Date().timeIntervalSince1970)
+        return procs.prefix(size / MemoryLayout<kinfo_proc>.stride).map { p in
+            let pid = p.kp_proc.p_pid
+            let age = max(0, now - Int(p.kp_proc.p_un.__p_starttime.tv_sec))
+            let etime = String(format: "%d-%02d:%02d:%02d", age / 86400, age / 3600 % 24, age / 60 % 60, age % 60)
+            return "\(pid) \(p.kp_eproc.e_ppid) \(etime) \(arguments(of: pid) ?? Callers.name(of: pid))"
+        }.joined(separator: "\n")
+    }
+
+    /// A process's arguments, space-separated on one line. Nil for another user's process.
+    static func arguments(of pid: pid_t) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return nil }
+        let argc = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+        var i = 4
+        while i < size, buffer[i] != 0 { i += 1 }
+        while i < size, buffer[i] == 0 { i += 1 }
+        var args: [String] = []
+        while args.count < argc, i < size {
+            let start = i
+            while i < size, buffer[i] != 0 { i += 1 }
+            args.append(String(decoding: buffer[start..<i], as: UTF8.self))
+            i += 1
+        }
+        return args.isEmpty ? nil : args.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
     }
 
     static func severalFirefoxes(_ firefoxes: [FirefoxProcess]) -> String {

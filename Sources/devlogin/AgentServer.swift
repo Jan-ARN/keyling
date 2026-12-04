@@ -9,6 +9,7 @@ enum AgentServer {
     static let sessions = SessionTable()
     static let broker = PromptBroker()
     static let alerts = AlertCenter()
+    static let webFills = InFlight()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
     /// Jan confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
@@ -39,7 +40,7 @@ enum AgentServer {
             windows.sweep()
             sessions.drain()
             alerts.tick(unlocked: Set(windows.openWindows().keys))
-            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty { stop() }
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty, webFills.isEmpty { stop() }
         }
         sweep.resume()
 
@@ -190,6 +191,12 @@ enum AgentServer {
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
+        case "web-fill":
+            // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.
+            let (id, field) = try webFillRequest(request)
+            webFills.enter()
+            defer { webFills.leave() }
+            response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
         case "check-touch-id":
             let who = Callers.describe(pid: peer.pid).who
             try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }
@@ -201,6 +208,13 @@ enum AgentServer {
             throw CLIError("unknown op")
         }
         return response
+    }
+
+    static func webFillRequest(_ request: Agent.Request) throws -> (id: String, field: String) {
+        guard let id = request.id, !id.isEmpty, id.count <= 128, id == "-" || !id.hasPrefix("-"), !id.contains(where: \.isNewline),
+              let field = request.field, WebFill.fields.contains(field)
+        else { throw CLIError("bad web fill request") }
+        return (id, field)
     }
 
     /// Proxy windows last at least a minute: gh makes several requests per command. Tiers B
@@ -253,6 +267,16 @@ enum AgentServer {
         AgentNotify.post("Keyling restarted during a Touch ID cooldown",
                          body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/DevLogin.")
     }
+}
+
+/// Requests still running, so the idle sweep does not stop the agent under them.
+final class InFlight {
+    private let lock = NSLock()
+    private var count = 0
+
+    func enter() { lock.withLock { count += 1 } }
+    func leave() { lock.withLock { count -= 1 } }
+    var isEmpty: Bool { lock.withLock { count == 0 } }
 }
 
 /// Notifications from the agent. A non-bundled DEBUG binary can't use UserNotifications, so

@@ -116,15 +116,6 @@ enum Doctor {
     }
 
     /// pids of Firefox started by WebDriver (the Firefox MCP), from `ps -axo pid=,args=`. Same test as web fill.
-    static func automatedFirefoxPIDs(psOutput: String) -> [Int32] {
-        psOutput.split(separator: "\n").compactMap { line in
-            let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
-            guard parts.count == 2, parts[1].contains(".app/Contents/MacOS/firefox"),
-                  parts[1].contains("-marionette") || parts[1].contains("-remote-debugging-port") else { return nil }
-            return Int32(parts[0])
-        }
-    }
-
     static func firefoxCheck(_ pids: [Int32]?) -> Check {
         guard let pids else { return Check(.info, "Firefox (MCP)", "could not list processes") }
         return pids.isEmpty ? Check(.info, "Firefox (MCP)", "not running; web fill needs the Firefox MCP's browser")
@@ -183,19 +174,6 @@ enum Doctor {
         return .answers(unlocked: response.ids ?? [])
     }
 
-    private static func psOutput() -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-axo", "pid=,args="]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
-        return text
-    }
-
     // MARK: Command
 
     static func main(short: Bool) -> Int32 {
@@ -224,7 +202,7 @@ enum Doctor {
                                 missing: "not found; Android fill needs it"))
         checks.append(toolCheck("xcrun", path: FileManager.default.isExecutableFile(atPath: FillTools.xcrun) ? FillTools.xcrun : nil,
                                 missing: "not found; iOS fill needs it"))
-        checks.append(firefoxCheck(psOutput().map { automatedFirefoxPIDs(psOutput: $0) }))
+        checks.append(firefoxCheck((try? WebFillChecks.runningProcesses()).map { WebFillChecks.parsePs($0).firefoxes.map(\.pid) }))
         checks += watchChecks(WatchFiles.load(WatchSettings.self, from: WatchPaths.support.settings) ?? WatchSettings())
         print("Keyling \(version)\n")
         print(format(checks))
