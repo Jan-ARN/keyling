@@ -119,13 +119,7 @@ struct SecurityView: View {
     }
 
     private var snoozeMenu: some View {
-        Menu(center.snoozeText == nil ? "Pause banners" : "Banners paused") {
-            Button("For 1 hour") { center.snooze(.hour) }
-            Button("Until tomorrow") { center.snooze(.tomorrow) }
-            if center.snoozeText != nil { Button("Show banners again") { center.snooze(nil) } }
-        }
-        .fixedSize()
-        .help(center.snoozeText ?? "Events are still recorded. Fake password windows and keychain grabs always show.")
+        NotificationBellButton(center: center)
     }
 }
 
@@ -659,5 +653,128 @@ struct AllowlistList: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
             }
         }
+    }
+}
+
+// MARK: Notifications bell
+
+/// The bell on the Watch page: notifications on or off, a mute per kind, and a pause.
+struct NotificationBellButton: View {
+    @ObservedObject var center: WatchCenter
+    @State private var open = false
+
+    private var settings: WatchSettings { center.snapshot.settings }
+
+    private var label: (String, String) {
+        if !settings.notifies { return ("Notifications off", "bell.slash") }
+        if settings.isSnoozed() { return ("Muted", "moon.fill") }
+        if center.permission == .denied { return ("Blocked by macOS", "bell.badge") }
+        return ("Notifications", "bell.fill")
+    }
+
+    var body: some View {
+        Button { open.toggle() } label: { Label(label.0, systemImage: label.1) }
+            .buttonStyle(.soft)
+            .fixedSize()
+            .help("What Keyling shows as a notification")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                NotificationBell(settings: settings, permission: center.permission,
+                                 setOn: { center.setNotifications(on: $0) },
+                                 setMuted: { center.setMuted($0, $1) },
+                                 snooze: { center.snooze($0) })
+            }
+            .onAppear { center.refreshPermission() }
+    }
+}
+
+/// The bell's content, on its own so it can be drawn without a popover.
+struct NotificationBell: View {
+    let settings: WatchSettings
+    let permission: WatchCenter.Permission
+    let setOn: (Bool) -> Void
+    let setMuted: (NotifyKind, Bool) -> Void
+    let snooze: (WatchSnooze.Choice?) -> Void
+
+    private var mutedUntil: String? {
+        guard let until = settings.snoozedUntil, until > Date() else { return nil }
+        let f = DateFormatter()
+        f.dateStyle = Calendar.current.isDate(until, inSameDayAs: Date()) ? .none : .short
+        f.timeStyle = .short
+        return f.string(from: until)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Notifications").font(.system(size: 14, weight: .semibold))
+                    Text("A banner when Keyling sees something, so you don't have to watch the menu bar icon.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("Notifications", isOn: Binding(get: { settings.notifies }, set: setOn))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
+            }
+            if permission == .denied {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("macOS blocks Keyling's notifications, so you see none of these.", systemImage: "bell.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open System Settings") { WatchCenter.openNotificationSettings() }
+                        .buttonStyle(.soft)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.tint(Theme.warning), in: .rect(cornerRadius: 10))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("NOTIFY ME ABOUT")
+                    .font(Theme.sectionFont)
+                    .tracking(1.1)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.bottom, 4)
+                ForEach(NotifyKind.allCases) { kind in
+                    HStack {
+                        Text(kind.title).font(.system(size: 13))
+                        Spacer()
+                        Toggle(kind.title, isOn: Binding(get: { !settings.isMuted(kind) }, set: { setMuted(kind, !$0) }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+            .disabled(!settings.notifies)
+            .opacity(settings.notifies ? 1 : 0.45)
+            Group {
+                if let mutedUntil {
+                    HStack {
+                        Label("Muted until \(mutedUntil)", systemImage: "moon.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.accent)
+                        Spacer()
+                        Button("Unmute") { snooze(nil) }.buttonStyle(.soft)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Button("Mute for 1 hour") { snooze(.hour) }.buttonStyle(.soft)
+                        Button("Until tomorrow") { snooze(.tomorrow) }.buttonStyle(.soft)
+                    }
+                }
+            }
+            .disabled(!settings.notifies)
+            Text("Fake password windows and keychain grabs always show. Banners never contain what Watch logged, only what kind of thing happened.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 320)
     }
 }

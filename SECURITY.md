@@ -234,7 +234,9 @@ shadow a record.
 
 - **Use while unlocked.** Any process running as Jan can run `keyling exec gh -- api …` while
   the window is open. It can read every repo the token can read and make the allowed writes.
-  The per-unlock notification and `proxy.log` are how Jan would notice.
+  The unlock and new-caller notifications and `proxy.log` are how Jan would notice. Muting
+  "Secrets unlocked or used" on Watch's bell (or switching notifications off) silences the first
+  two; `proxy.log` and the Watch log still record every use.
 - **The caller class is a guardrail, not a wall.** Malware started outside Claude Code's process
   tree counts as "human".
 - **Broad reads.** A classic `repo` token reads all of Jan's private repos. A fine-grained token

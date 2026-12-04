@@ -598,7 +598,7 @@ final class WatchBurstTests: XCTestCase {
         waitpid(pid, &status, 0)
         usleep(300_000)
         let posts = notifier.lock.withLock { notifier.posts }
-        XCTAssertTrue(posts.contains { $0.contains(WatchRules.selfTestScanner) }, "\(posts)")
+        XCTAssertTrue(posts.contains { $0.hasPrefix("A program is searching your files for tokens") }, "\(posts)")
     }
 }
 
