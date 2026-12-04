@@ -10,6 +10,8 @@ enum SecretReads {
         /// Regexes for the path below the home folder. No `\d`-style escapes and no letters inside
         /// `[...]`: `caseless` turns every other letter into `[xX]`.
         let patterns: [String]
+        /// Hooks may still read it: claude-mem's hooks and worker run on its files.
+        var hooksRead = false
     }
 
     static let guarded: [Guarded] = [
@@ -24,8 +26,7 @@ enum SecretReads {
         Guarded(title: "GnuPG private keys", place: "~/.gnupg", patterns: [#"\.gnupg/(private-keys-v1\.d(/.*)?|secring\.gpg)"#]),
         Guarded(title: "1Password CLI", place: "~/.config/op/config", patterns: [#"\.config/op/config"#]),
         Guarded(title: "atuin sync key", place: "~/.local/share/atuin/key", patterns: [#"\.local/share/atuin/key"#]),
-        Guarded(title: "claude-mem memory", place: "~/.claude-mem", patterns: [#"\.claude-mem(/.*)?"#]),
-        Guarded(title: "web-app profiles", place: "~/.config/web-app/*.env", patterns: [#"\.config/web-app/[^/]+\.env"#]),
+        Guarded(title: "claude-mem memory", place: "~/.claude-mem", patterns: [#"\.claude-mem(/.*)?"#], hooksRead: true),
         Guarded(title: ".env files", place: "~/workspace, but not .env.example, .sample, .template",
                 patterns: [#"workspace/(.*/)?\.env(\.[^/]*)?"#]),
     ]
@@ -57,13 +58,15 @@ enum SecretReads {
         "^" + caseless(NSRegularExpression.escapedPattern(for: home)) + "/" + caseless(pattern) + "$"
     }
 
-    static func deniedRegexes(home: String) -> [String] { guarded.flatMap(\.patterns).map { regex(home: home, $0) } }
+    static func deniedRegexes(home: String, hook: Bool = false) -> [String] {
+        guarded.filter { !(hook && $0.hooksRead) }.flatMap(\.patterns).map { regex(home: home, $0) }
+    }
     static func readableRegexes(home: String) -> [String] { readableAnyway.map { regex(home: home, $0) } }
 
     /// Last match wins in a sandbox profile, so the exceptions come after the denial.
-    static func profileLines(home: String, exceptions: [String]) -> [String] {
+    static func profileLines(home: String, exceptions: [String], hook: Bool = false) -> [String] {
         let quote = { (s: String) in "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        var lines = ["(deny \(operations) " + deniedRegexes(home: home).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")",
+        var lines = ["(deny \(operations) " + deniedRegexes(home: home, hook: hook).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")",
                      "(allow \(operations) " + readableRegexes(home: home).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")"]
         if !exceptions.isEmpty {
             lines.append("(allow \(operations) " + exceptions.map { "(subpath \(quote($0)))" }.joined(separator: " ") + ")")

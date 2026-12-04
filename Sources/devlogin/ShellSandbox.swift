@@ -8,7 +8,7 @@ import Foundation
 /// targets of a delete Jan approved in `keyling delete-guard` (a one-time pass for that exact
 /// command). The sandbox also refuses the ways out of it: AppleScript, LaunchServices, launchd,
 /// cron, tmux, ssh to this Mac, and writes to the files that configure Claude Code, Keyling, the
-/// shells, launch agents and git hooks.
+/// shells, launch agents and git hooks. Bash calls also may not read secret files (`SecretReads`).
 ///
 /// Fail closed: a missing or broken pass means the strict sandbox, never no sandbox.
 enum ShellSandbox {
@@ -156,7 +156,9 @@ enum ShellSandbox {
                                   "/usr/bin/login", "/usr/bin/screen", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
                                   "/usr/bin/sfltool"]
 
-    static func profile(home: String, support: String, allowed: [String] = [], git: GitAllowance? = nil) -> String {
+    /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
+    static func profile(home: String, support: String, allowed: [String] = [], git: GitAllowance? = nil,
+                        secretReadExceptions: [String]? = nil, hook: Bool = false) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -187,6 +189,7 @@ enum ShellSandbox {
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
         // Renaming the folder away, editing a copy and renaming it back would forge its files.
         lines.append("(deny file-write-unlink (literal \(q(support))))")
+        if let secretReadExceptions { lines += SecretReads.profileLines(home: h, exceptions: secretReadExceptions, hook: hook) }
         lines.append("(deny file-read* (subpath \(q(support + "/delete-passes"))))")
         lines += escapeDenials
         return lines.joined(separator: "\n")
@@ -417,7 +420,9 @@ enum ShellSandbox {
         }
         let payload = evalPayload(shellString) ?? ""
         let git = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
-        let profile = profile(home: home, support: support, allowed: allowed, git: git)
+        // Only Bash calls arrive wrapped in `eval`.
+        let profile = profile(home: home, support: support, allowed: allowed, git: git,
+                              secretReadExceptions: SecretReads.load().map(\.path), hook: evalPayload(shellString) == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
         // gc can't delete loose objects in here, so it would only add packs. Jan's terminal runs it.
