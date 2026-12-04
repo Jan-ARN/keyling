@@ -1,6 +1,6 @@
 # Secrets and gh
 
-A secret is a token (gh, PostHog, Discord webhooks, myapi, web-app) sealed with a key in this
+A secret is a token (gh, PostHog, Discord webhooks, other API keys) sealed with a key in this
 Mac's Secure Enclave. Each secret belongs to one pinned program, checked by its code signature.
 
 ## The proxy
@@ -40,8 +40,8 @@ One Touch ID opens a **window** for one secret. While it is open, requests go th
 
 | Tier | How long | Used for |
 |---|---|---|
-| A | 15 idle minutes (configurable), 8 h at most, closes on screen lock | gh, myapi prod |
-| B | one Touch ID per 8 h, survives screen lock | myapi dev, PostHog, web-app |
+| A | 15 idle minutes (configurable), 8 h at most, closes on screen lock | gh, production API keys |
+| B | one Touch ID per 8 h, survives screen lock | PostHog, dev API keys |
 | C | no Touch ID, still sealed and pinned | Discord webhooks |
 
 Prompts name what they unlock and who asks, for example
@@ -52,7 +52,7 @@ After three denials Keyling stops asking for a while.
 
 ```sh
 keyling secret add <id> --exec <path> --env <VAR>       # token on stdin
-keyling secret add <id> --profile posthog|discord|myapi|web-app --exec <path>
+keyling secret add <id> --profile <name> --exec <path>         # a built-in API policy
 keyling secret list | remove <id>
 keyling exec <id>[,<id>…] -- <args…>                     # run the pinned program
 keyling unlock <id>  |  keyling lock [<id>]
@@ -67,4 +67,6 @@ Every change to a secret (remove, replace, window, expiry, repin, policy) needs 
 `keyling scan` looks for keys saved in plain text (Claude Code's chats, shell history, Downloads,
 `.env`-like files) and shows where, never the key. `--redact` blanks them in Claude Code's history.
 
-The full gh policy and every profile: [SECURITY.md](../SECURITY.md#how-gh-works-now).
+The built-in profiles are PostHog, Discord and two for a custom API; those two are
+configured in the code, not yet a setting. The full gh policy and every profile:
+[SECURITY.md](../SECURITY.md#how-gh-works-now).

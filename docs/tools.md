@@ -1,7 +1,6 @@
 # Tools
 
-The Tools section of the app builds and ships my-app, and cleans up disk space. Each page
-shows its steps and a live log. The log stays in memory and is never written to disk.
+The Tools section of the app cleans up disk space.
 
 ## Disk space
 
