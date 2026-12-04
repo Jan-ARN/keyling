@@ -57,24 +57,24 @@ struct SectionLabel: View {
 }
 
 extension View {
-    /// The one card surface: a surface fill, a faint top light and a hairline edge.
+    /// The one card surface: a fill a step above the page, a soft drop and the faintest edge.
+    /// A tint washes the fill; it never colours the edge.
     func card(tint: Color? = nil) -> some View {
         background {
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .fill(Theme.surface)
-                .overlay {
-                    if let tint {
-                        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                            .fill(LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
-                }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [tint?.opacity(0.45) ?? Theme.strokeStrong, Theme.stroke],
-                                             startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            if let tint {
+                LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
         }
         .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .strokeBorder(Theme.stroke, lineWidth: 0.5)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .fill(Theme.surface)
+                .shadow(color: Theme.shadow, radius: 10, y: 3)
+        }
     }
 }
 
@@ -324,11 +324,7 @@ struct Banner: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(color.opacity(0.1), in: .rect(cornerRadius: Theme.cardRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                    .strokeBorder(color.opacity(0.3), lineWidth: 0.5)
-            }
+            .background(Theme.tint(color), in: .rect(cornerRadius: Theme.cardRadius))
     }
 }
 

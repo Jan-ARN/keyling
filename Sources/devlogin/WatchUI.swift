@@ -198,8 +198,7 @@ struct WatchChecksStrip: View {
         .foregroundStyle(alerting ? AnyShapeStyle(Theme.warning) : on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Theme.well, in: Capsule())
-        .overlay { Capsule().strokeBorder(alerting ? Theme.warning.opacity(0.45) : Theme.stroke, lineWidth: 0.75) }
+        .background(alerting ? Theme.tint(Theme.warning) : Theme.well, in: Capsule())
         .contentShape(Capsule())
     }
 }
@@ -278,7 +277,6 @@ struct WatchLog: View {
             .padding(.vertical, 5)
             .frame(minWidth: 120, maxWidth: .infinity)
             .background(Theme.field, in: .rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke, lineWidth: 0.75) }
             if unseen > 0 {
                 Button("Mark all seen") { WatchCenter.shared.markAllSeen() }
                     .fixedSize()
@@ -356,7 +354,6 @@ struct WatchLogRow: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Theme.well, in: .rect(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.stroke, lineWidth: 0.75) }
                     .frame(maxWidth: 150, alignment: .trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }

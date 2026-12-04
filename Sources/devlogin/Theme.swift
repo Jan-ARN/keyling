@@ -26,9 +26,15 @@ enum Theme {
     static var field: Color { token(\.field) }
     static var selection: Color { token(\.sel) }
     static var hover: Color { token(\.hover) }
-    /// Hairlines: `stroke` between rows, `strokeStrong` around cards and controls.
+    /// Hairlines: `stroke` between rows and around cards, `strokeStrong` for a control that needs an
+    /// edge. Never coloured: state shows as a tinted fill (`Theme.tint`), not a coloured ring.
     static var stroke: Color { token(\.line) }
     static var strokeStrong: Color { token(\.line2) }
+    /// The soft drop under a raised card: visible in light, nearly nothing in dark.
+    static var shadow: Color { token(\.shadow) }
+
+    /// A state colour as a quiet fill behind its own symbol or text (an unlocked tile, a warning chip).
+    static func tint(_ color: Color) -> Color { color.opacity(0.15) }
     static var text: Color { token(\.text) }
     static var muted: Color { token(\.muted) }
     static var faint: Color { token(\.faint) }
@@ -65,7 +71,7 @@ enum Theme {
 /// The resolved colours for one theme and accent.
 struct Palette {
     let bg, side, surface, raised, well, field, sel, hover, line, line2: NSColor
-    let text, muted, faint, art1, dev, prod, bad, onStatus: NSColor
+    let text, muted, faint, art1, dev, prod, bad, onStatus, shadow: NSColor
     let accentFill, accentFill2, accentText, onAccent: NSColor
 
     static func resolve(dark: Bool, accent: AccentChoice = .current) -> Palette {
@@ -73,16 +79,18 @@ struct Palette {
         if dark {
             return Palette(bg: hex(0x0a0b0d), side: hex(0x0d0f12), surface: hex(0x121418), raised: hex(0x1a1d22),
                            well: hex(0x0e1013), field: hex(0x16191e), sel: hex(0x1d2128), hover: white(0.045),
-                           line: white(0.075), line2: white(0.14),
+                           line: white(0.05), line2: white(0.09),
                            text: hex(0xeceef1), muted: hex(0x9299a5), faint: hex(0x5d636d), art1: hex(0xd7dbe1),
                            dev: hex(0x4ade80), prod: hex(0xff5c84), bad: hex(0xff5c84), onStatus: hex(0x0a0b0d),
+                           shadow: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.35),
                            accentFill: a.fill, accentFill2: a.fill2, accentText: a.text, onAccent: a.on)
         }
         return Palette(bg: hex(0xf6f7f8), side: hex(0xeef0f2), surface: hex(0xffffff), raised: hex(0xe7eaee),
                        well: hex(0xf2f4f6), field: hex(0xeef0f3), sel: hex(0xe2e6eb), hover: ink(0.045),
-                       line: ink(0.1), line2: ink(0.18),
+                       line: ink(0.06), line2: ink(0.11),
                        text: hex(0x0b0d10), muted: hex(0x565d69), faint: hex(0x9aa1ab), art1: hex(0x2a2f37),
                        dev: hex(0x0f6a35), prod: hex(0xb3134f), bad: hex(0xb3134f), onStatus: hex(0xffffff),
+                       shadow: ink(0.07),
                        accentFill: a.fill, accentFill2: a.fill2, accentText: a.text, onAccent: a.on)
     }
 
@@ -217,6 +225,44 @@ struct AccentButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == AccentButtonStyle {
     static var accent: AccentButtonStyle { AccentButtonStyle() }
+}
+
+/// A secondary action: a quiet capsule. With a tint, the tint washes the fill and colours the label.
+struct SoftButtonStyle: ButtonStyle {
+    var tint: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        SoftButtonBody(configuration: configuration, tint: tint)
+    }
+}
+
+private struct SoftButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let tint: Color?
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(tint ?? Theme.text)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background {
+                Capsule().fill(tint.map { $0.opacity(hovering ? 0.22 : 0.15) } ?? (hovering ? Theme.surfaceRaised : Theme.selection))
+            }
+            .contentShape(Capsule())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+
+extension ButtonStyle where Self == SoftButtonStyle {
+    static var soft: SoftButtonStyle { SoftButtonStyle(tint: nil) }
+    static func soft(_ tint: Color) -> SoftButtonStyle { SoftButtonStyle(tint: tint) }
 }
 
 /// "1 secret", "3 secrets".
