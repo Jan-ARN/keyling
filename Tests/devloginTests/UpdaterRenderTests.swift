@@ -46,26 +46,29 @@ final class UpdaterRenderTests: XCTestCase {
         return p
     }
 
-    private var cases: [(String, UpdateCenter)] {
+    private var cases: [(String, UpdateCenter, Bool)] {
         var failed = progress(.signing, 0.85)
         failed.logPath = "/Users/me/Library/Logs/Keyling/update.log"
         failed.log = ["  Signing…", "  ✗ Signing failed (wrong password, or the prompt was cancelled)", "  Full log: /Users/me/Library/Logs/Keyling/update.log"]
+        let failure = UpdateCenter.Activity.failed(summary: "Signing failed (wrong password, or the prompt was cancelled)", progress: failed)
         return [
-            ("available", UpdateCenter(preview: release, installed: installed)),
-            ("up-to-date", UpdateCenter(preview: nil, installed: installed, latestMain: main)),
-            ("building", UpdateCenter(preview: release, installed: installed, activity: .running(progress(.building, 0.52)))),
-            ("signing", UpdateCenter(preview: release, installed: installed, activity: .running(progress(.signing, 0.85)))),
-            ("failed", UpdateCenter(preview: release, installed: installed,
-                                    activity: .failed(summary: "Signing failed (wrong password, or the prompt was cancelled)", progress: failed))),
+            ("available", UpdateCenter(preview: release, installed: installed), false),
+            ("up-to-date", UpdateCenter(preview: nil, installed: installed, latestMain: main), false),
+            ("building", UpdateCenter(preview: release, installed: installed, activity: .running(progress(.building, 0.52))), false),
+            ("signing", UpdateCenter(preview: release, installed: installed, activity: .running(progress(.signing, 0.85))), false),
+            ("failed", UpdateCenter(preview: release, installed: installed, activity: failure), false),
+            ("failed-details", UpdateCenter(preview: release, installed: installed, activity: failure), true),
         ]
     }
 
     func testRenderUpdateWindow() throws {
         let dir = try folder()
-        for (name, center) in cases {
+        for (name, center, details) in cases {
             for dark in [true, false] {
-                let view = AnyView(UpdateView(center: center).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.background))
-                try WindowRenderer.render(view, store: Store(), size: CGSize(width: UpdateView.width, height: 480), dark: dark,
+                let view = UpdateView(center: center, detailsOpen: details)
+                // The window takes the content's own height, as in the app.
+                let height = NSHostingView(rootView: view).fittingSize.height
+                try WindowRenderer.render(AnyView(view), store: Store(), size: CGSize(width: UpdateView.width, height: height), dark: dark,
                                           to: dir.appendingPathComponent("update-\(name)-\(dark ? "dark" : "light").png"))
             }
         }

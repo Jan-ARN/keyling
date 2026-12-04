@@ -116,10 +116,13 @@ final class UpdaterTests: XCTestCase {
         let detached = UpdateCheck.latestMainOffer(installed: installed, exists: true, git: fakeGit(checkout(branch: nil, main: b)))
         XCTAssertEqual(detached?.blockers, ["The checkout is not on a branch. Switch to main to build it."])
         let filter = UpdateCheck.latestMainOffer(installed: installed, exists: true,
-                                                 git: fakeGit(checkout(main: b, extra: [#"config --local --get-regexp ^filter\."#: "filter.x.smudge evil"])))
+                                                 git: fakeGit(checkout(main: b, extra: [#"config --local --includes --get-regexp ^filter\."#: "filter.x.smudge evil"])))
         XCTAssertEqual(filter?.blockers, ["The checkout's git config sets a filter. Remove it first."])
         XCTAssertNil(UpdateCheck.latestMainOffer(installed: BuildStamp(commit: b), exists: true, git: fakeGit(checkout(main: b))),
                      "main is what is installed")
+        XCTAssertNil(UpdateCheck.latestMainOffer(installed: BuildStamp(commit: c), exists: true,
+                                                 git: fakeGit(checkout(main: b, extra: ["merge-base --is-ancestor \(b) \(c)": ""]))),
+                     "main is older than what is installed")
         XCTAssertEqual(UpdateCheck.mainBlockers(CheckoutFacts(exists: false), path: "~/workspace/dev-login"),
                        ["Keyling's source folder ~/workspace/dev-login is missing or is not a git checkout."])
     }

@@ -218,7 +218,7 @@ enum UpdateCheck {
         f.branch = git(["symbolic-ref", "--short", "-q", "HEAD"]).flatMap { $0.isEmpty ? nil : $0 }
         f.changedFiles = (git(["status", "--porcelain", "--untracked-files=all"]) ?? "").split(separator: "\n").count
         f.main = git(["rev-parse", "--verify", "-q", "refs/heads/\(branch)"])
-        f.hasFilter = !(git(["config", "--local", "--get-regexp", #"^filter\."#]) ?? "").isEmpty
+        f.hasFilter = !(git(["config", "--local", "--includes", "--get-regexp", #"^filter\."#]) ?? "").isEmpty
         return f
     }
 
@@ -300,6 +300,8 @@ enum UpdateCheck {
     static func latestMainOffer(installed: BuildStamp, exists: Bool, git: Git) -> UpdateOffer? {
         let f = facts(exists: exists, git: git)
         guard let main = f.main, main != installed.commit else { return nil }
+        // After a release built in a worktree, local main can be older than what is installed.
+        if let installed = installed.commit, git(["merge-base", "--is-ancestor", main, installed]) != nil { return nil }
         var o = UpdateOffer(kind: .latestMain, target: main, place: .checkout)
         (o.commits, o.more) = commits(from: installed.commit, to: main, git: git)
         o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
@@ -698,6 +700,11 @@ final class UpdateCenter: NSObject, ObservableObject {
                 Self.removeWorktree(source: source)
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             }
+            // The swap step gives up after 60 s if Keyling is still running; say so instead of "Restarting" forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 70) { [weak self] in
+                guard let self, case .running = self.activity else { return }
+                self.activity = .failed(summary: "Keyling could not quit, so nothing was installed.", progress: p)
+            }
             return
         }
         Self.cleanUp(source: source)
@@ -746,7 +753,6 @@ final class UpdateCenter: NSObject, ObservableObject {
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             let host = NSHostingView(rootView: UpdateView(center: self))
-            host.sizingOptions = [.preferredContentSize]
             w.contentView = host
             w.center()
             window = w

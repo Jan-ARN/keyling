@@ -93,6 +93,8 @@ fail() {
 # An update builds exactly the commit Jan approved, with nothing uncommitted. (A release is
 # built in a detached worktree, so the branch is not checked here; the app checks it.)
 check_pinned() {
+    # core.worktree in .git/config would point git's checks at another folder than the one built.
+    [[ $("${GIT[@]}" rev-parse --show-toplevel) == "$(pwd -P)" ]] || fail "git's work tree is not this folder"
     [[ $("${GIT[@]}" rev-parse HEAD) == "$EXPECT" ]] || fail "The checkout moved to another commit. Check for updates again."
     [[ -z $("${GIT[@]}" status --porcelain --untracked-files=all) ]] || fail "The checkout has uncommitted changes"
 }
@@ -178,7 +180,7 @@ swap_in() {
     /usr/bin/open "$app"
 }
 
-if [[ $MODE == update ]] && "${GIT[@]}" config --local --get-regexp '^filter\.' >/dev/null 2>&1; then
+if [[ $MODE == update ]] && "${GIT[@]}" config --local --includes --get-regexp '^filter\.' >/dev/null 2>&1; then
     # git would run a filter command named in the checkout's own config, which agents can write.
     fail "The checkout's git config sets a filter. Remove it, then update again."
 fi

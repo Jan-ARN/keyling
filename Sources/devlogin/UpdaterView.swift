@@ -11,7 +11,12 @@ struct UpdateView: View {
     @ObservedObject var center: UpdateCenter
     /// Jan picked "Build latest main" instead of the release.
     @State private var showingMain = false
-    @State private var detailsOpen = false
+    @State private var detailsOpen: Bool
+
+    init(center: UpdateCenter, detailsOpen: Bool = false) {
+        self.center = center
+        _detailsOpen = State(initialValue: detailsOpen)
+    }
 
     private var shownOffer: UpdateOffer? { showingMain ? center.latestMain : center.offer }
 
