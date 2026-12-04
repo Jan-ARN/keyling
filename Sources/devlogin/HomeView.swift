@@ -466,7 +466,7 @@ struct HomeMobileCard: View {
                 release(.androidRelease, "Android", passed: android.history.first.map(\.passed), running: android.isRunning)
             }
         }
-        .onAppear { if bump.versions == nil { bump.reload() } }
+        .onAppear { if bump.versions == nil && bump.problems.isEmpty { bump.reload() } }
     }
 
     private func release(_ tool: Tool, _ label: String, passed: Bool?, running: Bool) -> some View {

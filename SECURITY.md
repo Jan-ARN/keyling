@@ -290,8 +290,9 @@ shadow a record.
 
 - **Unlock** in the vault strip, on Home and in ⌘K runs `keyling unlock <id>`'s own code in the
   app's process: the pin check, the prompt broker (spacing, backoff) and Touch ID. The prompt
-  reads "asked by Keyling (Unlock button)". There is no new way in: no socket op, URL scheme or
-  CLI flag, only a click in the app's window.
+  reads "asked by Keyling (Unlock button)". There is no socket op, URL scheme or CLI flag for it.
+  A click is still a way in for accessibility automation (Appium, computer-use) running outside
+  the shell sandbox: it can press the button, but Touch ID is still asked, under that name.
 - **Ask Claude** on the Watch page runs Claude Code with Sonnet over the findings Jan clicked,
   never on its own. Watch's text comes partly from the programs it saw, so it is treated as an
   attacker's text:

@@ -58,7 +58,11 @@ final class ItemPagesRenderTests: XCTestCase {
         let dir = try folder()
         let store = Store(preview: Self.accounts, secrets: Self.secrets)
         WatchCenter.shared.preview(Watcher.Snapshot())
-        defer { WatchCenter.shared.preview(Watcher.Snapshot()) }
+        HomeModels.override = ShellRenderTests.homeModels
+        defer {
+            WatchCenter.shared.preview(Watcher.Snapshot())
+            HomeModels.override = nil
+        }
         var edited = Self.accounts[0]
         edited.meta.role = "admin"
         edited.meta.icon = "docker"

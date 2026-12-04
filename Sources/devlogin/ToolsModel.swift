@@ -187,8 +187,7 @@ private struct ToolTab: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? Theme.surface : hovering ? Theme.hover : .clear)
-                    .shadow(color: selected ? Theme.shadow : .clear, radius: 8, y: 2)
+                    .fill(selected ? Theme.tint(Theme.accentFill) : hovering ? Theme.hover : .clear)
             }
             .overlay(alignment: .topTrailing) {
                 if status.running { BusyDot().padding(8) }
