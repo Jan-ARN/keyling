@@ -25,7 +25,7 @@ struct PrebuiltRefusal: Error, Equatable {
 
 /// The pure checks on a CI download, apart from the network.
 enum Prebuilt {
-    static let repo = "Jan-ARN/dev-login"
+    static let repo = "Jan-ARN/keyling"
     static let apiHost = "api.github.com"
     /// Where GitHub redirects an asset download (the same hosts the gh proxy passes without the token).
     static let redirectHosts: Set<String> = ["objects.githubusercontent.com", "release-assets.githubusercontent.com"]

@@ -718,7 +718,7 @@ Info.plist as `KeylingSource`) when Jan publishes a release: a `vX.Y.Z` tag on G
   call, URL scheme or hook that starts one; `keyling version` only prints the stamp. An agent can't
   click the button, but its Touch ID prompt names the release or commit.
 - **Releases come from GitHub, not from the checkout.** The remote is compiled in
-  (`git@github.com:Jan-ARN/dev-login.git`), not read from `.git/config`. The check is
+  (`git@github.com:Jan-ARN/keyling.git`), not read from `.git/config`. The check is
   `git ls-remote` run from `/` (so the checkout's config can't redirect it), over ssh only
   (`protocol.allow=never` except ssh, `BatchMode`, a fixed `/usr/bin/ssh`). It runs on launch and
   every 6 h; any failure is silent and keeps the last answer. Local tags, local commits on main and

@@ -286,8 +286,8 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try Prebuilt.parseAssets(Data(json.utf8), tag: "v1.3.0").get().zip.id, 1)
         if case .success = Prebuilt.parseAssets(Data(json.utf8), tag: "v1.4.0") { XCTFail("another tag's release") }
         if case .success = Prebuilt.parseAssets(Data("<html>".utf8), tag: "v1.3.0") { XCTFail("not JSON") }
-        XCTAssertEqual(Prebuilt.assetURL(zip).absoluteString, "https://api.github.com/repos/Jan-ARN/dev-login/releases/assets/1")
-        XCTAssertEqual(Prebuilt.releaseURL(tag: "v1.3.0")?.absoluteString, "https://api.github.com/repos/Jan-ARN/dev-login/releases/tags/v1.3.0")
+        XCTAssertEqual(Prebuilt.assetURL(zip).absoluteString, "https://api.github.com/repos/Jan-ARN/keyling/releases/assets/1")
+        XCTAssertEqual(Prebuilt.releaseURL(tag: "v1.3.0")?.absoluteString, "https://api.github.com/repos/Jan-ARN/keyling/releases/tags/v1.3.0")
         XCTAssertNil(Prebuilt.releaseURL(tag: "v1.3.0/../../x"))
     }
 
@@ -312,8 +312,8 @@ final class UpdaterTests: XCTestCase {
             XCTAssertFalse(Prebuilt.redirectAllowed(URL(string: bad)), bad)
         }
         XCTAssertFalse(Prebuilt.redirectAllowed(nil))
-        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0, or the gh token can't see Jan-ARN/dev-login.")
-        XCTAssertEqual(Prebuilt.httpReason(401, tag: "v1.3.0"), "GitHub refused the download (HTTP 401). The gh token may not reach Jan-ARN/dev-login.")
+        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0, or the gh token can't see Jan-ARN/keyling.")
+        XCTAssertEqual(Prebuilt.httpReason(401, tag: "v1.3.0"), "GitHub refused the download (HTTP 401). The gh token may not reach Jan-ARN/keyling.")
         XCTAssertEqual(Prebuilt.httpReason(302, tag: "v1.3.0"), "GitHub sent the download somewhere Keyling does not trust.")
     }
 

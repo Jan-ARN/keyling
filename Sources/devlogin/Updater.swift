@@ -172,7 +172,7 @@ struct UpdateOffer: Equatable {
 enum UpdateCheck {
     static let branch = "main"
     /// Compiled in: the repo's own config is writable by agents, so it can't say where releases come from.
-    static let remote = "git@github.com:Jan-ARN/dev-login.git"
+    static let remote = "git@github.com:Jan-ARN/keyling.git"
     static let listCap = 30
 
     /// One git read in the checkout: trimmed stdout, or nil when git failed.
