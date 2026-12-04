@@ -23,7 +23,7 @@ enum AgentRules {
 
     static var all: [Rule] {
         let sandbox = ShellSandbox.self
-        let forcing = sandbox.forcingGitWords.sorted() + ["-f…", "--exec…"]
+        let forcing = sandbox.forcingGitWords.sorted()
         let refusedNames = sandbox.refusedPrograms.map { URL(fileURLWithPath: $0).lastPathComponent }
         let refusedTools = refusedNames.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return [
@@ -47,7 +47,8 @@ enum AgentRules {
                      + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout -- <path>`, "
                      + "`reset --hard`) ask Jan.",
                  recognise: "\"Operation not permitted\" or \"unable to unlink\" from git checkout, pull, rebase, stash and the like.",
-                 details: ["Refused in a plain git call (needs Jan): " + forcing.joined(separator: " "),
+                 details: ["Refused in a plain git call (needs Jan): " + forcing.joined(separator: " ")
+                               + ", and anything starting with -f or --exec",
                            "Untracked and ignored files, uncommitted changes and submodules are always kept."]),
             Rule(id: "secret-files",
                  title: "Reading secret files",
