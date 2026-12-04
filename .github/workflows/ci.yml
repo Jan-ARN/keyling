@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Xcode 27 image (macOS 27): the same Xcode 27.2 Jan builds with. Image readme:
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: swift --version
+      - name: Build
+        run: swift build --build-tests
+      # DeleteGuard, ShellSandbox and DiskSpace need sandbox-exec nesting or the real home folder.
+      - name: Test
+        run: >-
+          swift test --skip-build
+          --skip DeleteGuard
+          --skip ShellSandbox
+          --skip DiskSpace
+      - name: Scripts parse
+        run: bash -n build.sh && bash -n scripts/release.sh

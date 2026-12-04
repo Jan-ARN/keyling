@@ -1,0 +1,69 @@
+name: Release
+
+# Builds the app for a vX.Y.Z tag and attaches it, unsigned, to a GitHub release. Jan's Mac checks
+# and signs it (scripts/release.sh signs the download, Keyling's updater verifies and code-signs it).
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Same image and Xcode as ci.yml:
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      TAG: ${{ github.ref_name }}
+    steps:
+      # Full history: the annotated tag object (signature and notes) and the last release for the stamp.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag is Jan's
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
+          [[ $(git cat-file -t "refs/tags/$TAG") == tag ]] || { echo "::error::$TAG is not an annotated tag"; exit 1; }
+          [[ $(git rev-parse "refs/tags/$TAG^{commit}") == "$GITHUB_SHA" ]] || { echo "::error::$TAG does not point at $GITHUB_SHA"; exit 1; }
+          git -c gpg.ssh.allowedSignersFile="$PWD/release-signers" tag -v "$TAG"
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Build Keyling.app (not signed)
+        run: ./build.sh bundle
+
+      - name: Check the stamp
+        run: |
+          plist=build/Keyling.app/Contents/Info.plist
+          get() { plutil -extract "$1" raw -o - "$plist"; }
+          [[ $(get CFBundleIdentifier) == io.github.jan-arn.keyling ]]
+          [[ $(get KeylingVersion) == "$TAG" ]]
+          [[ $(get KeylingCommit) == "$GITHUB_SHA" ]]
+          [[ $(get KeylingDirty) == false ]]
+
+      - name: Zip and checksum
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent build/Keyling.app "dist/Keyling-$TAG.zip"
+          (cd dist && shasum -a 256 "Keyling-$TAG.zip" >"Keyling-$TAG.zip.sha256")
+          cat "dist/Keyling-$TAG.zip.sha256"
+          git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN /,$d' >notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md \
+            "dist/Keyling-$TAG.zip" "dist/Keyling-$TAG.zip.sha256"

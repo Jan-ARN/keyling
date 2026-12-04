@@ -22,5 +22,8 @@ and restarts Keyling. If anything fails, the old Keyling stays.
 
 ## Release
 
-`scripts/release.sh X.Y.Z` on a clean main that matches GitHub's: it tags `vX.Y.Z`, opens the
-editor for the notes Keyling shows under "What's new", and pushes the tag after you confirm.
+`scripts/release.sh X.Y.Z` on a clean main that matches GitHub's: it tags `vX.Y.Z` signed with
+your SSH key, opens the editor for the notes Keyling shows under "What's new", and pushes the tag
+after you confirm. GitHub Actions then builds the app; the script waits, checks the download and
+signs it, so Keyling installs it without building. If the wait runs out:
+`scripts/release.sh sign X.Y.Z`. Keyling only offers releases signed by the key in `release-signers`.

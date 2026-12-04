@@ -46,6 +46,14 @@ final class UpdaterRenderTests: XCTestCase {
         return p
     }
 
+    private func prebuilt(_ stage: UpdateStage, _ fraction: Double) -> UpdateProgress {
+        var p = UpdateProgress()
+        p.prebuilt = true
+        p.stage = stage
+        p.fraction = fraction
+        return p
+    }
+
     private var cases: [(String, UpdateCenter, Bool)] {
         var failed = progress(.signing, 0.85)
         failed.logPath = "/Users/me/Library/Logs/Keyling/update.log"
@@ -58,6 +66,13 @@ final class UpdaterRenderTests: XCTestCase {
             ("signing", UpdateCenter(preview: release, installed: installed, activity: .running(progress(.signing, 0.85))), false),
             ("failed", UpdateCenter(preview: release, installed: installed, activity: failure), false),
             ("failed-details", UpdateCenter(preview: release, installed: installed, activity: failure), true),
+            ("downloading", UpdateCenter(preview: release, installed: installed, activity: .running(prebuilt(.downloading, 0.31))), false),
+            ("verifying", UpdateCenter(preview: release, installed: installed, activity: .running(prebuilt(.verifying, 0.58))), false),
+            ("prebuilt-signing", UpdateCenter(preview: release, installed: installed, activity: .running(prebuilt(.signing, 0.7))), false),
+            ("fallback", UpdateCenter(preview: release, installed: installed,
+                                      activity: .fallback(reason: "The ready-made build is not signed by you yet.", offer: release)), false),
+            ("not-signed", UpdateCenter(preview: nil, installed: installed,
+                                        refusal: "Release v1.3.0 is not signed by you, so Keyling does not install it."), false),
         ]
     }
 

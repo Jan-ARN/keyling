@@ -681,6 +681,18 @@ Info.plist as `KeylingSource`) when Jan publishes a release: a `vX.Y.Z` tag on G
   main with hooks and fsmonitor off and checks that the local tag object and its commit equal what
   `ls-remote` returned, and that the commit is an ancestor of GitHub's main. Release notes are only
   shown from that verified tag.
+- **A release tag must be signed by Jan's key.** `scripts/release.sh` tags with `git tag -s` (SSH,
+  through 1Password) and refuses to push a tag that `git tag -v` does not accept against
+  `release-signers`. The same public key is compiled into the app (`ReleaseSigners` in
+  `ReleaseSigning.swift`; a test keeps it equal to the file). Before offering a release, and again
+  after fetching it for install, Keyling reads the tag object `ls-remote` named (`git cat-file tag`,
+  so its hash pins the bytes), checks it names the listed commit and tag, and runs `ssh-keygen -Y
+  verify` (namespace `git`) against an allowed-signers file it writes from the compiled key. An
+  unsigned or wrongly signed release is never offered; the window says "Release vX is not signed by
+  you". A commit that swaps `release-signers` changes nothing: the running app trusts only its own
+  copy, so a new key needs an install of a build that already trusts it.
+  This proves the tag was made with Jan's key, not merely by someone who can push to GitHub or holds
+  a stolen GitHub token. It does not prove anything about what CI built from it (below).
 - **What's new comes before Touch ID.** An agent that can push to GitHub's main and tag a release, or
   (for "Build latest main") commit to the local checkout, gets its code installed when Jan clicks.
   The list of notes or commit subjects (cleaned of control and direction characters) is the
@@ -701,6 +713,62 @@ Info.plist as `KeylingSource`) when Jan publishes a release: a `vX.Y.Z` tag on G
   tells the relaunched app what happened (agents can write that file; it only changes a message).
 - **Not stopped:** a build script or Package.swift in a release runs as Jan outside the agent
   sandbox, like any `./build.sh install`. The signing keychain is unlocked during signing, as before.
+
+### CI builds (`release.yml`, `UpdaterDownload.swift`, `build.sh install-prebuilt`)
+
+GitHub builds, Jan's Mac signs. For a pushed `v*` tag, `release.yml` builds `Keyling.app` with
+`build.sh bundle` (the same assembly and Info.plist stamps as a local build, but **not code-signed**:
+CI has no secrets and no signing identity), zips it with `ditto`, and attaches
+`Keyling-vX.Y.Z.zip` and its `.sha256` to a GitHub release. Before building it checks the tag is
+annotated, points at the pushed commit and verifies against the committed `release-signers`. That
+check is only a tripwire: whoever can push a tag can also commit a different `release-signers`.
+Every action is pinned to a full commit SHA; workflows run on `pull_request` (never
+`pull_request_target`), read-only except the release job's `contents: write`.
+
+After CI finishes, `scripts/release.sh` (on Jan's Mac) downloads the zip, checks its checksum, that
+it holds only `Keyling.app` with bundle id `io.github.jan-arn.keyling`, stamped with the tag's commit
+and version and not dirty, then signs `keyling-release <tag> <commit> <sha256>` with Jan's key
+(namespace `keyling-release`) and uploads it as `Keyling-vX.Y.Z.zip.sig`.
+
+On "Update and Restart" for a signed release, the one Touch ID prompt also opens Keyling's `gh` token
+**inside the app process** (`Secrets.open`), the same way the agent would. The agent's unlock window
+is not opened or extended, so `gh` stays exactly as locked as before; a tier C record opens without
+a prompt and the update asks Touch ID on its own. The token goes only to `api.github.com` (release
+lookup and asset downloads, `Accept: application/octet-stream`) from an ephemeral URLSession with no
+cache, cookies or credential store. A redirect is followed only to `objects.githubusercontent.com`
+or `release-assets.githubusercontent.com` over https, as a new request **without** the token;
+anything else stops the download. The token is never written or logged. This bypasses the gh
+proxy's policy, which is fine for two fixed read-only GETs from Keyling's own code, but it is a new
+direct use of the gh secret. Then:
+
+1. sizes are capped, the zip's SHA-256 must match the `.sha256` file **and** the `.sig` must verify
+   against the compiled-in key over `keyling-release <tag> <verified tag commit> <sha256>`;
+2. `ditto -x -k` into a fresh folder under the support folder (`update-download`); only a single
+   real `Keyling.app` may come out, with the bundle id, the verified tag's commit and version;
+3. `build.sh install-prebuilt --zip --sha256 --expect --pid --source`, run from the checkout or
+   worktree pinned at the signed tag's commit (as `update` is), checks it all again from the zip in
+   its own `mktemp -d` (so swapping files between the app's check and signing is caught), refuses
+   symbolic links, re-stamps `KeylingSource` to the local checkout, clears extended attributes,
+   signs with Jan's identity and installs through the same detached swap with cdhash check and
+   rollback.
+
+No `.sig`, a bad `.sig`, a 404, any failed check or a network error shows the plain reason and offers
+"Build on This Mac", which is the existing local build from the verified signed tag (after another
+Touch ID). There is no GitHub artifact attestation: that needs a public repo or GitHub Enterprise.
+
+What remains:
+
+- **The window before Jan signs.** Between CI uploading the zip and `scripts/release.sh` signing it,
+  someone with Jan's GitHub account (or a compromised Actions runner) could replace the zip and its
+  `.sha256` with a build stamped with the right commit. release.sh's checks (commit, version, bundle
+  id) narrow that but cannot see what code is inside, so Jan would sign it. Trust in that window is
+  trust in GitHub, the runner image and the pinned `actions/checkout`. A local build from the signed
+  tag has no such window: its source comes through git and the tag signature is checked.
+- **After Jan signs**, a swapped zip fails the signature and Keyling falls back to building.
+- **Optional extra: a tag ruleset** restricting who may create `v*` tags. GitHub's docs say rulesets
+  are for "customers on GitHub Team and GitHub Enterprise plans"
+  (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets); this repo is private on a personal account, so it is not
+  available here without a paid plan. The tag signature covers the same risk.
 
 ## Testing
 

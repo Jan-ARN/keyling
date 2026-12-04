@@ -156,6 +156,8 @@ struct UpdateOffer: Equatable {
     var commits: [IncomingCommit] = []
     var more = 0
     var blockers: [String] = []
+    /// For a release: whether its tag is signed by a key compiled into this app. Only `.valid` is offered.
+    var signature: TagSignature = .valid
 
     var title: String {
         switch kind {
@@ -272,13 +274,15 @@ enum UpdateCheck {
 
     /// The offer for a release, from what is in the checkout now. The local tag must be the one
     /// GitHub listed, and the commit must be on GitHub's main.
-    static func releaseOffer(_ r: RemoteRelease, remoteMain: String?, installed: BuildStamp, exists: Bool, git: Git) -> UpdateOffer {
-        var o = UpdateOffer(kind: .release(r), target: r.commit)
+    static func releaseOffer(_ r: RemoteRelease, remoteMain: String?, installed: BuildStamp, exists: Bool, git: Git,
+                             signature: (RemoteRelease) -> TagSignature) -> UpdateOffer {
+        var o = UpdateOffer(kind: .release(r), target: r.commit, signature: .unreadable)
         let f = facts(exists: exists, git: git)
         guard f.exists else {
             o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
             return o
         }
+        o.signature = signature(r)
         let local = git(["rev-parse", "--verify", "-q", "refs/tags/\(r.name)"])
         let localCommit = git(["rev-parse", "--verify", "-q", "refs/tags/\(r.name)^{commit}"])
         if local == r.object, localCommit == r.commit {
@@ -294,6 +298,27 @@ enum UpdateCheck {
         }
         if f.hasFilter { o.blockers.append("The checkout's git config sets a filter. Remove it, then update again.") }
         return o
+    }
+
+    /// The tag object GitHub listed, byte for byte as git stores it (its hash is what ls-remote named).
+    static func tagObject(source: String, object: String) -> String? {
+        guard object.wholeMatch(of: #/[0-9a-f]{40}/#) != nil, let r = SafeGit.run(SafeGit.tool, source, ["cat-file", "tag", object]),
+              r.status == 0 else { return nil }
+        return r.output
+    }
+
+    static func checkSignature(source: String) -> (RemoteRelease) -> TagSignature {
+        // A lightweight tag names the commit itself and carries no signature.
+        { $0.object == $0.commit ? .unsigned : ReleaseSigning.verifyTag(tagObject(source: source, object: $0.object), release: $0) }
+    }
+
+    /// What the window says about a newer release that is not offered.
+    static func refusal(_ o: UpdateOffer) -> String? {
+        switch o.signature {
+        case .valid: nil
+        case .unsigned, .wrongKey: "Release \(o.title) is not signed by you, so Keyling does not install it."
+        case .unreadable: "Could not read the signature of \(o.title). Check again later."
+        }
     }
 
     /// Jan's own way to build unreleased work: local main, in the checkout.
@@ -356,13 +381,19 @@ enum UpdateCheck {
 // MARK: - Running build.sh
 
 enum UpdateStage: Int, CaseIterable, Comparable {
-    case downloading, building, signing, installing, restarting
+    case downloading, verifying, building, signing, installing, restarting
 
     static func < (a: UpdateStage, b: UpdateStage) -> Bool { a.rawValue < b.rawValue }
+
+    /// The stages one update goes through: the CI build is downloaded and checked, a local one is built.
+    static func route(prebuilt: Bool) -> [UpdateStage] {
+        prebuilt ? [.downloading, .verifying, .signing, .installing, .restarting] : [.downloading, .building, .signing, .installing, .restarting]
+    }
 
     var title: String {
         switch self {
         case .downloading: "Downloading changes"
+        case .verifying: "Checking the download"
         case .building: "Building"
         case .signing: "Signing"
         case .installing: "Installing"
@@ -373,6 +404,7 @@ enum UpdateStage: Int, CaseIterable, Comparable {
     init?(marker: String) {
         switch marker {
         case "downloading": self = .downloading
+        case "verifying": self = .verifying
         case "building": self = .building
         case "signing": self = .signing
         case "installing": self = .installing
@@ -381,24 +413,35 @@ enum UpdateStage: Int, CaseIterable, Comparable {
         }
     }
 
-    /// The share of the bar each stage fills; building takes most of the time.
-    var range: ClosedRange<Double> {
-        switch self {
-        case .downloading: 0...0.05
-        case .building: 0.05...0.8
-        case .signing: 0.8...0.9
-        case .installing: 0.9...0.97
-        case .restarting: 0.97...1
+    /// The share of the bar each stage fills: building, or downloading the CI build, takes most of the time.
+    func range(prebuilt: Bool) -> ClosedRange<Double> {
+        switch (self, prebuilt) {
+        case (.downloading, false): 0...0.05
+        case (.downloading, true): 0...0.55
+        case (.verifying, _): 0.55...0.65
+        case (.building, _): 0.05...0.8
+        case (.signing, false): 0.8...0.9
+        case (.signing, true): 0.65...0.9
+        case (.installing, _): 0.9...0.97
+        case (.restarting, _): 0.97...1
         }
     }
 
-    /// Cancel stops build.sh before anything outside the checkout changes.
-    var cancellable: Bool { self == .building || self == .signing }
+    var range: ClosedRange<Double> { range(prebuilt: false) }
+
+    /// Cancel stops before anything outside the checkout changes.
+    func cancellable(prebuilt: Bool) -> Bool {
+        self == .signing || (prebuilt ? self == .downloading : self == .building)
+    }
+
+    var cancellable: Bool { cancellable(prebuilt: false) }
 }
 
 /// build.sh's output, read line by line: `::stage`, `::progress`, swift's `[n/m]`, `::failed`, `::ready`.
 struct UpdateProgress: Equatable {
     var stage: UpdateStage = .downloading
+    /// Installing the CI build of a release instead of building it here.
+    var prebuilt = false
     var fraction = 0.0
     var failure: String?
     var logPath: String?
@@ -417,7 +460,7 @@ struct UpdateProgress: Equatable {
             case "stage":
                 if let s = UpdateStage(marker: value), s >= stage {
                     stage = s
-                    advance(to: s.range.lowerBound)
+                    advance(to: s.range(prebuilt: prebuilt).lowerBound)
                 }
             case "progress": if let f = Double(value) { advance(to: f) }
             case "failed": failure = PromptText.clean(value, cap: 160)
@@ -433,6 +476,14 @@ struct UpdateProgress: Equatable {
             let r = UpdateStage.building.range
             advance(to: r.lowerBound + (r.upperBound - r.lowerBound) * min(n / total, 1))
         }
+    }
+
+    var cancellable: Bool { stage.cancellable(prebuilt: prebuilt) }
+
+    /// Download progress (0...1) within the downloading stage of the CI build.
+    mutating func downloaded(_ share: Double) {
+        let r = UpdateStage.downloading.range(prebuilt: prebuilt)
+        advance(to: r.lowerBound + (r.upperBound - r.lowerBound) * min(max(share, 0), 1))
     }
 
     private mutating func advance(to value: Double) { fraction = min(max(fraction, value), 1) }
@@ -472,7 +523,96 @@ enum UpdateCommand {
          "--source", source]
     }
 
+    /// build.sh at the release's own commit checks the zip again, signs and installs the CI build.
+    static func prebuiltArguments(buildDir: String, pid: Int32, target: String, source: String, zip: String, sha256: String) -> [String] {
+        ["/bin/zsh", "-l", "-i", "-c", #"exec "$@""#, "zsh", buildDir + "/build.sh", "install-prebuilt", "--pid", String(pid), "--expect", target,
+         "--source", source, "--zip", zip, "--sha256", sha256]
+    }
+
     static var worktree: String { Support.path("update-build") }
+    static var download: URL { URL(fileURLWithPath: Support.path("update-download"), isDirectory: true) }
+}
+
+/// The one Touch ID an update asks for. When the release may be downloaded, it is the prompt that
+/// opens Keyling's gh token, in this process only: the agent's unlock window is not opened or extended.
+enum UpdateToken {
+    static let secretID = "gh"
+
+    static func confirm(_ what: String, download: Bool) throws -> String? {
+        guard download, let record = try? Secrets.load(secretID), let policy = try? record.decodedPolicy(),
+              policy.profile == ProxyProfile.github.name || SecretOps.isGh(policy.binary)
+        else {
+            try TouchID.confirm(what)
+            return nil
+        }
+        if policy.tierValue == .c {
+            try TouchID.confirm(what)
+            return try? Secrets.open(record, reason: what)
+        }
+        return try Secrets.open(record, reason: what + " (downloads it from GitHub with your gh token)")
+    }
+}
+
+/// Downloads and checks the CI build of a signed release. Runs on the updater's queue.
+enum PrebuiltFetch {
+    static func run(_ r: RemoteRelease, fetch: GitHubFetch, folder: URL, progress: @escaping (Double) -> Void,
+                    verifying: () -> Void) -> Result<(zip: URL, sha256: String), PrebuiltRefusal> {
+        defer { fetch.close() }
+        let fm = FileManager.default
+        try? fm.removeItem(at: folder)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return .failure(PrebuiltRefusal(reason: "Could not make a folder for the download."))
+        }
+        func get(_ url: URL, _ accept: String, _ file: URL, _ max: Int, _ onProgress: ((Double) -> Void)? = nil) -> PrebuiltRefusal? {
+            do {
+                try fetch.get(url, accept: accept, to: file, maxBytes: max, progress: onProgress)
+                return nil
+            } catch GitHubFetch.Failure.status(let status) {
+                return PrebuiltRefusal(reason: Prebuilt.httpReason(status, tag: r.name))
+            } catch GitHubFetch.Failure.tooLarge {
+                return PrebuiltRefusal(reason: "The download from GitHub is larger than expected.")
+            } catch GitHubFetch.Failure.cancelled {
+                return PrebuiltRefusal(reason: "Update cancelled. Nothing changed.")
+            } catch {
+                return PrebuiltRefusal(reason: "Could not reach GitHub to download \(r.name).")
+            }
+        }
+        guard let releaseURL = Prebuilt.releaseURL(tag: r.name) else { return .failure(PrebuiltRefusal(reason: "\(r.name) is not a release name.")) }
+        let json = folder.appendingPathComponent("release.json")
+        if let refusal = get(releaseURL, "application/vnd.github+json", json, 1 << 20) { return .failure(refusal) }
+        let assets: PrebuiltAssets
+        switch Prebuilt.parseAssets((try? Data(contentsOf: json)) ?? Data(), tag: r.name) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let a): assets = a
+        }
+        let checksumFile = folder.appendingPathComponent(assets.checksum.name)
+        let signatureFile = folder.appendingPathComponent(assets.signature.name)
+        let zip = folder.appendingPathComponent(assets.zip.name)
+        let octet = "application/octet-stream"
+        for (asset, file) in [(assets.checksum, checksumFile), (assets.signature, signatureFile)] {
+            if let refusal = get(Prebuilt.assetURL(asset), octet, file, Prebuilt.maxSmallBytes) { return .failure(refusal) }
+        }
+        if let refusal = get(Prebuilt.assetURL(assets.zip), octet, zip, Prebuilt.maxZipBytes, progress) { return .failure(refusal) }
+        verifying()
+        guard (try? zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) == assets.zip.size, let sha = try? Prebuilt.sha256(ofFile: zip) else {
+            return .failure(PrebuiltRefusal(reason: "The download is incomplete."))
+        }
+        let text = { (url: URL) in (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        if let refusal = Prebuilt.verify(zipSHA256: sha, checksumText: text(checksumFile), signatureText: text(signatureFile), release: r) {
+            return .failure(refusal)
+        }
+        let unpacked = folder.appendingPathComponent("check")
+        switch Prebuilt.unpack(zip, into: unpacked) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let app):
+            let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+            if let refusal = Prebuilt.checkBundle(info, release: r) { return .failure(refusal) }
+        }
+        try? fm.removeItem(at: unpacked)
+        return .success((zip, sha))
+    }
 }
 
 // MARK: - The app's updater
@@ -490,12 +630,16 @@ final class UpdateCenter: NSObject, ObservableObject {
         case checking
         case running(UpdateProgress)
         case failed(summary: String, progress: UpdateProgress?)
+        /// The CI build could not be used; the release can still be built on this Mac.
+        case fallback(reason: String, offer: UpdateOffer)
     }
 
     @Published var offer: UpdateOffer?
     @Published var latestMain: UpdateOffer?
     @Published var activity: Activity = .idle
     @Published var notice: String?
+    /// A newer release whose tag is not signed by Jan's key: said in the window, never offered.
+    @Published var refusal: String?
     @Published var installed = BuildStamp.current
     @Published var lastChecked: Date?
     @Published var autoCheck: Bool {
@@ -505,6 +649,7 @@ final class UpdateCenter: NSObject, ObservableObject {
     private var remote: RemoteState?
     private var timer: Timer?
     private var process: ReleaseProcess?
+    private var download: GitHubFetch?
     private var cancelling = false
     private var window: NSWindow?
     private let queue = DispatchQueue(label: "keyling.updater")
@@ -515,9 +660,11 @@ final class UpdateCenter: NSObject, ObservableObject {
     }
 
     #if DEBUG
-    convenience init(preview offer: UpdateOffer?, installed: BuildStamp, activity: Activity = .idle, latestMain: UpdateOffer? = nil) {
+    convenience init(preview offer: UpdateOffer?, installed: BuildStamp, activity: Activity = .idle, latestMain: UpdateOffer? = nil,
+                     refusal: String? = nil) {
         self.init()
         self.offer = offer
+        self.refusal = refusal
         self.installed = installed
         self.activity = activity
         self.latestMain = latestMain
@@ -546,7 +693,10 @@ final class UpdateCenter: NSObject, ObservableObject {
     /// silent and keeps the last known state.
     func check() {
         guard !isRunning, activity != .checking else { return }
-        if case .failed = activity {} else { activity = .checking }
+        switch activity {
+        case .failed, .fallback: break
+        default: activity = .checking
+        }
         let installed = self.installed
         queue.async { [weak self] in
             var state: RemoteState?
@@ -574,39 +724,46 @@ final class UpdateCenter: NSObject, ObservableObject {
     func refreshLocal() {
         let installed = self.installed, remote = self.remote
         queue.async { [weak self] in
-            let (offer, main) = Self.evaluate(installed: installed, remote: remote)
+            let (offer, main, refusal) = Self.evaluate(installed: installed, remote: remote)
             DispatchQueue.main.async {
                 self?.offer = offer
                 self?.latestMain = main
+                self?.refusal = refusal
             }
         }
     }
 
-    private static func evaluate(installed: BuildStamp, remote: RemoteState?) -> (UpdateOffer?, UpdateOffer?) {
+    private static func evaluate(installed: BuildStamp, remote: RemoteState?) -> (UpdateOffer?, UpdateOffer?, String?) {
         let source = installed.sourcePath
         var isDir: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: source, isDirectory: &isDir) && isDir.boolValue
         let git: UpdateCheck.Git = { SafeGit.output(SafeGit.tool, source, $0) }
         let release = remote.flatMap { r in UpdateCheck.newest(r, installed: installed).map { (r, $0) } }
-        let offer = release.map { UpdateCheck.releaseOffer($0.1, remoteMain: $0.0.main, installed: installed, exists: exists, git: git) }
-        return (offer, UpdateCheck.latestMainOffer(installed: installed, exists: exists, git: git))
+        let checked = release.map {
+            UpdateCheck.releaseOffer($0.1, remoteMain: $0.0.main, installed: installed, exists: exists, git: git,
+                                     signature: UpdateCheck.checkSignature(source: source))
+        }
+        let offer = checked?.signature == .valid ? checked : nil
+        return (offer, UpdateCheck.latestMainOffer(installed: installed, exists: exists, git: git), checked.flatMap(UpdateCheck.refusal))
     }
 
     // MARK: Updating
 
     /// Touch ID, then fetch and check the release (or local main), pick where to build, run build.sh.
-    func install(_ shown: UpdateOffer) {
+    /// A release is installed from its CI build when it has a signed one, else built here.
+    func install(_ shown: UpdateOffer, prebuilt: Bool = true) {
         guard !isRunning, shown.blockers.isEmpty else { return }
         notice = nil
         activity = .running(UpdateProgress())
         let installed = self.installed, remote = self.remote
         queue.async { [weak self] in
             var buildDir = installed.sourcePath
+            var token: String?
             let failure: String? = {
                 do {
                     let what = shown.kind == .latestMain ? "build and install Keyling from main \(shown.target.prefix(7))"
                                                           : "install Keyling \(shown.title)"
-                    try TouchID.confirm(what)
+                    token = try UpdateToken.confirm(what, download: prebuilt && shown.kind != .latestMain)
                 } catch {
                     return "Touch ID was not confirmed, so nothing changed."
                 }
@@ -617,10 +774,12 @@ final class UpdateCenter: NSObject, ObservableObject {
                     guard UpdateCheck.network(UpdateCheck.fetchArguments(source: source, release: r.name), timeout: 180) != nil else {
                         return "Could not download \(r.name) from GitHub. Nothing changed."
                     }
-                    offer = UpdateCheck.releaseOffer(r, remoteMain: remote?.main, installed: installed, exists: true, git: git)
+                    offer = UpdateCheck.releaseOffer(r, remoteMain: remote?.main, installed: installed, exists: true, git: git,
+                                                     signature: UpdateCheck.checkSignature(source: source))
                     guard git(["rev-parse", "--verify", "-q", "refs/tags/\(r.name)^{commit}"]) == r.commit else {
                         return "The downloaded \(r.name) is not the one GitHub listed. Nothing changed."
                     }
+                    if let refusal = UpdateCheck.refusal(offer) { return refusal }
                 } else if let fresh = UpdateCheck.latestMainOffer(installed: installed, exists: true, git: git) {
                     offer = fresh
                 }
@@ -648,6 +807,8 @@ final class UpdateCenter: NSObject, ObservableObject {
                 if let failure {
                     Self.cleanUp(source: installed.sourcePath)
                     self.activity = .failed(summary: failure, progress: nil)
+                } else if case .release(let r) = shown.kind, let token {
+                    self.installPrebuilt(r, offer: shown, buildDir: buildDir, source: installed.sourcePath, token: token)
                 } else {
                     self.runBuild(buildDir: buildDir, source: installed.sourcePath, target: shown.target)
                 }
@@ -665,18 +826,60 @@ final class UpdateCenter: NSObject, ObservableObject {
         DispatchQueue.global(qos: .utility).async { removeWorktree(source: source) }
     }
 
+    private func installPrebuilt(_ r: RemoteRelease, offer: UpdateOffer, buildDir: String, source: String, token: String) {
+        var progress = UpdateProgress()
+        progress.prebuilt = true
+        activity = .running(progress)
+        cancelling = false
+        let fetch = GitHubFetch(token: token)
+        download = fetch
+        let folder = UpdateCommand.download
+        let update: (@escaping (inout UpdateProgress) -> Void) -> Void = { [weak self] change in
+            DispatchQueue.main.async {
+                guard let self, case .running(var p) = self.activity else { return }
+                change(&p)
+                self.activity = .running(p)
+            }
+        }
+        queue.async { [weak self] in
+            let outcome = PrebuiltFetch.run(r, fetch: fetch, folder: folder, progress: { share in update { $0.downloaded(share) } },
+                                            verifying: { update { $0.feed("::stage verifying") } })
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.download = nil
+                switch outcome {
+                case .success(let file):
+                    self.run(UpdateCommand.prebuiltArguments(buildDir: buildDir, pid: getpid(), target: r.commit, source: source,
+                                                             zip: file.zip.path, sha256: file.sha256),
+                             buildDir: buildDir, source: source)
+                case .failure(let refusal):
+                    Self.cleanUp(source: source)
+                    if self.cancelling {
+                        self.activity = .idle
+                        self.notice = "Update cancelled. Nothing changed."
+                    } else {
+                        self.activity = .fallback(reason: refusal.reason, offer: offer)
+                    }
+                }
+            }
+        }
+    }
+
     private func runBuild(buildDir: String, source: String, target: String) {
         var progress = UpdateProgress()
         progress.stage = .building
         progress.fraction = UpdateStage.building.range.lowerBound
         activity = .running(progress)
         cancelling = false
+        run(UpdateCommand.arguments(buildDir: buildDir, pid: getpid(), target: target, source: source), buildDir: buildDir, source: source)
+    }
+
+    private func run(_ argv: [String], buildDir: String, source: String) {
         let process = ReleaseProcess()
         self.process = process
         let env = AndroidRelease.environment(home: Home.path, user: AndroidRelease.userName, tmp: Home.temporary.path)
         do {
-            try process.start(argv: UpdateCommand.arguments(buildDir: buildDir, pid: getpid(), target: target, source: source),
-                              environment: env, directory: buildDir,
+            try process.start(argv: argv, environment: env, directory: buildDir,
                               onLines: { [weak self] lines in
                                   guard let self, case .running(var p) = self.activity else { return }
                                   for line in lines { p.feed(line) }
@@ -717,13 +920,21 @@ final class UpdateCenter: NSObject, ObservableObject {
     }
 
     func cancel() {
-        guard case .running(let p) = activity, p.stage.cancellable, let process else { return }
-        cancelling = true
-        process.terminate()
+        guard case .running(let p) = activity, p.cancellable else { return }
+        if let download {
+            cancelling = true
+            download.cancel()
+        } else if let process {
+            cancelling = true
+            process.terminate()
+        }
     }
 
     func dismissFailure() {
-        if case .failed = activity { activity = .idle }
+        switch activity {
+        case .failed, .fallback: activity = .idle
+        default: break
+        }
     }
 
     private func readSwapResult() {

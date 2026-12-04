@@ -26,6 +26,7 @@ struct UpdateView: View {
             switch center.activity {
             case .running(let p): running(p)
             case .failed(let summary, let p): failed(summary, p)
+            case .fallback(let reason, _): fallback(reason)
             case .idle, .checking:
                 if let offer = shownOffer { available(offer) } else { upToDate }
             }
@@ -63,6 +64,7 @@ struct UpdateView: View {
         switch center.activity {
         case .running(let p): return p.stage == .restarting ? "Restarting Keyling" : "Updating Keyling"
         case .failed: return "The update did not finish"
+        case .fallback(_, let offer): return "Keyling \(offer.title) can't be downloaded"
         case .idle, .checking:
             guard let offer = shownOffer else { return "Keyling is up to date" }
             return showingMain ? "Build Keyling from \(offer.title)" : "Keyling \(offer.title) is available"
@@ -72,8 +74,11 @@ struct UpdateView: View {
     private var subline: String {
         let have = "You have \(center.installed.label)."
         switch center.activity {
-        case .running(let p): return "\(p.stage.title)…"
+        case .running(let p):
+            if p.prebuilt, p.stage == .downloading, let offer = center.offer { return "Downloading \(offer.title) from GitHub…" }
+            return "\(p.stage.title)…"
         case .failed: return "Your current Keyling stays as it is."
+        case .fallback: return "Nothing changed. Keyling can build it on this Mac instead."
         case .checking: return "Checking GitHub for a new release…"
         case .idle:
             if let notice = center.notice { return notice }
@@ -128,6 +133,9 @@ struct UpdateView: View {
 
     private var upToDate: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let refusal = center.refusal {
+                Banner(text: refusal, systemImage: "exclamationmark.shield", color: Theme.warning)
+            }
             if let main = center.latestMain {
                 Button("Build latest main (\(main.target.prefix(7))\(main.changeCount > 0 ? ", " + Plural.count(main.changeCount, "change") : ""))…") {
                     showingMain = true
@@ -142,7 +150,7 @@ struct UpdateView: View {
         VStack(alignment: .leading, spacing: 12) {
             ProgressBar(fraction: p.fraction)
             HStack(spacing: 0) {
-                ForEach(UpdateStage.allCases, id: \.self) { stage in
+                ForEach(UpdateStage.route(prebuilt: p.prebuilt), id: \.self) { stage in
                     StageLabel(stage: stage, current: p.stage)
                         .frame(maxWidth: .infinity, alignment: stage == .downloading ? .leading : stage == .restarting ? .trailing : .center)
                 }
@@ -166,6 +174,16 @@ struct UpdateView: View {
                 }
             }
             if let log = p?.log, !log.isEmpty { details(log) }
+        }
+    }
+
+    private func fallback(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Banner(text: reason, systemImage: "exclamationmark.triangle", color: Theme.warning)
+            Label("Building takes a few minutes. macOS will ask for Touch ID, then for the signing keychain password.", systemImage: "hammer")
+                .font(.callout)
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -220,12 +238,15 @@ struct UpdateView: View {
         switch center.activity {
         case .running(let p):
             Button("Cancel") { center.cancel() }
-                .disabled(!p.stage.cancellable)
+                .disabled(!p.cancellable)
         case .failed:
             Button("Close") { center.dismissFailure() }
             if let offer = shownOffer, offer.blockers.isEmpty {
                 Button("Try Again") { center.install(offer) }.buttonStyle(.accent)
             }
+        case .fallback(_, let offer):
+            Button("Close") { center.dismissFailure() }
+            Button("Build on This Mac") { center.install(offer, prebuilt: false) }.buttonStyle(.accent)
         case .idle, .checking:
             if let offer = shownOffer {
                 Button(showingMain ? "Back" : "Later") {
@@ -252,7 +273,7 @@ private struct StageLabel: View {
             if stage < current {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
             }
-            Text(stage == .downloading ? "Download" : stage.title)
+            Text(stage == .downloading ? "Download" : stage == .verifying ? "Check" : stage.title)
         }
         .font(.caption.weight(stage == current ? .semibold : .regular))
         .foregroundStyle(stage == current ? Theme.accent : stage < current ? Theme.muted : Theme.faint)

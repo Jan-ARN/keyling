@@ -7,37 +7,56 @@
 # "Update and Restart" runs (Updater.swift): it builds only that exact commit (in the checkout or in
 # a temporary worktree of it), prints `::stage` / `::progress` lines for the app's progress bar, and
 # leaves a detached step that swaps the app in once Keyling has quit.
+#
+# `./build.sh install-prebuilt --pid <pid> --expect <commit> --zip <path> --sha256 <hex> [--source <checkout>]`
+# installs a release's CI build instead of building it: run from a checkout at that release, it
+# checks the zip and the app inside, signs it with Jan's key and swaps it in like `update`.
+#
+# `./build.sh bundle` builds and assembles build/Keyling.app without signing it (release.yml).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    printf 'usage: ./build.sh [install | update --pid <pid> --expect <40-hex commit> [--source <checkout>]]\n' >&2
+    printf 'usage: ./build.sh [install | bundle | update --pid <pid> --expect <40-hex commit> [--source <checkout>]\n' >&2
+    printf '                  | install-prebuilt --pid <pid> --expect <40-hex commit> --zip <path> --sha256 <hex> [--source <checkout>]]\n' >&2
     exit 64
 }
 # Before anything else, so a wrong call never builds or touches the signing keychain.
-MODE=build PID= EXPECT= SOURCE=
+MODE=build PID= EXPECT= SOURCE= ZIP= SHA256=
 case "${1:-}" in
     "") ;;
     install) MODE=install; [[ $# -eq 1 ]] || usage ;;
-    update)
-        MODE=update
+    bundle) MODE=bundle; [[ $# -eq 1 ]] || usage ;;
+    update | install-prebuilt)
+        MODE=$1
+        [[ $MODE == install-prebuilt ]] && MODE=prebuilt
         shift
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 --pid) [[ $# -ge 2 ]] || usage; PID=$2; shift 2 ;;
                 --expect) [[ $# -ge 2 ]] || usage; EXPECT=$2; shift 2 ;;
                 --source) [[ $# -ge 2 && $2 == /* && -d $2 ]] || usage; SOURCE=$2; shift 2 ;;
+                --zip) [[ $MODE == prebuilt && $# -ge 2 && $2 == /* && -f $2 ]] || usage; ZIP=$2; shift 2 ;;
+                --sha256) [[ $MODE == prebuilt && $# -ge 2 ]] || usage; SHA256=$2; shift 2 ;;
                 *) usage ;;
             esac
         done
         [[ $PID =~ ^[1-9][0-9]*$ && $EXPECT =~ ^[0-9a-f]{40}$ ]] || usage
+        if [[ $MODE == prebuilt ]]; then [[ -n $ZIP && $SHA256 =~ ^[0-9a-f]{64}$ ]] || usage; fi
         ;;
     *) usage ;;
 esac
 if [[ ${KEYLING_BUILD_ARGS_ONLY:-} == 1 ]]; then
-    printf '%s %s %s %s\n' "$MODE" "$PID" "$EXPECT" "$SOURCE"
+    if [[ $MODE == prebuilt ]]; then
+        printf '%s %s %s %s %s %s\n' "$MODE" "$PID" "$EXPECT" "$SOURCE" "$ZIP" "$SHA256"
+    else
+        printf '%s %s %s %s\n' "$MODE" "$PID" "$EXPECT" "$SOURCE"
+    fi
     exit 0
 fi
+# update and install-prebuilt report to the app and end in the detached swap.
+SWAPS=NO
+if [[ $MODE == update || $MODE == prebuilt ]]; then SWAPS=YES; fi
 
 # Signing with a stable identity keeps keychain "Always Allow" grants valid across rebuilds.
 # Pinned by SHA-1 to "Apple Development: 72962267+Jan-ARN@users.noreply.github.com" (Personal Team); a name would also
@@ -57,14 +76,14 @@ SCRATCH=
 # Relock the signing keychain however the script ends: while it is unlocked, any process
 # running as Jan could sign its own binary with his certificate.
 cleanup() {
-    security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true
+    if [[ $MODE != bundle ]]; then security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true; fi
     if [[ -n $SCRATCH ]]; then rm -rf "$SCRATCH"; fi
 }
 trap cleanup EXIT
 # Cancel in the app sends TERM to the whole group; exiting runs the EXIT trap.
 trap 'exit 143' TERM INT
 
-if [[ $MODE == update ]]; then
+if [[ $SWAPS == YES ]]; then
     mkdir -p "$LOGS"
     LOG=$LOGS/update.log
     : >"$LOG"
@@ -83,7 +102,7 @@ replace_step() {
     step "$1"
 }
 fail() {
-    if [[ $MODE == update ]]; then printf '::failed %s\n' "$1"; fi
+    if [[ $SWAPS == YES ]]; then printf '::failed %s\n' "$1"; fi
     printf '\n  ✗ %s\n\n' "$1"
     grep -E "error:" "$LOG" | sed 's/^/    /' | head -20 || true
     printf '\n  Full log: %s\n' "$LOG"
@@ -180,7 +199,7 @@ swap_in() {
     /usr/bin/open "$app"
 }
 
-if [[ $MODE == update ]] && "${GIT[@]}" config --local --includes --get-regexp '^filter\.' >/dev/null 2>&1; then
+if [[ $SWAPS == YES ]] && "${GIT[@]}" config --local --includes --get-regexp '^filter\.' >/dev/null 2>&1; then
     # git would run a filter command named in the checkout's own config, which agents can write.
     fail "The checkout's git config sets a filter. Remove it, then update again."
 fi
@@ -197,48 +216,81 @@ if [[ ! $BASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then BASE_TAG=; fi
 
 printf '\n  Keyling\n\n'
 START=$SECONDS
-PRODUCTS=.build/release
-SWIFT_ARGS=(-c release)
-if [[ -n ${KEYLING_SANDBOX:-} ]]; then SWIFT_ARGS+=(--disable-sandbox); fi
-if [[ $MODE == update ]]; then
+plist_get() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+if [[ $MODE == prebuilt ]]; then
     check_pinned
-    # A fresh build folder: .build in the checkout is writable by agents, and its objects
-    # would be linked in without showing up in the commit list.
-    SCRATCH=$(mktemp -d -t keyling-update)
-    PRODUCTS=$SCRATCH/release
-    SWIFT_ARGS+=(--scratch-path "$SCRATCH")
-fi
-stage building
-step "Building…"
-if [[ $MODE == update ]]; then
-    # Streamed, so the app can show swift's [n/m] lines as progress.
-    swift build "${SWIFT_ARGS[@]}" 2>&1 | tee -a "$LOG" || fail "Build failed"
-    check_pinned
+    # The app checked the download already; this checks it again, from the zip, in a folder of its own.
+    stage verifying
+    step "Checking the download…"
+    [[ $(shasum -a 256 "$ZIP" | cut -d' ' -f1) == "$SHA256" ]] || fail "The download does not match its checksum"
+    SCRATCH=$(mktemp -d -t keyling-prebuilt)
+    ditto -x -k "$ZIP" "$SCRATCH/unpacked" >>"$LOG" 2>&1 || fail "Could not unpack the download"
+    APP=$SCRATCH/unpacked/Keyling.app
+    [[ $(/bin/ls -A "$SCRATCH/unpacked") == Keyling.app && -d $APP && ! -L $APP ]] || fail "The download does not hold just Keyling.app"
+    [[ -z $(find "$APP" -type l -print -quit) ]] || fail "The download holds a symbolic link"
+    [[ -f $APP/Contents/MacOS/keyling && ! -L $APP/Contents/MacOS/keyling ]] || fail "The download has no keyling binary"
+    [[ $(plist_get "$APP" CFBundleIdentifier) == "$BUNDLE_ID" ]] || fail "The download is not Keyling"
+    [[ $(plist_get "$APP" KeylingCommit) == "$EXPECT" ]] || fail "The download was built from another commit"
+    [[ -n $VERSION_TAG && $(plist_get "$APP" KeylingVersion) == "$VERSION_TAG" ]] || fail "The download is not stamped as this release"
+    [[ $(plist_get "$APP" KeylingDirty) == false ]] || fail "The download was built from uncommitted changes"
+    # CI cannot know where Jan's checkout is; the local signature seals the corrected path.
+    plutil -replace KeylingSource -string "${SOURCE:-$(pwd -P)}" "$APP/Contents/Info.plist" || fail "Could not stamp the source folder"
+    xattr -cr "$APP"
+    replace_step "✓ Download checked"
 else
-    swift build "${SWIFT_ARGS[@]}" >"$LOG" 2>&1 || fail "Build failed"
+    # A CI bundle leaves the source empty (the app then assumes ~/workspace/dev-login); install-prebuilt sets it.
+    SOURCE_STAMP=${SOURCE:-$(pwd -P)}
+    if [[ $MODE == bundle ]]; then SOURCE_STAMP=; fi
+    PRODUCTS=.build/release
+    SWIFT_ARGS=(-c release)
+    if [[ -n ${KEYLING_SANDBOX:-} ]]; then SWIFT_ARGS+=(--disable-sandbox); fi
+    if [[ $MODE == update ]]; then
+        check_pinned
+        # A fresh build folder: .build in the checkout is writable by agents, and its objects
+        # would be linked in without showing up in the commit list.
+        SCRATCH=$(mktemp -d -t keyling-update)
+        PRODUCTS=$SCRATCH/release
+        SWIFT_ARGS+=(--scratch-path "$SCRATCH")
+    fi
+    stage building
+    step "Building…"
+    if [[ $MODE == update ]]; then
+        # Streamed, so the app can show swift's [n/m] lines as progress.
+        swift build "${SWIFT_ARGS[@]}" 2>&1 | tee -a "$LOG" || fail "Build failed"
+        check_pinned
+    else
+        swift build "${SWIFT_ARGS[@]}" >"$LOG" 2>&1 || fail "Build failed"
+    fi
+    replace_step "✓ Built ($((SECONDS - START)) s)"
+    APP=build/Keyling.app
+    rm -rf "$APP" build/DevLogin.app
+    mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+    cp "$PRODUCTS/keyling" "$APP/Contents/MacOS/"
+    rm -rf build/AppIcon.iconset
+    "$PRODUCTS/keyling" __render-icon build/AppIcon.iconset >>"$LOG" 2>&1 || fail "Icon failed"
+    iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 || fail "Icon failed"
+    cp Info.plist "$APP/Contents/"
+    # Before signing: the signature seals Info.plist. Read by BuildStamp (Updater.swift).
+    PLIST=$APP/Contents/Info.plist
+    plutil -insert KeylingCommit -string "$COMMIT" "$PLIST" \
+        && plutil -insert KeylingCommitDate -string "$COMMIT_DATE" "$PLIST" \
+        && plutil -insert KeylingBranch -string "$BRANCH" "$PLIST" \
+        && plutil -insert KeylingDirty -bool "$DIRTY" "$PLIST" \
+        && plutil -insert KeylingBuiltAt -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PLIST" \
+        && plutil -insert KeylingSource -string "$SOURCE_STAMP" "$PLIST" \
+        && plutil -insert KeylingVersion -string "${VERSION_TAG:-dev ${COMMIT:0:7}}" "$PLIST" \
+        && plutil -insert KeylingBaseVersion -string "$BASE_TAG" "$PLIST" \
+        || fail "Could not stamp the version"
+    if [[ -n $VERSION_TAG ]]; then plutil -replace CFBundleShortVersionString -string "${VERSION_TAG#v}" "$PLIST"; fi
 fi
-replace_step "✓ Built ($((SECONDS - START)) s)"
-APP=build/Keyling.app
-rm -rf "$APP" build/DevLogin.app
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$PRODUCTS/keyling" "$APP/Contents/MacOS/"
-rm -rf build/AppIcon.iconset
-"$PRODUCTS/keyling" __render-icon build/AppIcon.iconset >>"$LOG" 2>&1 || fail "Icon failed"
-iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 || fail "Icon failed"
-cp Info.plist "$APP/Contents/"
-# Before signing: the signature seals Info.plist. Read by BuildStamp (Updater.swift).
-PLIST=$APP/Contents/Info.plist
-plutil -insert KeylingCommit -string "$COMMIT" "$PLIST" \
-    && plutil -insert KeylingCommitDate -string "$COMMIT_DATE" "$PLIST" \
-    && plutil -insert KeylingBranch -string "$BRANCH" "$PLIST" \
-    && plutil -insert KeylingDirty -bool "$DIRTY" "$PLIST" \
-    && plutil -insert KeylingBuiltAt -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PLIST" \
-    && plutil -insert KeylingSource -string "${SOURCE:-$(pwd -P)}" "$PLIST" \
-    && plutil -insert KeylingVersion -string "${VERSION_TAG:-dev ${COMMIT:0:7}}" "$PLIST" \
-    && plutil -insert KeylingBaseVersion -string "$BASE_TAG" "$PLIST" \
-    || fail "Could not stamp the version"
-if [[ -n $VERSION_TAG ]]; then plutil -replace CFBundleShortVersionString -string "${VERSION_TAG#v}" "$PLIST"; fi
-progress 0.85
+if [[ $MODE == bundle ]]; then
+    step "✓ $APP, not signed"
+    printf '\n'
+    rm -f "$LOG"
+    exit 0
+fi
+if [[ $MODE == update ]]; then progress 0.85; fi
 # Hardened runtime: blocks DYLD_INSERT_LIBRARIES and unsigned code from being loaded into the app,
 # which holds keychain access and the Accessibility permission.
 stage signing
@@ -268,7 +320,7 @@ if [[ $MODE == install ]]; then
     if [[ $APP_WAS_RUNNING == 1 ]]; then open ~/Applications/Keyling.app; step "✓ Keyling restarted"; fi
     printf '\n'
     rm -f "$LOG"
-elif [[ $MODE == update ]]; then
+elif [[ $SWAPS == YES ]]; then
     stage installing
     step "Installing…"
     mkdir -p ~/Applications
