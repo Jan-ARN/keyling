@@ -147,6 +147,63 @@ final class ShellSandboxTests: XCTestCase {
         }
     }
 
+    func testQuotedArgumentsAndOutputFiltersStayPlain() throws {
+        let repo = home + "/workspace/app"
+        git("init", "-q")
+        let top = DeleteGuard.canonical(repo)
+        let failing = #"cd \#(repo) && git commit -q -am "test(personal-chat): drop the mock" && git merge --no-edit origin/perf/x"#
+        XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, stashes: false, commitsFirst: .all))
+        let wrapped = "source /s.sh && eval '" + "git commit -m 'a; b && c' && git merge x".replacingOccurrences(of: "'", with: #"'''"#)
+            + "' < /dev/null && pwd -P >| /tmp/cwd"
+        let payload = try XCTUnwrap(ShellSandbox.evalPayload(wrapped))
+        XCTAssertEqual(ShellSandbox.gitSegments(payload)?.map(\.words),
+                       [["git", "commit", "-m", "a; b && c"], ["git", "merge", "x"]])
+        XCTAssertEqual(ShellSandbox.plainGit(payload, cwd: repo)?.commitsFirst, .staged)
+        XCTAssertEqual(ShellSandbox.plainGit("git fetch 2>&1 && git merge x 2>&1 | tail -20", cwd: repo)?.repo, top)
+        XCTAssertEqual(ShellSandbox.plainGit("git pull | grep -v 'Already up'", cwd: repo)?.repo, top)
+        XCTAssertNil(ShellSandbox.plainGit("git commit -am x; git merge y", cwd: repo)?.commitsFirst, "the commit may fail")
+        XCTAssertNil(ShellSandbox.plainGit("git merge y && git commit -am x", cwd: repo)?.commitsFirst, "after the rewrite")
+        for command in [#"git commit -m "$(rm -rf src)" && git merge x"#, "git commit -m \"`rm -rf src`\" && git merge x",
+                        #"git merge "--force" x"#, "git checkout 'src'", #"git checkout "x && rm -rf ~"#, "git merge x | cat",
+                        "git merge x | tail | sh", "git merge x || git merge --abort", "git merge x > out", "git checkout src/*",
+                        "git merge x 2>&1 >out", #"git commit -m "a\" && git merge x"#] {
+            XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
+        }
+    }
+
+    func testNonPlainRewritesAreCaughtBeforeTheyRun() {
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git merge x && npm test"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git checkout $BRANCH"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull || true"))
+        XCTAssertFalse(ShellSandbox.needsPlainGit(#"git commit -m "fix(x): explain git merge" && npm test"#), "only quoted")
+        XCTAssertFalse(ShellSandbox.needsPlainGit("git stash list | cat"))
+        XCTAssertFalse(ShellSandbox.needsPlainGit("git log --merges | cat"))
+        XCTAssertFalse(ShellSandbox.needsPlainGit(#"git commit -qam "a(b)" && git merge x 2>&1 | tail -5"#))
+    }
+
+    /// The commit runs first, so the files it commits are no longer uncommitted work by the time
+    /// the merge replaces them.
+    func testCommitBeforeMergeLetsTheMergeReplaceTheFiles() throws {
+        let app = home + "/workspace/app"
+        try "1\n2\n3\n4\n5\n".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        git("init", "-q", "-b", "master")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        git("checkout", "-qb", "two")
+        try "1\n2\n3\n4\nfive\n".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        git("commit", "-qam", "two")
+        git("checkout", "-q", "master")
+        try "one\n2\n3\n4\n5\n".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        let command = #"git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam "feat(a): mine" && git merge -q --no-edit two"#
+        XCTAssertNil(ShellSandbox.plainGitAllowance(command, cwd: app, home: DeleteGuard.canonical(home)), "-c stays refused")
+        git("config", "user.name", "t"); git("config", "user.email", "t@t"); git("config", "commit.gpgsign", "false")
+        let plain = #"git commit -qam "feat(a): mine" && git merge -q --no-edit two"#
+        let allowance = try XCTUnwrap(ShellSandbox.plainGitAllowance(plain, cwd: app, home: DeleteGuard.canonical(home)))
+        XCTAssertFalse(allowance.keep.contains(DeleteGuard.canonical(app) + "/src/a.rs"))
+        XCTAssertEqual(run("cd app && " + plain, git: allowance), 0)
+        XCTAssertEqual(try String(contentsOfFile: app + "/src/a.rs", encoding: .utf8), "one\n2\n3\n4\nfive\n")
+    }
+
     /// Unsandboxed, for setting up a repo.
     private func git(_ args: String...) {
         let p = Process()

@@ -220,21 +220,103 @@ enum ShellSandbox {
         var repo: String
         /// `git stash` must also take the changed files away; they go into the stash first.
         var stashes: Bool
+        /// A `git commit` chained with && before the first rewrite: what it commits is in git by then.
+        var commitsFirst: Commit? = nil
+    }
+
+    enum Commit: Equatable {
+        case staged, all
+    }
+
+    struct GitSegment: Equatable {
+        var words: [String]
+        /// Runs only when the segment before succeeded.
+        var afterAnd: Bool
+    }
+
+    /// The call split into commands on unquoted `&&` and `;`, quotes removed. Also allowed: `2>&1`
+    /// and one final `| tail`, `| head` or `| grep` with literal arguments. Nil for anything else the
+    /// shell would expand, redirect or run.
+    static func gitSegments(_ command: String) -> [GitSegment]? {
+        var text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let bar = unquotedPipe(text) {
+            guard isOutputFilter(text[text.index(after: bar)...]) else { return nil }
+            text = text[..<bar]
+        }
+        var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false
+        var quote: Character?
+        func endWord() { if inWord { words.append(word) }; word = ""; inWord = false }
+        func endSegment(_ and: Bool) -> Bool {
+            endWord()
+            guard !words.isEmpty else { return false }
+            segments.append(GitSegment(words: words, afterAnd: afterAnd))
+            words = []; afterAnd = and
+            return true
+        }
+        var i = text.startIndex
+        while i < text.endIndex {
+            let c = text[i]
+            if let open = quote {
+                if c == open { quote = nil } else if open == "\"" && "$`\\".contains(c) { return nil } else { word.append(c) }
+            } else if c == "'" || c == "\"" {
+                quote = c; inWord = true
+            } else if c == " " || c == "\t" {
+                endWord()
+            } else if !inWord, text[i...].hasPrefix("2>&1"), text[i...].dropFirst(4).first.map({ " \t;&".contains($0) }) ?? true {
+                i = text.index(i, offsetBy: 3)
+            } else if c == ";" {
+                guard endSegment(false) else { return nil }
+            } else if c == "&" {
+                let next = text.index(after: i)
+                guard next < text.endIndex, text[next] == "&", endSegment(true) else { return nil }
+                i = next
+            } else if "|`$<>(){}\\\n*?[]".contains(c) {
+                return nil
+            } else {
+                word.append(c); inWord = true
+            }
+            i = text.index(after: i)
+        }
+        guard quote == nil, endSegment(false) else { return nil }
+        return segments
+    }
+
+    private static func unquotedPipe(_ text: Substring) -> Substring.Index? {
+        var quote: Character?
+        for i in text.indices {
+            let c = text[i]
+            if let open = quote { if c == open { quote = nil } } else if c == "'" || c == "\"" { quote = c } else if c == "|" { return i }
+        }
+        return nil
+    }
+
+    /// `tail`, `head` or `grep` with plain words or single-quoted patterns: they only read the output.
+    private static func isOutputFilter(_ text: Substring) -> Bool {
+        text.range(of: #"^\s*(tail|head|grep)(\s+([A-Za-z0-9_.,:=+/-]+|'[^']*'))*\s*$"#, options: .regularExpression) != nil
+    }
+
+    /// The call holds a git command that rewrites the working tree but is not shaped as a plain git
+    /// call, so the sandbox would stop that command half-way.
+    static func needsPlainGit(_ command: String) -> Bool {
+        let unquoted = command.replacingOccurrences(of: #"'[^']*'|"[^"]*""#, with: "''", options: .regularExpression)
+        guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am)(\s|$|;)"#,
+                             options: .regularExpression) != nil else { return false }
+        guard let segments = gitSegments(command) else { return true }
+        return segments.enumerated().contains { index, segment in
+            !(segment.words.first == "git" || (index == 0 && segment.words.first == "cd" && segment.words.count == 2))
+        }
     }
 
     /// A Bash call that is only git commands (chained with `&&` or `;`, after an optional `cd`),
     /// where at least one rewrites the working tree as part of normal work and the rest leave it
     /// alone. Returns the repo it works in. Forcing variants and discards still need Jan.
     static func plainGit(_ command: String, cwd: String) -> PlainGit? {
-        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.range(of: #"[|`$<>(){}\\\n]"#, options: .regularExpression) == nil else { return nil }
-        let segments = text.components(separatedBy: "&&").flatMap { $0.components(separatedBy: ";") }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard !segments.contains(where: { $0.isEmpty || $0.contains("&") }) else { return nil }
+        guard let segments = gitSegments(command) else { return nil }
         var dir = cwd
         var plain: PlainGit?
+        var commits: Commit?
         for (index, segment) in segments.enumerated() {
-            var words = segment.split(separator: " ").map(String.init)
+            var words = segment.words
             if words.first == "cd" {
                 guard index == 0, words.count == 2 else { return nil }
                 dir = resolve(words[1], from: dir)
@@ -251,12 +333,30 @@ enum ShellSandbox {
             if gitWorkingTreeCommands.contains(sub) {
                 guard rewritesPlainly(sub, rest, dir: here), let repo = repoRoot(DeleteGuard.canonical(here)),
                       plain == nil || plain?.repo == repo else { return nil }
-                plain = PlainGit(repo: repo, stashes: (plain?.stashes ?? false) || sub == "stash")
+                plain = PlainGit(repo: repo, stashes: (plain?.stashes ?? false) || sub == "stash",
+                                 commitsFirst: plain == nil ? (segment.afterAnd ? commits : nil) : plain?.commitsFirst)
             } else if !leavesTheTree(sub, rest) {
                 return nil
+            } else if sub == "commit", plain == nil, index == 0 || segment.afterAnd {
+                commits = commitsAll(rest) ? .all : (commits ?? .staged)
+            } else if plain == nil, !segment.afterAnd, index > 0 {
+                commits = nil
             }
         }
         return plain
+    }
+
+    /// `-a`, `--all`, or `a` in a cluster of short flags before the one taking the message.
+    private static func commitsAll(_ rest: [String]) -> Bool {
+        rest.contains { word in
+            if word == "--all" { return true }
+            guard word.hasPrefix("-"), !word.hasPrefix("--") else { return false }
+            for c in word.dropFirst() {
+                if c == "a" { return true }
+                if "mFCc".contains(c) { return false }
+            }
+            return false
+        }
     }
 
     private static func resolve(_ word: String, from dir: String) -> String {
@@ -328,7 +428,9 @@ enum ShellSandbox {
             switch code {
             case "!!" where isFreeToDelete(path.hasSuffix("/") ? String(path.dropLast()) : path, home: home): continue
             case "!!", "??": keep.insert(path)
-            default: if !plain.stashes { keep.insert(path) }
+            default:
+                let committed = plain.commitsFirst == .all || (plain.commitsFirst == .staged && code.last == " ")
+                if !plain.stashes && !committed { keep.insert(path) }
             }
         }
         // Submodules are repos of their own, with their own uncommitted work.

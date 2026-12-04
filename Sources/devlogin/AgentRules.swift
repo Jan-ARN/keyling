@@ -42,14 +42,19 @@ enum AgentRules {
                  title: "git commands that rewrite the working tree",
                  blocked: "A git command that changes checked-out files may only delete what git can restore, and only as a plain git call.",
                  allowed: "Make the Bash call git only: `git " + sandbox.gitWorkingTreeCommands.sorted().joined(separator: "|")
-                     + " …`, chained with && or ;, optionally after one `cd <dir>` or with `git -C <dir>`. No pipes, redirects (2>&1), $(), "
-                     + "backticks or other programs in the same call. The other git commands allowed in that call: "
+                     + " …`, chained with && or ;, optionally after one `cd <dir>` or with `git -C <dir>`. Quoted messages like "
+                     + "`-m \"fix(scope): x\"` are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. No variables, $(), "
+                     + "backticks, ||, globs or other programs in the same call. The other git commands allowed in that call: "
                      + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout -- <path>`, "
                      + "`reset --hard`) ask Jan.",
-                 recognise: "\"Operation not permitted\" or \"unable to unlink\" from git checkout, pull, rebase, stash and the like.",
+                 recognise: "\"Keyling stopped this before it ran: git commands that change checked-out files…\", or "
+                     + "\"Operation not permitted\" or \"unable to unlink\" from git checkout, pull, rebase, stash and the like.",
                  details: ["Refused in a plain git call (needs Jan): " + forcing.joined(separator: " ")
                                + ", and anything starting with -f or --exec",
-                           "Untracked and ignored files, uncommitted changes and submodules are always kept."]),
+                           "Untracked and ignored files, uncommitted changes and submodules are always kept. A `git commit` "
+                               + "chained with && before the rewrite counts as committed.",
+                           "\"Untracked working tree files would be overwritten\": git itself refuses, often because an earlier "
+                               + "attempt failed half-way. Delete those files with a plain `rm` (Jan gets a popup), then run the git call again."]),
             Rule(id: "secret-files",
                  title: "Reading secret files",
                  blocked: "Bash calls may not read these files.",
