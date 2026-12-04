@@ -358,8 +358,7 @@ struct WatchLogRow: View {
     private var line: some View {
         HStack(alignment: .center, spacing: 12) {
             Circle()
-                .fill(event.severity == .alert ? Theme.warning : Theme.faint)
-                .opacity(event.severity == .alert && event.seen ? 0.45 : 1)
+                .fill(event.isNew ? Theme.warning : Theme.faint)
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(event.title)

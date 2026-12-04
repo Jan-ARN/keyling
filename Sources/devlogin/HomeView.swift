@@ -394,13 +394,11 @@ struct HomeWatchCard: View {
 
     /// Headline, line under it and dots all come from the same events, so they cannot disagree.
     static func headline(_ events: [WatchEvent]) -> (title: String, line: String, alerting: Bool) {
-        let unseen = events.filter(isNew).count
+        let unseen = events.filter(\.isNew).count
         if unseen > 0 { return ("\(unseen) to look at", "Read them before you type a password.", true) }
         if events.contains(where: { $0.severity == .alert }) { return ("All quiet", "Nothing new since you last looked.", false) }
         return ("All quiet", "Keyling warns, it doesn't block.", false)
     }
-
-    static func isNew(_ event: WatchEvent) -> Bool { event.severity == .alert && !event.seen }
 
     var body: some View {
         let (title, line, alerting) = Self.headline(snapshot.events)
@@ -436,12 +434,12 @@ struct HomeWatchCard: View {
                     HoverRow(action: open) {
                         HStack(spacing: 10) {
                             Circle()
-                                .fill(Self.isNew(event) ? Theme.warning : Theme.faint)
+                                .fill(event.isNew ? Theme.warning : Theme.faint)
                                 .frame(width: 7, height: 7)
                                 .frame(width: 28)
                             Text(event.title)
-                                .font(.system(size: 12.5, weight: Self.isNew(event) ? .semibold : .regular))
-                                .foregroundStyle(Self.isNew(event) ? Theme.text : Theme.muted)
+                                .font(.system(size: 12.5, weight: event.isNew ? .semibold : .regular))
+                                .foregroundStyle(event.isNew ? Theme.text : Theme.muted)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 6)

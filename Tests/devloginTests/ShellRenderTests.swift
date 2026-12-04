@@ -71,6 +71,7 @@ final class ShellRenderTests: XCTestCase {
             WatchCenter.shared.preview(alert ? Self.alertSnapshot : Self.quietSnapshot)
             let store = Store(preview: RenderPagesTests.accounts, secrets: Self.secrets(open: ids))
             var pages: [(String, ContentView)] = [("home", ContentView(selection: nil))]
+            if alert { pages.append(("watch", ContentView(selection: ContentView.security))) }
             if state == "open1" || state == "open3" {
                 pages += [
                     ("logins", ContentView(selection: "dev-owner")),
@@ -107,6 +108,12 @@ final class ShellRenderTests: XCTestCase {
         try WindowRenderer.render(AnyView(ContentView(selection: nil)), store: Store(preview: [], secrets: []),
                                   size: Self.sizes[0].1, dark: true, to: dir.appendingPathComponent("home-empty-min-dark.png"))
         if only == nil || only == "empty" {
+            WatchCenter.shared.preview(Watcher.Snapshot())
+            for dark in [true, false] {
+                try WindowRenderer.render(AnyView(ContentView(selection: ContentView.security)), store: Store(preview: [], secrets: []),
+                                          size: Self.sizes[0].1, dark: dark,
+                                          to: dir.appendingPathComponent("empty-watch-min-\(dark ? "dark" : "light").png"))
+            }
             for space in [Space.logins, .secrets] {
                 for dark in [true, false] {
                     try WindowRenderer.render(AnyView(ContentView(selection: nil, space: space)), store: Store(preview: [], secrets: []),

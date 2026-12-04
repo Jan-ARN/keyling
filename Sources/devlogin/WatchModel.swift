@@ -82,6 +82,9 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     /// switch, a Homebrew tool swapped for something else, a lookalike brew site). See `rank`.
     var critical: Bool? = nil
 
+    /// An alert nobody has looked at yet: the only kind drawn in rose.
+    var isNew: Bool { severity == .alert && !seen }
+
     /// 3: breaks through a snooze (fake password boxes, keychain or cookie grabs by code, and
     /// events marked critical); 2: other alerts; 1: info, which never makes a banner.
     var rank: Int {
@@ -136,7 +139,7 @@ struct WatchEventLog: Codable, Equatable {
 
     mutating func remove(_ id: UUID) { events.removeAll { $0.id == id } }
 
-    var unseenAlerts: Int { events.filter { $0.severity == .alert && !$0.seen }.count }
+    var unseenAlerts: Int { events.filter(\.isNew).count }
 }
 
 // MARK: - Allowlist ("That was me")

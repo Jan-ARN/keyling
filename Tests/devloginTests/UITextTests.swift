@@ -22,11 +22,11 @@ final class UITextTests: XCTestCase {
         }
         let seenAlerts = [event(.alert, seen: true), event(.alert, seen: true), event(.info, seen: false)]
         XCTAssertEqual(HomeWatchCard.headline(seenAlerts).title, "All quiet")
-        XCTAssertFalse(seenAlerts.contains(where: HomeWatchCard.isNew))
+        XCTAssertFalse(seenAlerts.contains(where: \.isNew))
         let fresh = seenAlerts + [event(.alert, seen: false), event(.alert, seen: false)]
         XCTAssertEqual(HomeWatchCard.headline(fresh).title, "2 to look at")
         XCTAssertTrue(HomeWatchCard.headline(fresh).alerting)
-        XCTAssertEqual(fresh.filter(HomeWatchCard.isNew).count, 2)
+        XCTAssertEqual(fresh.filter(\.isNew).count, 2)
         XCTAssertEqual(HomeWatchCard.headline([]).line, "Keyling warns, it doesn't block.")
     }
 
