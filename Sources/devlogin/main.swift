@@ -8,7 +8,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 if URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == ShellSandbox.executableName {
     exit(ShellSandbox.main(arguments))
 }
-// Build-time only: build.sh renders the app icon with the same pixel art the app uses.
+// Build-time only: build.sh renders the app icon (AppIcon.swift) into an iconset.
 if arguments.first == "__render-icon", arguments.count == 2 {
     do { try IconRenderer.writeIconset(to: URL(fileURLWithPath: arguments[1])) } catch { print(error); exit(1) }
     exit(0)

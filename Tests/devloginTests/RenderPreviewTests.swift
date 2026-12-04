@@ -18,7 +18,7 @@ final class RenderPreviewTests: XCTestCase {
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
     }
 
-    /// The status item as macOS would draw it, on a light and a dark bar, at `scale`x.
+    /// The status item as macOS would draw it, on a light and a dark bar, at 1x and 2x.
     func testMenuBar() throws {
         let dir = try folder()
         let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
@@ -27,8 +27,8 @@ final class RenderPreviewTests: XCTestCase {
             ("alert", true, true, "14m"), ("alert-locked", false, true, ""),
         ]
         for (name, awake, alert, title) in cases {
-            for dark in [false, true] {
-                let scale: CGFloat = 4, w: CGFloat = 90, h: CGFloat = 24
+            for (dark, scale) in [(false, CGFloat(1)), (false, 2), (true, 1), (true, 2)] {
+                let w: CGFloat = 90, h: CGFloat = 24
                 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale),
                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -51,8 +51,17 @@ final class RenderPreviewTests: XCTestCase {
                 let size = text.size()
                 text.draw(at: NSPoint(x: x + icon.size.width + 4, y: (h - size.height) / 2))
                 NSGraphicsContext.restoreGraphicsState()
-                try write(rep, dir.appendingPathComponent("menubar-\(name)-\(dark ? "dark" : "light").png"))
+                try write(rep, dir.appendingPathComponent("menubar-\(name)-\(dark ? "dark" : "light")@\(Int(scale))x.png"))
             }
+        }
+    }
+
+    /// The iconset build.sh makes, plus single previews at the sizes worth a look.
+    func testAppIcon() throws {
+        let dir = try folder()
+        try IconRenderer.writeIconset(to: dir.appendingPathComponent("AppIcon.iconset"))
+        for size in [1024, 128, 64, 32, 16] {
+            try IconRenderer.png(size: size).write(to: dir.appendingPathComponent("app-icon-\(size).png"))
         }
     }
 

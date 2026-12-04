@@ -5,8 +5,10 @@ struct HelpView: View {
     var body: some View {
         DetailPage {
             DetailHeader(detail: "Dev secrets behind Touch ID, handed to pinned programs") {
-                PixelSpriteView(sprite: Sprites.robotKey, shadow: true)
+                KeyholeArt(state: .locked)
                     .frame(width: Theme.headerTile, height: Theme.headerTile)
+                    .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.headerTile * 0.29, style: .continuous))
+                    .accessibilityHidden(true)
             } title: {
                 Text("Help")
             } chips: {

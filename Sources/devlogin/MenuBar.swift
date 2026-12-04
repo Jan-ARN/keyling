@@ -1,9 +1,10 @@
 import AppKit
 import Combine
 import ServiceManagement
+import SwiftUI
 
-/// The app keeps running after its window closes, as Keyling in the menu bar: asleep while
-/// everything is locked, awake (with the minutes left) while a window is open. Only the app
+/// The app keeps running after its window closes, as Keyling in the menu bar: a solid shield while
+/// everything is locked, an outline (with the minutes left) while a window is open. Only the app
 /// registers with LaunchServices; the agent never does, so Launchpad and the Dock always reach
 /// this process.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -120,19 +121,29 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
     }
 
-    /// The little Keyling as a template image: eyes shut while locked, open while unlocked.
-    /// With `alert` it is drawn in system red instead (not a template), until Jan opens Watch.
-    /// One art pixel is one point on whole-point rows, so it stays crisp at 1x and 2x.
+    /// The Volt shield, 18 points: solid with a keyhole while locked, an outline while unlocked, and
+    /// with Watch's alert a notched shield with "!" and a badge, drawn in system red instead of as a
+    /// template until Jan opens Watch. The three differ in shape, not only in colour.
     static func icon(awake: Bool, alert: Bool = false) -> NSImage {
-        let art = Sprites.menuBarArt(awake: awake).map(Array.init)
-        let width = CGFloat(art.map(\.count).max() ?? 0), height = CGFloat(art.count), barHeight = height + 4
-        let image = NSImage(size: NSSize(width: width, height: barHeight), flipped: true) { _ in
-            (alert ? NSColor.systemRed : NSColor.black).setFill()
-            let top = (barHeight - height) / 2
-            for (y, row) in art.enumerated() {
-                for (x, c) in row.enumerated() where c == "K" {
-                    NSRect(x: CGFloat(x), y: top + CGFloat(y), width: 1, height: 1).fill()
-                }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor((alert ? NSColor.systemRed : NSColor.black).cgColor)
+            if alert {
+                ctx.addPath(ShieldGlyph.alert)
+                ctx.fillPath(using: .evenOdd)
+                ctx.fillEllipse(in: CGRect(x: 15 - 2.4, y: 3.2 - 2.4, width: 4.8, height: 4.8))
+            } else if awake {
+                ctx.addPath(ShieldGlyph.outline)
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.setLineJoin(.round)
+                ctx.strokePath()
+                ctx.addPath(ShieldGlyph.keyhole)
+                ctx.fillPath()
+            } else {
+                ctx.addPath(ShieldGlyph.solid)
+                ctx.addPath(ShieldGlyph.keyhole)
+                ctx.fillPath(using: .evenOdd)
             }
             return true
         }
@@ -243,4 +254,15 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+/// The menu-bar shield's paths, in the design's 18-point space (y down).
+private enum ShieldGlyph {
+    static let solid = path("M9 1.5 15 3.8V8.6C15 12.4 12.4 15 9 16.5 5.6 15 3 12.4 3 8.6V3.8Z")
+    static let outline = path("M9 2.3 14.25 4.3V8.6C14.25 11.9 12 14.2 9 15.6 6 14.2 3.75 11.9 3.75 8.6V4.3Z")
+    static let keyhole = path("M10 9.1V12H8V9.1A1.8 1.8 0 1 1 10 9.1Z")
+    /// Notched where the badge sits, with the "!" cut out.
+    static let alert = path("M9 1.5 11.3 2.4A4 4 0 0 0 15 8.1V8.6C15 12.4 12.4 15 9 16.5 5.6 15 3 12.4 3 8.6V3.8ZM8 4.5H10V10H8ZM9 11.5A1 1 0 1 0 9 13.5 1 1 0 1 0 9 11.5Z")
+
+    private static func path(_ d: String) -> CGPath { ((try? SVGPath.parse(d)) ?? Path()).cgPath }
 }
