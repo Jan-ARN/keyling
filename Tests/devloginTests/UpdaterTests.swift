@@ -312,7 +312,7 @@ final class UpdaterTests: XCTestCase {
             XCTAssertFalse(Prebuilt.redirectAllowed(URL(string: bad)), bad)
         }
         XCTAssertFalse(Prebuilt.redirectAllowed(nil))
-        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0.")
+        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0, or the gh token can't see Jan-ARN/dev-login.")
         XCTAssertEqual(Prebuilt.httpReason(401, tag: "v1.3.0"), "GitHub refused the download (HTTP 401). The gh token may not reach Jan-ARN/dev-login.")
         XCTAssertEqual(Prebuilt.httpReason(302, tag: "v1.3.0"), "GitHub sent the download somewhere Keyling does not trust.")
     }
@@ -476,6 +476,8 @@ final class UpdaterTests: XCTestCase {
         _ = try git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"], in: checkout)
         _ = try git(["tag", "v1.3.0"], in: checkout)
         let head = try git(["rev-parse", "HEAD"], in: checkout)
+        // Should a refusal ever stop firing, codesign fails here instead of signing with Jan's identity.
+        let noIdentity = String(repeating: "0", count: 40)
 
         func attempt(_ info: [String: Any], sha: String? = nil, extra: String? = nil) throws -> String {
             let dir = root.appendingPathComponent(UUID().uuidString)
@@ -486,7 +488,7 @@ final class UpdaterTests: XCTestCase {
             let (code, out) = try runBash([checkout.appendingPathComponent("build.sh").path, "install-prebuilt", "--pid", "999999", "--expect", head,
                                            "--zip", zipFile.path, "--sha256", try sha ?? Prebuilt.sha256(ofFile: zipFile), "--source", checkout.path],
                                           env: ["HOME": home.path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                                                "DEVLOGIN_SIGN_KEYCHAIN": home.appendingPathComponent("none").path])
+                                                "DEVLOGIN_SIGN_KEYCHAIN": home.appendingPathComponent("none").path, "DEVLOGIN_SIGN_IDENTITY": noIdentity])
             XCTAssertEqual(code, 1, out)
             XCTAssertFalse(out.contains("::stage signing"), out)
             XCTAssertTrue(out.contains("::stage verifying"), out)
@@ -499,7 +501,8 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try attempt(info(commit: head, dirty: true)), "The download was built from uncommitted changes")
         let wrongHead = try runBash([checkout.appendingPathComponent("build.sh").path, "install-prebuilt", "--pid", "999999", "--expect", a,
                                      "--zip", checkout.appendingPathComponent("build.sh").path, "--sha256", String(repeating: "e", count: 64)],
-                                    env: ["HOME": root.appendingPathComponent("home").path, "GIT_CONFIG_GLOBAL": "/dev/null"])
+                                    env: ["HOME": root.appendingPathComponent("home").path, "GIT_CONFIG_GLOBAL": "/dev/null",
+                                          "DEVLOGIN_SIGN_IDENTITY": noIdentity])
         XCTAssertTrue(wrongHead.1.contains("::failed The checkout moved to another commit"), wrongHead.1)
     }
 }

@@ -549,7 +549,13 @@ enum UpdateToken {
             try TouchID.confirm(what)
             return try? Secrets.open(record, reason: what)
         }
-        return try Secrets.open(record, reason: what + " (downloads it from GitHub with your gh token)")
+        do {
+            return try Secrets.open(record, reason: what + " (downloads it from GitHub with your gh token)")
+        } catch let error as CLIError where error.description.contains("locked for good") {
+            // A fingerprint change makes the token unusable; the update still works by building.
+            try TouchID.confirm(what)
+            return nil
+        }
     }
 }
 
@@ -848,6 +854,10 @@ final class UpdateCenter: NSObject, ObservableObject {
                 guard let self else { return }
                 self.download = nil
                 switch outcome {
+                case .success where self.cancelling:
+                    Self.cleanUp(source: source)
+                    self.activity = .idle
+                    self.notice = "Update cancelled. Nothing changed."
                 case .success(let file):
                     self.run(UpdateCommand.prebuiltArguments(buildDir: buildDir, pid: getpid(), target: r.commit, source: source,
                                                              zip: file.zip.path, sha256: file.sha256),

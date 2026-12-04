@@ -136,7 +136,7 @@ enum Prebuilt {
     /// Plain words for an HTTP status from GitHub.
     static func httpReason(_ status: Int, tag: String) -> String {
         switch status {
-        case 404: "GitHub has no ready-made build of \(tag)."
+        case 404: "GitHub has no ready-made build of \(tag), or the gh token can't see \(repo)."
         case 401, 403: "GitHub refused the download (HTTP \(status)). The gh token may not reach \(repo)."
         case 300..<400: "GitHub sent the download somewhere Keyling does not trust."
         default: "Could not download \(tag) from GitHub (HTTP \(status))."

@@ -60,8 +60,9 @@ sign_download() {
     sha=$(shasum -a 256 "$WORK/$ZIP" | cut -d' ' -f1)
     printf 'keyling-release %s %s %s\n' "$TAG" "$commit" "$sha" >"$WORK/message"
     signing_key_file
-    # The program git signs tags with (1Password's op-ssh-sign), so the same Touch ID prompt.
-    "$(git config gpg.ssh.program || echo ssh-keygen)" -Y sign -n keyling-release -f "$WORK/signing.pub" "$WORK/message"
+    # Called the way git signs a tag with a literal key (-U: the key is in the agent), through the same
+    # program (1Password's op-ssh-sign), so the same Touch ID prompt.
+    "$(git config gpg.ssh.program || echo ssh-keygen)" -Y sign -n keyling-release -f "$WORK/signing.pub" -U "$WORK/message"
     ssh-keygen -Y verify -f "$SIGNERS" -I jan -n keyling-release -s "$WORK/message.sig" <"$WORK/message" >/dev/null \
         || { echo "The signature does not verify against release-signers. Not uploading it." >&2; exit 1; }
     cp "$WORK/message.sig" "$WORK/$ZIP.sig"

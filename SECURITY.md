@@ -767,8 +767,8 @@ What remains:
 - **After Jan signs**, a swapped zip fails the signature and Keyling falls back to building.
 - **Optional extra: a tag ruleset** restricting who may create `v*` tags. GitHub's docs say rulesets
   are for "customers on GitHub Team and GitHub Enterprise plans"
-  (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets); this repo is private on a personal account, so it is not
-  available here without a paid plan. The tag signature covers the same risk.
+  (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets); the page does not say whether a personal account's
+  private repo qualifies (GitHub Pro may; unchecked). The tag signature covers the same risk.
 
 ## Testing
 
