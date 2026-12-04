@@ -16,7 +16,8 @@ flowchart LR
     E["Agent waits on you: locked gh, Touch ID, delete popup"] --> W{"Still waiting after N min?"}
     W -->|"answered"| D["Nothing sent"]
     W -->|"yes"| AW{"Are you away?"}
-    AW -->|"no"| D
+    AW -->|"not yet"| K["Keeps waiting, up to 30 min"]
+    K --> AW
     AW -->|"yes"| L{"Under the rate limit?"}
     L -->|"no"| Q["Sent with the next message"]
     L -->|"yes"| P["Post to your Discord channel"]

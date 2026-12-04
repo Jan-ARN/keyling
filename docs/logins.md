@@ -17,7 +17,8 @@ keyling clear [--device <udid>]            # wipe the simulator pasteboard
 keyling remove <id>
 ```
 
-Logins marked `--no-agent`, and every prod login, are refused to agents. Fill those yourself.
+Logins marked `--no-agent` are refused to agents, and so are prod logins unless you allow them in
+the app. Fill those yourself.
 
 ## How a fill works
 

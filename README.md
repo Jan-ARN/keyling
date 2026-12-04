@@ -28,7 +28,8 @@ Agents get their work done without ever seeing a password or token.
 
 You need macOS 26, Xcode, and an Apple Development signing identity in
 `~/Library/Keychains/signing.keychain-db`. Keyling signs itself with it, so keychain grants survive
-rebuilds.
+rebuilds. `build.sh` pins Jan's identity; set `DEVLOGIN_SIGN_IDENTITY` and
+`DEVLOGIN_SIGN_KEYCHAIN` to use another.
 
 1. Double-click `Install Keyling.command` in Finder, or run `./build.sh install` in a terminal.
    It builds the app, installs it in `~/Applications` and links `keyling` and `keyling-shell`

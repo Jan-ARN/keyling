@@ -26,9 +26,11 @@ In `~/.claude/settings.json`:
 
 - **Sandbox:** set the environment variable `CLAUDE_CODE_SHELL_PREFIX` to the full path of
   `~/.local/bin/keyling-shell`. Claude Code then hands every Bash command and hook to it.
-- **Delete guard:** add `keyling delete-guard` as a `PreToolUse` hook command for Bash, Write,
-  Edit, MultiEdit and NotebookEdit.
-- **Prompt check:** add `keyling prompt-check` as a `UserPromptSubmit` hook command.
+- **Delete guard:** add `~/.local/bin/keyling delete-guard` as a `PreToolUse` hook command for
+  Bash, Write, Edit, MultiEdit and NotebookEdit.
+- **Prompt check:** add `~/.local/bin/keyling prompt-check` as a `UserPromptSubmit` hook command.
+
+Use the full path: hooks run with a fixed `PATH`.
 
 For example:
 
@@ -38,10 +40,10 @@ For example:
   "hooks": {
     "PreToolUse": [
       { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "keyling delete-guard" }] }
+        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling delete-guard" }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "keyling prompt-check" }] }
+      { "hooks": [{ "type": "command", "command": "~/.local/bin/keyling prompt-check" }] }
     ]
   }
 }

@@ -28,10 +28,12 @@ flowchart TD
     T["release.sh: signed tag v1.4.0"] --> CI["GitHub Actions builds Keyling.app (not signed)"]
     CI --> Z["Zip and checksum on the GitHub release"]
     Z --> S["release.sh checks the zip and signs its checksum"]
-    S --> U["Keyling: Update and Restart (Touch ID)"]
-    U --> V{"Tag signed by you? Zip signature valid?"}
+    S --> O{"Keyling: tag signed by your key?"}
+    O -->|"no"| N["Not offered"]
+    O -->|"yes"| U["Update and Restart (Touch ID)"]
+    U --> V{"Zip signature and checks OK?"}
     V -->|"yes"| I["Code-sign locally, swap in, restart"]
-    V -->|"no, or no signature yet"| B["Offer Build on This Mac from the signed tag"]
+    V -->|"no, missing, or network error"| B["Build on This Mac from the signed tag"]
     B --> I
 ```
 
@@ -44,8 +46,8 @@ flowchart TD
 - **The app checks again.** It downloads the zip, checks the checksum and your signature, unpacks
   it, and `build.sh install-prebuilt` checks it all again, signs it with your development identity
   and swaps it in. The swap verifies the signature and keeps or restores the old app on any failure.
-- **Fallback.** No signature, a bad one or a network error shows the reason and offers
-  **Build on This Mac**: a local build from the verified signed tag, after another Touch ID.
+- **Fallback.** A zip with no signature or a bad one, a failed check or a network error shows the
+  reason and offers **Build on This Mac**: a local build from the verified signed tag, after another Touch ID.
 
 What remains: between CI uploading the zip and you signing it, someone with your GitHub account
 could swap it. A local build has no such window. Details:
