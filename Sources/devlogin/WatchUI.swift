@@ -9,6 +9,7 @@ struct SecurityView: View {
     enum Page: String, CaseIterable { case log, checks, activity, allowlist }
 
     @ObservedObject var center = WatchCenter.shared
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
     @State private var page: Page
     @State private var focus: WatchDetector?
@@ -16,9 +17,11 @@ struct SecurityView: View {
     @State private var search: String
     @State private var expanded: UUID?
 
+    @MainActor
     init(toast: @escaping (String) -> Void, page: Page = .log, focus: WatchDetector? = nil,
-         filter: WatchLogFilter = .all, search: String = "", expanded: UUID? = nil) {
+         filter: WatchLogFilter = .all, search: String = "", expanded: UUID? = nil, claude: ClaudeReviewModel? = nil) {
         self.toast = toast
+        self.claude = claude ?? .shared
         _page = State(initialValue: page)
         _focus = State(initialValue: focus)
         _filter = State(initialValue: filter)
@@ -35,13 +38,17 @@ struct SecurityView: View {
                     switch page {
                     case .log:
                         if snapshot.events.isEmpty { quiet } else { header }
+                        if claude.target == .log, let state = claude.state {
+                            ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                         if let paused = center.snoozeText {
                             Banner(text: paused, systemImage: "bell.slash", color: .orange)
                         }
                         WatchChecksStrip(snapshot: snapshot, open: openPage)
                         if !snapshot.events.isEmpty {
                             WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
-                                     unseen: snapshot.unseenAlerts, toast: toast)
+                                     unseen: snapshot.unseenAlerts, claude: claude, toast: toast)
                         }
                     case .checks:
                         back
@@ -71,6 +78,7 @@ struct SecurityView: View {
         // New alerts while Jan is looking at this screen need no red icon; in the background they do.
         .onChange(of: center.snapshot.unseenAlerts) { if NSApp.isActive { center.acknowledge() } }
         .animation(.easeInOut(duration: 0.2), value: page)
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: claude.target)
     }
 
     private func openPage(_ page: Page, _ detector: WatchDetector?) {
@@ -96,7 +104,13 @@ struct SecurityView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            snoozeMenu.padding(.top, 4)
+            HStack(spacing: 8) {
+                AskClaudeButton(title: claude.busy && claude.target == .log ? "Asking…" : "Ask Claude", disabled: claude.busy) {
+                    claude.ask(about: ClaudeReviewModel.logEvents(snapshot.events), target: .log)
+                }
+                snoozeMenu
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -208,6 +222,7 @@ struct WatchLog: View {
     @Binding var search: String
     @Binding var expanded: UUID?
     let unseen: Int
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
 
     /// A repeat moves an event's last time but not its place in the file, so the list sorts by it.
@@ -245,7 +260,7 @@ struct WatchLog: View {
             }
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
                 if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 0.5) }
-                WatchLogRow(event: event, open: expanded == event.id, toast: toast) { toggle(event) }
+                WatchLogRow(event: event, open: expanded == event.id, claude: claude, toast: toast) { toggle(event) }
             }
         }
         .card()
@@ -290,6 +305,7 @@ struct WatchLog: View {
 struct WatchLogRow: View {
     let event: WatchEvent
     let open: Bool
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
     let onToggle: () -> Void
     @State private var confirmStop = false
@@ -388,6 +404,9 @@ struct WatchLogRow: View {
             }
             .font(.callout)
             actions
+            if claude.target == .event(event.id), let state = claude.state {
+                ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+            }
         }
         .padding(.leading, 36)
         .padding(.trailing, 16)
@@ -412,8 +431,7 @@ struct WatchLogRow: View {
     @ViewBuilder
     private var actions: some View {
         let reveal = (event.file ?? event.process?.path).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
-        if event.suggestedRule != nil || event.process != nil || reveal != nil {
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
                 if event.suggestedRule != nil {
                     Button("That was me") {
                         WatchCenter.shared.watcher?.allow(event)
@@ -428,7 +446,10 @@ struct WatchLogRow: View {
                 if let reveal {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
                 }
-            }
+                Spacer(minLength: 0)
+                AskClaudeButton(title: "Ask Claude about this", disabled: claude.busy) {
+                    claude.ask(about: [event], target: .event(event.id))
+                }
         }
     }
 }

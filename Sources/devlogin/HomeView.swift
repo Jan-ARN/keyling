@@ -333,7 +333,7 @@ struct HomeSecretsCard: View {
     }
 
     private func status(_ secret: SecretOps.Info) -> Text {
-        guard secret.unlocked else { return Text("Locked · " + WatchingList.windowText(secret.policy)) }
+        guard secret.unlocked else { return Text(secret.policy.isProxy && secret.policy.tierValue == .c ? "Locked · no Touch ID needed" : "Locked") }
         let now = Date.now
         guard let until = secret.unlockedUntil, until > now else { return Text("Open until you lock it") }
         return Text("Open · locks in \(Text(timerInterval: now...until, countsDown: true))")
