@@ -297,7 +297,7 @@ struct SearchField: View {
 
 /// Logins or Secrets with nothing picked: one line and the way to add one.
 struct SpacePlaceholder: View {
-    let symbol: String
+    let shape: FieldShape
     let title: String
     let text: String
     let button: String
@@ -305,9 +305,9 @@ struct SpacePlaceholder: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(Theme.faint)
+            FieldArt(shape, state: .locked)
+                .frame(width: 132, height: 132)
+                .accessibilityHidden(true)
             Text(title).font(.title3.weight(.semibold))
             Text(text)
                 .font(.callout)

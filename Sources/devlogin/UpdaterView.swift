@@ -44,8 +44,7 @@ struct UpdateView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
-            Image(nsImage: Self.icon)
-                .resizable()
+            mark
                 .frame(width: 64, height: 64)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
@@ -57,6 +56,21 @@ struct UpdateView: View {
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// The keyhole field gathering into the icon while an update runs, the icon itself otherwise.
+    @ViewBuilder
+    private var mark: some View {
+        if case .running(let p) = center.activity {
+            FieldArt(.keyhole, state: p.stage == .restarting ? .unlocked : .working)
+                .frame(width: 86, height: 86)
+                .padding(-11)
+                .transition(.opacity)
+        } else {
+            Image(nsImage: Self.icon)
+                .resizable()
+                .transition(.opacity)
         }
     }
 

@@ -24,7 +24,8 @@ struct FieldArt: View {
 
     let shape: FieldShape
     let state: State
-    /// At rest the field breathes slowly in this colour instead of lying still.
+    /// At rest the field breathes slowly in this colour instead of lying still, and an alert
+    /// ripples outward instead of shivering.
     var breath: Color?
     var label: String?
     /// A fixed moment, for render tests: the state is drawn settled at this time, without a timeline.
@@ -171,7 +172,7 @@ struct FieldArt: View {
         var buckets = [Path](repeating: Path(), count: steps + 1)
         for o in dashes {
             let a = sin(o.x * 0.018 + t * 0.7) * cos(o.y * 0.021 - t * 0.5) * 0.35 * (1 - p.alert)
-                + p.alert * sin(t * 19 + o.k * 3) * 0.9
+                + p.alert * (breath == nil ? sin(t * 19 + o.k * 3) * 0.9 : sin(o.r * 0.04 - t * 3) * 0.45)
             var tx = -o.ny * along + o.nx * across, ty = o.nx * along + o.ny * across
             let mm = hypot(tx, ty) == 0 ? 1 : hypot(tx, ty)
             tx /= mm; ty /= mm
@@ -202,9 +203,13 @@ struct FieldArt: View {
             context.stroke(buckets[step], with: .color(ink.opacity(Double(step) / Double(steps))), style: stroke)
         }
 
+        if p.gather > 0.01 {
+            context.fill(shape.edge, with: .color(ink.opacity(p.gather * (0.3 + 0.12 * sin(t * 2.4)))))
+        }
         let edgeOpacity = min(1, 0.35 + 0.5 * p.scan + 0.4 * lit + 0.25 * pulse)
         context.stroke(shape.edge, with: .color(Color(glowColor).opacity(edgeOpacity)),
-                       style: StrokeStyle(lineWidth: max(1.2, 0.6 / scale), dash: [3, 7], dashPhase: -t * 24 * (1 - 2 * p.gather)))
+                       style: StrokeStyle(lineWidth: max(1.2, 0.9 / scale), dash: [3, 7].map { $0 * max(1, 0.5 / scale) },
+                                          dashPhase: -t * 24 * (1 - 2 * p.gather)))
     }
 }
 

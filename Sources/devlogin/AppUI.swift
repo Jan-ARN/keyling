@@ -194,9 +194,9 @@ struct ContentView: View {
 
     #if DEBUG
     /// Render tests open the window on one page.
-    init(selection: String?, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false, palette: Bool = false) {
+    init(selection: String?, space: Space? = nil, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false, palette: Bool = false) {
         _selection = State(initialValue: selection)
-        _space = State(initialValue: selection.map(Space.init(tag:)) ?? (creating ? .logins : creatingSecret ? .secrets : .home))
+        _space = State(initialValue: space ?? selection.map(Space.init(tag:)) ?? (creating ? .logins : creatingSecret ? .secrets : .home))
         _showingHelp = State(initialValue: help)
         _creating = State(initialValue: creating)
         _creatingSecret = State(initialValue: creatingSecret)
@@ -462,7 +462,7 @@ struct ContentView: View {
                 .id(secret.id)
                 .transition(.opacity)
         } else {
-            SpacePlaceholder(symbol: "key", title: store.secrets.isEmpty ? "No secrets yet" : "Pick a secret",
+            SpacePlaceholder(shape: .keyhole, title: store.secrets.isEmpty ? "No secrets yet" : "Pick a secret",
                              text: "Tokens for terminal tools like gh, released to one pinned program after Touch ID.",
                              button: "New Secret", action: startCreatingSecret)
         }
@@ -482,7 +482,7 @@ struct ContentView: View {
                 .id(account.id)
                 .transition(.opacity)
         } else {
-            SpacePlaceholder(symbol: "person.crop.circle", title: store.accounts.isEmpty ? "No logins yet" : "Pick a login",
+            SpacePlaceholder(shape: .person, title: store.accounts.isEmpty ? "No logins yet" : "Pick a login",
                              text: "Test accounts agents fill into simulators, Android and Firefox without seeing the password.",
                              button: "New Login", action: startCreating)
         }

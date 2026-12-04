@@ -93,7 +93,10 @@ struct SecurityView: View {
 
     private var header: some View {
         let warnings = snapshot.unseenAlerts
-        return HStack(alignment: .top, spacing: 16) {
+        return HStack(alignment: .center, spacing: 16) {
+            WatchShield(alerting: warnings > 0)
+                .frame(width: 96, height: 96)
+                .padding(.vertical, -8)
             VStack(alignment: .leading, spacing: 4) {
                 Text("WATCH").font(Theme.sectionFont).tracking(1.1).foregroundStyle(Theme.muted)
                 Text(center.summary)
@@ -114,11 +117,11 @@ struct SecurityView: View {
         }
     }
 
-    /// No events at all: the keyhole at rest instead of an empty log.
+    /// No events at all: the shield at rest instead of an empty log.
     private var quiet: some View {
         HStack(spacing: 18) {
-            KeyholeArt(state: .locked)
-                .frame(width: 92, height: 92)
+            WatchShield(alerting: false)
+                .frame(width: 96, height: 96)
             VStack(alignment: .leading, spacing: 4) {
                 Text("All quiet").font(Theme.titleFont)
                 Text("Keyling watches for password stealers and warns you. It hasn't seen anything unusual.")
@@ -134,6 +137,18 @@ struct SecurityView: View {
 
     private var snoozeMenu: some View {
         NotificationBellButton(center: center)
+    }
+}
+
+/// Watch's shield of field lines: breathing slowly in green while all is quiet, rippling rose
+/// while a warning waits.
+struct WatchShield: View {
+    let alerting: Bool
+    var still: TimeInterval?
+
+    var body: some View {
+        FieldArt(.shield, state: alerting ? .alert : .locked, breath: Theme.ok,
+                 label: alerting ? "Watch has warnings" : "Watch is quiet", still: still)
     }
 }
 

@@ -106,5 +106,14 @@ final class ShellRenderTests: XCTestCase {
         WatchCenter.shared.preview(Self.quietSnapshot)
         try WindowRenderer.render(AnyView(ContentView(selection: nil)), store: Store(preview: [], secrets: []),
                                   size: Self.sizes[0].1, dark: true, to: dir.appendingPathComponent("home-empty-min-dark.png"))
+        if only == nil || only == "empty" {
+            for space in [Space.logins, .secrets] {
+                for dark in [true, false] {
+                    try WindowRenderer.render(AnyView(ContentView(selection: nil, space: space)), store: Store(preview: [], secrets: []),
+                                              size: Self.sizes[0].1, dark: dark,
+                                              to: dir.appendingPathComponent("empty-\(space)-min-\(dark ? "dark" : "light").png"))
+                }
+            }
+        }
     }
 }
