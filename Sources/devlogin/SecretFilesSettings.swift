@@ -118,8 +118,7 @@ struct SecretFilesSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 560, height: 760)
         .onAppear { model.reload() }
     }
 
