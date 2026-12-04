@@ -8,6 +8,7 @@ enum AgentServer {
     static let windows = WindowStore()
     static let sessions = SessionTable()
     static let broker = PromptBroker()
+    static let alerts = AlertCenter()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
     /// Jan confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
@@ -37,7 +38,8 @@ enum AgentServer {
         sweep.setEventHandler {
             windows.sweep()
             sessions.drain()
-            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy { stop() }
+            alerts.tick(unlocked: Set(windows.openWindows().keys))
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty { stop() }
         }
         sweep.resume()
 
@@ -150,7 +152,9 @@ enum AgentServer {
         case "prompt-begin":
             guard let id = request.id else { throw CLIError("missing id") }
             switch broker.begin(id, asker: peer.pid) {
-            case .go: response.admission = "go"
+            case .go:
+                response.admission = "go"
+                alerts.begin("touch:\(id)", kind: .touchID, secretId: id, caller: Callers.describe(pid: peer.pid), pid: peer.pid)
             case .wait(let until):
                 response.admission = "wait"
                 response.waitSeconds = max(until.timeIntervalSinceNow, 0.05)
@@ -159,7 +163,23 @@ enum AgentServer {
                 response.error = message
             }
         case "prompt-end":
-            if let id = request.id { broker.end(id, approved: request.approved ?? false) }
+            if let id = request.id {
+                broker.end(id, approved: request.approved ?? false)
+                alerts.end("touch:\(id)", approved: request.approved ?? false)
+            }
+        case "notify":
+            let caller = Callers.describe(pid: peer.pid)
+            let (who, repo) = AlertCenter.origin(caller: caller, pid: peer.pid)
+            switch try alerts.notify(request.note ?? "", who: who, repo: repo, caller: caller.group) {
+            case .discord: response.value = "ok: sent to Jan's Discord"
+            case .local(let why): response.value = "ok: shown as a notification on the Mac (\(why))"
+            }
+        case "stuck-begin":
+            // Only the delete guard's popup arrives this way; gh and Touch ID are noted in here.
+            guard let key = request.id, key.count <= 64, request.note == StuckKind.deleteApproval.rawValue else { throw CLIError("bad stuck event") }
+            alerts.begin("hook:" + key, kind: .deleteApproval, caller: Callers.describe(pid: peer.pid), pid: peer.pid)
+        case "stuck-end":
+            if let key = request.id { alerts.end("hook:" + key, approved: request.approved ?? false) }
         case "list":
             let open = windows.openWindows()
             response.ids = open.keys.sorted()

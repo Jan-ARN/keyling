@@ -1,0 +1,136 @@
+import Foundation
+
+/// `keyling rules`: what Keyling blocks for agents and the allowed way for each, built from the
+/// same lists the sandbox, the delete guard and the proxy use, so it cannot drift from them.
+enum AgentRules {
+    static let command = "rules"
+    /// Appended to Keyling's refusals so an agent finds this list.
+    static let hint = " (see: keyling rules)"
+
+    static func withHint(_ message: String) -> String {
+        message.contains("keyling rules") ? message : message.trimmingCharacters(in: .whitespacesAndNewlines) + hint
+    }
+
+    struct Rule: Equatable {
+        var id: String
+        var title: String
+        var blocked: String
+        var allowed: String
+        /// How the refusal looks, so an agent can tell which rule it hit.
+        var recognise: String
+        var details: [String] = []
+    }
+
+    static var all: [Rule] {
+        let sandbox = ShellSandbox.self
+        let forcing = sandbox.forcingGitWords.sorted() + ["-f…", "--exec…"]
+        let refusedNames = sandbox.refusedPrograms.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let refusedTools = refusedNames.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return [
+            Rule(id: "deletes",
+                 title: "Deleting or moving files in the home folder",
+                 blocked: "Inside Claude Code's Bash calls nothing in ~, /Applications or /Volumes may be deleted or renamed, "
+                     + "by any program, except build and cache folders, temp files and git's own bookkeeping.",
+                 allowed: "Run a plain `rm` with the real paths. Keyling shows Jan a popup; if he approves with Touch ID, "
+                     + "that exact command runs once (the pass lasts \(Int(sandbox.passLifetime)) s). If nobody answers "
+                     + "within \(Int(DeleteGuard.popupTimeout)) s the answer is no. Do not retry or delete another way: tell Jan what and why, and wait.",
+                 recognise: "\"Keyling blocked this command: it deletes files\", or \"Operation not permitted\" from rm, mv, sed -i or a script.",
+                 details: ["Free to delete: folders named " + sandbox.rebuildableNames.joined(separator: ", "),
+                           "Free to delete under ~: " + sandbox.rebuildableHomePaths.joined(separator: ", "),
+                           "Never, even with approval: git objects, refs and logs."]),
+            Rule(id: "git",
+                 title: "git commands that rewrite the working tree",
+                 blocked: "A git command that changes checked-out files may only delete what git can restore, and only as a plain git call.",
+                 allowed: "Make the Bash call git only: `git " + sandbox.gitWorkingTreeCommands.sorted().joined(separator: "|")
+                     + " …`, chained with && or ;, optionally after one `cd <dir>` or with `git -C <dir>`. No pipes, redirects (2>&1), $(), "
+                     + "backticks or other programs in the same call. The other git commands allowed in that call: "
+                     + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout -- <path>`, "
+                     + "`reset --hard`) ask Jan.",
+                 recognise: "\"Operation not permitted\" or \"unable to unlink\" from git checkout, pull, rebase, stash and the like.",
+                 details: ["Refused in a plain git call (needs Jan): " + forcing.joined(separator: " "),
+                           "Untracked and ignored files, uncommitted changes and submodules are always kept."]),
+            Rule(id: "secret-files",
+                 title: "Reading secret files",
+                 blocked: "Bash calls may not read these files.",
+                 allowed: "Do not read them another way. If a tool needs one (a dev .env with fake data), ask Jan: he can allow "
+                     + "that file in Keyling > Settings > Secret files, for 1 hour, 1 day or until removed. Use Keyling's sealed "
+                     + "secrets for tokens (see sealed-secrets).",
+                 recognise: "\"Operation not permitted\" when reading the file, although `ls` or `test -e` sees it.",
+                 details: SecretReads.guarded.map { "\($0.title): \($0.place)" }),
+            Rule(id: "protected-files",
+                 title: "Changing Claude Code, shell and Keyling settings",
+                 blocked: "Writes to files that switch protection off or run code later: "
+                     + sandbox.protectedFiles.map { "~/" + $0 }.joined(separator: ", ") + ", and the folders "
+                     + sandbox.protectedFolders.map { "~/" + $0 }.joined(separator: ", ") + ", git hooks and Keyling's own settings.",
+                 allowed: "A Write or Edit of one of them shows Jan a popup and needs his Touch ID. Otherwise tell Jan the change and why.",
+                 recognise: "\"Keyling blocked this: … controls Claude's safety checks\", or \"Operation not permitted\" when writing."),
+            Rule(id: "escape-programs",
+                 title: "Programs that run work outside the sandbox",
+                 blocked: "These cannot run inside Bash calls: " + refusedTools.joined(separator: ", ")
+                     + ". Also Apple events, LaunchServices and ssh to this Mac.",
+                 allowed: "There is no way around this. Ask Jan to do it himself.",
+                 recognise: "\"Operation not permitted\" when starting the program."),
+            Rule(id: "github",
+                 title: "GitHub (gh)",
+                 blocked: "gh never holds the token. Writes outside everyday issue, PR, label, review and Actions rerun work are refused. "
+                     + "When the unlock window is closed, gh is locked.",
+                 allowed: "\"gh is locked\" or \"blocked by Keyling: Needs the user\": stop, tell Jan GitHub is locked, and wait. Run "
+                     + "`keyling status` to see whether gh is unlocked again before trying once more. \"waiting for Touch ID\": "
+                     + "wait, and start no parallel gh calls. Merging a PR and dispatching a workflow ask Jan for Touch ID. Never run "
+                     + "`keyling unlock`, `repin`, `secret` or `policy` yourself; tell Jan the command.",
+                 recognise: "\"blocked by Keyling: Needs the user | Refused by policy | Try again in N s: …\"; exit 69, 77 or 75."),
+            Rule(id: "releases",
+                 title: "Releases and store uploads",
+                 blocked: "Agents may not create, edit or upload GitHub releases, and never archive, upload or submit an app build.",
+                 allowed: "Jan does these himself, in Keyling's Tools or by hand. Prepare everything else and tell him.",
+                 recognise: "\"blocked by Keyling: releases are not for agents\"."),
+            Rule(id: "sealed-secrets",
+                 title: "Tokens and API keys",
+                 blocked: "Agents never see a token. Reading one (`gh auth token`, `printenv`, `security`, the keychain, Keyling's sockets) "
+                     + "is refused or shows only a stand-in.",
+                 allowed: "Run the program through Keyling: `keyling exec <id> -- <program>` (`keyling secret list` shows the ids). The "
+                     + "program gets the token in its variable, or talks to a local socket and Keyling adds the token per request.",
+                 recognise: "\"Refused by policy: … may not read the environment\" or \"refusing to print the token\"."),
+            Rule(id: "notify",
+                 title: "Telling Jan you are blocked",
+                 blocked: "You cannot post to Discord or any webhook yourself.",
+                 allowed: "`keyling notify \"<what you wait for>\"`. While Jan is away it goes to his Discord, otherwise it shows on the Mac. "
+                     + "At most \(AlertText.maxMessage) characters, \(AlertLedger.notifyPerCallerPerHour) per hour from one agent, "
+                     + "\(AlertLedger.notifyPerHour) per hour in all. Links, mentions and key-like strings are removed. Keyling also "
+                     + "tells Jan by itself when an agent waits on him (gh locked, Touch ID, a delete) for a few minutes.",
+                 recognise: "\"Try again in N s: too many messages\" (exit 75)."),
+        ]
+    }
+
+    static let intro = "What Keyling blocks for agents, and the allowed way for each. Never look for a way around a block: use the allowed way, or tell Jan and wait."
+
+    static let footer = """
+    Exit codes: 69 needs Jan (do not retry), 75 try again later, 77 refused by policy (never retry), 64 usage.
+    A raw "Operation not permitted" (EPERM) in a Bash call is Keyling's sandbox. The message cannot say more; match it to a rule above.
+    `keyling status` shows what is unlocked. `keyling rules --json` gives this list for programs.
+    """
+
+    static func text(_ rules: [Rule] = all) -> String {
+        var out = intro + "\n"
+        for rule in rules {
+            out += "\n\(rule.title) [\(rule.id)]\n"
+            out += "  Blocked: \(rule.blocked)\n"
+            out += "  Allowed way: \(rule.allowed)\n"
+            out += "  Looks like: \(rule.recognise)\n"
+            for detail in rule.details { out += "  - \(detail)\n" }
+        }
+        return out + "\n" + footer + "\n"
+    }
+
+    static func json(_ rules: [Rule] = all) throws -> String {
+        let object: [String: Any] = [
+            "intro": intro,
+            "rules": rules.map { ["id": $0.id, "title": $0.title, "blocked": $0.blocked, "allowed": $0.allowed,
+                                  "recognise": $0.recognise, "details": $0.details] as [String: Any] },
+            "exitCodes": ["64": "usage", "69": "needs Jan; do not retry", "75": "try again later", "77": "refused by policy; never retry"],
+            "sandboxDenial": "Operation not permitted",
+        ]
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+}

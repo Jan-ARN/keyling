@@ -66,14 +66,14 @@ final class ExitKindTests: XCTestCase {
 
     func testProxyMessagesKeepTheirPrefix() {
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "locked", message: "blocked by Keyling: gh is locked; only the user can unlock it"),
-                       "blocked by Keyling: Needs the user: gh is locked; only the user can unlock it; do not retry.")
+                       "blocked by Keyling: Needs the user: gh is locked; only the user can unlock it; do not retry. (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "not-allowed", message: "blocked by Keyling: write POST /x not allowed"),
-                       "blocked by Keyling: Refused by policy: write POST /x not allowed")
+                       "blocked by Keyling: Refused by policy: write POST /x not allowed (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "locked",
                                                   message: "blocked by Keyling: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s)"),
-                       "blocked by Keyling: Try again in 30 s: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s)")
+                       "blocked by Keyling: Try again in 30 s: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s) (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "merge:background", message: "blocked by Keyling: merge needs Touch ID"),
-                       "blocked by Keyling: Needs the user: merge needs Touch ID; do not retry.")
+                       "blocked by Keyling: Needs the user: merge needs Touch ID; do not retry. (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 502, rule: "bad-secret", message: "Keyling: the stored value cannot go in a header"),
                        "Keyling: the stored value cannot go in a header", "server errors are left alone")
     }

@@ -129,9 +129,13 @@ enum Proxy {
                 what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
             }
             let reason = PromptText.touchID(what, by: session.caller.who ?? session.caller.label)
+            let waiting = "step-up:\(UUID().uuidString)"
+            AgentServer.alerts.begin(waiting, kind: .touchID, caller: session.caller, pid: session.pid)
             do {
-                try AgentServer.broker.run("step-up:\(UUID().uuidString)") { try TouchID.confirm(reason) }
+                try AgentServer.broker.run(waiting) { try TouchID.confirm(reason) }
+                AgentServer.alerts.end(waiting, approved: true)
             } catch {
+                AgentServer.alerts.end(waiting, approved: false)
                 throw ProxyRefusal(403, "\(rule):not-confirmed", "blocked by Keyling: \(rule) needs Touch ID (\(error))")
             }
         }
@@ -180,6 +184,9 @@ enum Proxy {
         }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked; only the user can unlock it "
             + "(`keyling unlock \(session.id)` or the Keyling app)")
+        // The agent now waits for Jan; Keyling tells him on Discord if that takes too long.
+        AgentServer.alerts.begin("locked:\(session.id):\(session.caller.group)", kind: .locked, secretId: session.id,
+                                 caller: session.caller, pid: session.pid)
         guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }
         let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
                                         window: session.policy.windowSeconds, by: session.caller.who ?? session.caller.label,
@@ -270,7 +277,7 @@ struct ProxyRefusal: Error {
         } else {
             kind = .refused
         }
-        return prefix + kind.render(body)
+        return AgentRules.withHint(prefix + kind.render(body))
     }
 }
 

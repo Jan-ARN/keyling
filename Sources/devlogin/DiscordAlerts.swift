@@ -1,0 +1,167 @@
+import Foundation
+
+/// Posts Keyling's own alerts to Jan's Discord webhook. Keyling opens the sealed record itself;
+/// nothing an agent runs ever holds the webhook URL.
+enum DiscordAlertPoster {
+    /// A Discord secret that can carry alerts: tier C, so posting never waits for Touch ID.
+    struct Webhook: Equatable, Identifiable {
+        var secretId: String
+        var events: [String]
+        var id: String { secretId }
+    }
+
+    static func webhooks(_ secrets: [SecretOps.Info]) -> [Webhook] {
+        secrets.filter { $0.policy.profile == ProxyProfile.discord.name && $0.policy.tierValue == .c }
+            .map { Webhook(secretId: $0.id, events: $0.policy.valueNames ?? []) }
+            .filter { !$0.events.isEmpty }
+            .sorted { $0.secretId < $1.secretId }
+    }
+
+    /// `allowed_mentions` empty: even a mention that got past the cleaning pings nobody.
+    static func body(_ text: String) -> Data {
+        let object: [String: Any] = ["content": text, "allowed_mentions": ["parse": [String]()]]
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+    }
+
+    static func head(pair: String, length: Int) -> Data {
+        Data(("POST /api/webhooks/\(pair) HTTP/1.1\r\nHost: \(DiscordPolicy.host)\r\nUser-Agent: Keyling\r\n"
+            + "Content-Type: application/json\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n").utf8)
+    }
+
+    /// The `id/token` for `event`, from the record's sealed value.
+    static func pair(in value: String, event: String) throws -> String {
+        guard let hooks = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: String], let pair = hooks[event],
+              pair.range(of: DiscordPolicy.pairPattern, options: .regularExpression) != nil
+        else { throw CLIError("the Discord secret has no webhook named \(PromptText.quoted(event, cap: 40))") }
+        return pair
+    }
+
+    static func post(_ text: String, settings: DiscordAlertSettings) throws {
+        guard let id = settings.secretId, let event = settings.event else { throw CLIError("no Discord webhook chosen") }
+        let record = try Secrets.load(id)
+        let policy = try record.decodedPolicy()
+        guard policy.profile == ProxyProfile.discord.name, policy.tierValue == .c else {
+            throw CLIError("\(id) is not a Discord webhook that opens without Touch ID")
+        }
+        let pair = try pair(in: try Secrets.open(record, reason: "post a Keyling alert"), event: event)
+        let body = body(text)
+        let upstream = try Upstream(host: DiscordPolicy.host)
+        try upstream.connect()
+        try upstream.send(head(pair: pair, length: body.count) + body)
+        var response = Data()
+        while response.count < 16, let chunk = try upstream.receive(timeout: 20) { response += chunk }
+        let status = Int(String(decoding: response.dropFirst(9).prefix(3), as: UTF8.self)) ?? 0
+        guard (200..<300).contains(status) else { throw CLIError("Discord answered \(status == 0 ? "nothing" : String(status))") }
+    }
+}
+
+/// The agent's side: stuck events, `keyling notify`, and when to post. Runs in the agent, which
+/// stays up while an event is open.
+final class AlertCenter {
+    enum NotifyOutcome: Equatable {
+        case discord
+        /// Shown as a Mac notification; the reason says why not Discord.
+        case local(String)
+    }
+
+    let tracker: StuckTracker
+    private var ledger: AlertLedger
+    private let lock = NSLock()
+    private let now: () -> Date
+    private let probe: AwayProbe
+    private let settings: () -> DiscordAlertSettings
+    private let send: (String, DiscordAlertSettings) throws -> Void
+    private let local: (String, String) -> Void
+    private let persist: (AlertLedger) -> Void
+    private let mac: String
+
+    init(now: @escaping () -> Date = Date.init, probe: AwayProbe = .system,
+         settings: @escaping () -> DiscordAlertSettings = { DiscordAlertSettings.load() },
+         ledger: AlertLedger = AlertLedger.load(), persist: @escaping (AlertLedger) -> Void = { $0.save() },
+         send: @escaping (String, DiscordAlertSettings) throws -> Void = DiscordAlertPoster.post,
+         local: @escaping (String, String) -> Void = AgentNotify.post, mac: String = AlertCenter.macName) {
+        self.now = now
+        self.probe = probe
+        self.settings = settings
+        self.ledger = ledger
+        self.persist = persist
+        self.send = send
+        self.local = local
+        self.mac = mac
+        tracker = StuckTracker(now: now)
+    }
+
+    static var macName: String { Host.current().localizedName ?? "this Mac" }
+
+    func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
+        let (who, repo) = Self.origin(caller: caller, pid: pid)
+        tracker.begin(key, kind: kind, secretId: secretId, who: who, repo: repo)
+    }
+
+    func end(_ key: String, approved: Bool) { tracker.end(key, approved: approved, idleSeconds: probe.idleSeconds()) }
+
+    /// Every few seconds: drops events whose secret is unlocked now, then posts the due ones in one
+    /// message when Jan is away and the limits allow. Events that wait for the limit go out together later.
+    func tick(unlocked: Set<String>) {
+        tracker.unlocked(unlocked)
+        let settings = settings()
+        guard settings.isReady else { return }
+        let due = tracker.due(minutes: settings.minutes)
+        guard !due.isEmpty, probe.isAway(minutes: settings.minutes) else { return }
+        lock.withLock {
+            let t = now()
+            guard ledger.stuckWait(t) == nil else { return }
+            ledger.record(AlertLedger.stuckSource, at: t)
+            persist(ledger)
+            do {
+                try send(AlertText.stuck(due, mac: mac), settings)
+                tracker.markPosted(due.map(\.key))
+            } catch {
+                AgentNotify.log("Discord alert not sent: \(error)")
+            }
+        }
+    }
+
+    /// `keyling notify`: cleaned, limited, and sent to Discord only while Jan is away.
+    func notify(_ raw: String, who: String, repo: String?, caller: String) throws -> NotifyOutcome {
+        let text = AlertText.cleanAgentText(raw)
+        guard !text.isEmpty else { throw CLIError("usage: keyling notify \"<message>\" (nothing left to send)") }
+        let settings = settings()
+        return try lock.withLock {
+            let t = now()
+            if let wait = ledger.notifyWait(caller: caller, t) {
+                throw CLIError("too many messages; at most \(AlertLedger.notifyPerCallerPerHour) per hour from one agent. Try again in \(Int(wait.rounded(.up))) s",
+                               kind: .retryLater(seconds: Int(wait.rounded(.up))))
+            }
+            ledger.record(caller, at: t)
+            persist(ledger)
+            let message = AlertText.agentMessage(text, who: who, repo: repo, mac: mac)
+            guard settings.isReady else {
+                local("Message from an agent", message)
+                return .local("Discord alerts are off in Keyling")
+            }
+            guard probe.isAway(minutes: settings.minutes) else {
+                local("Message from an agent", message)
+                return .local("Jan is at the Mac")
+            }
+            do {
+                try send(message, settings)
+                return .discord
+            } catch {
+                local("Message from an agent", message)
+                return .local("Discord did not take it (\(PromptText.clean("\(error)", cap: 80)))")
+            }
+        }
+    }
+
+    /// Who and where for a process: the short caller name plus its terminal app, and the repo folder.
+    static func origin(caller: CallerInfo, pid: pid_t) -> (who: String, repo: String?) {
+        var who = caller.who ?? "unknown"
+        if let outer = caller.label.components(separatedBy: " ← ").last, !who.contains(outer), outer != "unknown" {
+            who += ", " + outer
+        }
+        let repo = SystemProcessSource().cwd(pid).map { ShellSandbox.repoRoot($0) ?? $0 }
+            .map { URL(fileURLWithPath: $0).lastPathComponent }
+        return (who, repo)
+    }
+}

@@ -102,6 +102,24 @@ enum Agent {
         _ = try? send(Request(op: "prompt-end", id: id, approved: approved), startIfNeeded: false)
     }
 
+    /// `keyling notify`: the agent cleans, limits and delivers it; the answer says where it went.
+    static func notify(_ message: String) throws -> String {
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CLIError("usage: keyling notify \"<message>\"") }
+        guard message.count <= AlertText.maxMessage else { throw CLIError("usage: keyling notify \"<message>\" (at most \(AlertText.maxMessage) characters)") }
+        let r = try send(Request(op: "notify", note: message), startIfNeeded: true, timeout: 60)
+        guard r.ok else { throw CLIError(r.error ?? "the agent did not take the message") }
+        return r.value ?? "ok"
+    }
+
+    /// The delete guard's popup is up (or over). Keyling tells Jan on Discord when it waits too long.
+    static func stuckBegin(_ key: String, kind: StuckKind) {
+        _ = try? send(Request(op: "stuck-begin", id: key, note: kind.rawValue), startIfNeeded: true, timeout: 5)
+    }
+
+    static func stuckEnd(_ key: String, answered: Bool) {
+        _ = try? send(Request(op: "stuck-end", id: key, approved: answered), startIfNeeded: false, timeout: 5)
+    }
+
     static func shutdown() {
         _ = try? send(Request(op: "shutdown"), startIfNeeded: false)
     }

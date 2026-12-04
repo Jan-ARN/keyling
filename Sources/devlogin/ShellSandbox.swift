@@ -119,7 +119,7 @@ enum ShellSandbox {
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json",
-                                        SecretReads.exceptionsName]
+                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
@@ -266,10 +266,13 @@ enum ShellSandbox {
         return dir + "/" + target
     }
 
+    /// Words that make a working-tree git command force, discard or run code; also anything starting
+    /// with `-f` or `--exec`.
+    static let forcingGitWords: Set<String> = ["-f", "--force", "-D", "--hard", "drop", "clear", "--discard-changes", "-B", "--ours",
+                                               "--theirs", "remove", "prune", "--", "-c", "--exec", "-x", "deinit"]
+
     private static func rewritesPlainly(_ sub: String, _ rest: [String], dir: String) -> Bool {
-        let forcing: Set<String> = ["-f", "--force", "-D", "--hard", "drop", "clear", "--discard-changes", "-B", "--ours",
-                                    "--theirs", "remove", "prune", "--", "-c", "--exec", "-x", "deinit"]
-        guard rest.allSatisfy({ !forcing.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
+        guard rest.allSatisfy({ !forcingGitWords.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
         if sub == "worktree" && rest.first != "add" { return false }
         if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return false }
         if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
@@ -280,9 +283,13 @@ enum ShellSandbox {
         return true
     }
 
+    /// git commands that may share a Bash call with a working-tree command.
+    static let gitTreeNeutralCommands: [String] = ["status", "log", "diff", "show", "fetch", "add", "commit", "branch", "tag",
+                                                   "rev-parse", "push"]
+
     private static func leavesTheTree(_ sub: String, _ rest: [String]) -> Bool {
         switch sub {
-        case "status", "log", "diff", "show", "fetch", "add", "commit", "branch", "tag", "rev-parse", "push":
+        case _ where gitTreeNeutralCommands.contains(sub):
             return true
         case "reset":
             return !rest.contains { ["--hard", "--merge", "--keep"].contains($0) }

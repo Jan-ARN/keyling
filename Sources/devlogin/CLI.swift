@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version"]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -32,6 +32,11 @@ usage:
       The release or commit this build came from, and where it was built. Updates run only from the app.
   keyling help [<command>]
       Every command also answers --help / -h with its own usage.
+  keyling rules [--json]
+      What Keyling blocks for agents and the allowed way for each. Run it when Keyling refuses something.
+  keyling notify "<message>"
+      Tell Jan you are blocked and why. On his Discord while he is away, else a Mac notification.
+      At most 200 characters; links, mentions and keys are removed; a few per hour.
   keyling prompt-check
       Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json
       to stop prompts that contain a key before they reach the model.
@@ -141,7 +146,7 @@ enum ExitKind: Equatable {
         let has = { (needles: [String]) in needles.contains { m.contains($0) } }
         if m.hasPrefix("usage:") || m.hasPrefix("missing value for ") || m.hasPrefix("unknown option ") { return .usage }
         if has(["not asking again for", "not during a touch id cooldown", "waiting for another touch id prompt",
-                "another fill is still running", "did not finish; try again", "record changed; try again"]) {
+                "another fill is still running", "did not finish; try again", "record changed; try again", "too many messages"]) {
             return .retryLater(seconds: seconds(in: message))
         }
         if has(["touch id was denied", "nobody confirmed touch id", "touch id was not confirmed", "touch id is not available",
@@ -191,7 +196,11 @@ enum ExitKind: Equatable {
         if (error is KeychainError || error is CLIError), text == LoginKeychain.lockedMessage {
             return "Needs the user: the login keychain is locked; do not retry. The user unlocks it once in Keychain Access (\"login\")."
         }
-        return of(error).render(text)
+        let kind = of(error)
+        switch kind {
+        case .needsUser, .refused: return AgentRules.withHint(kind.render(text))
+        default: return kind.render(text)
+        }
     }
 }
 
@@ -209,6 +218,8 @@ struct LoginArgs {
         "clear": (["device"], []),
         "add": (["email", "name", "env", "role", "description", "server", "platform"], ["no-agent"]),
         "remove": ([], []),
+        AgentRules.command: ([], ["json"]),
+        "notify": ([], []),
     ]
 
     init() {}
@@ -259,6 +270,8 @@ func runCLI(_ raw: [String]) -> Int32 {
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
+        case AgentRules.command: print(args.flags.contains("json") ? try AgentRules.json() : AgentRules.text(), terminator: "")
+        case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         default: print(usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage)
         }
         return 0

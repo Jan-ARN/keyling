@@ -9,7 +9,7 @@ enum DiscordPolicy {
     static let bodyCap = 64 * 1024
     static let maxHooks = 32
     private static let urlPattern = #"^https://(?:(?:canary|ptb)\.)?discord(?:app)?\.com/api/webhooks/([0-9]{5,25})/([A-Za-z0-9_-]{20,100})$"#
-    private static let pairPattern = #"^[0-9]{5,25}/[A-Za-z0-9_-]{20,100}$"#
+    static let pairPattern = #"^[0-9]{5,25}/[A-Za-z0-9_-]{20,100}$"#
     private static let namePattern = #"^[A-Za-z][A-Za-z0-9_-]{0,39}$"#
 
     static func decide(_ r: ProxyRequest, _ context: PolicyContext) -> PolicyDecision {

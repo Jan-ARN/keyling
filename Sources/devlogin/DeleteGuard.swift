@@ -540,7 +540,7 @@ enum DeleteGuard {
             } catch {
                 return Decision(code: 2, message: """
                 Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and Jan did not approve the change (\(error)).
-                Do not try another way to change it. Tell Jan what you wanted to change and why, and wait.
+                Do not try another way to change it. Tell Jan what you wanted to change and why, and wait.\(AgentRules.hint)
                 """, log: "refused change of \(path)")
             }
         }
@@ -570,7 +570,7 @@ enum DeleteGuard {
         } catch {
             return Decision(code: 2, message: """
             Keyling blocked this command: it deletes files and Jan did not approve it (\(error)).
-            Do not retry it or work around it with another command; every other way to delete is blocked too. Tell Jan what you wanted to delete and why, and wait.
+            Do not retry it or work around it with another command; every other way to delete is blocked too. Tell Jan what you wanted to delete and why, and wait.\(AgentRules.hint)
 
             \(question.title)
             \(question.body)
@@ -602,12 +602,18 @@ enum DeleteGuard {
             guard DebugSeams.promptApproves else { throw CLIError("Jan pressed Don't Delete") }
             return
         }
-        guard showPopup(ask) else { throw CLIError("Jan pressed Don't Delete, or nobody answered") }
+        // Keyling tells Jan on Discord when this waits too long while he is away.
+        let key = "delete:\(getpid())"
+        Agent.stuckBegin(key, kind: .deleteApproval)
+        let answer = showPopup(ask)
+        Agent.stuckEnd(key, answered: answer != .abort)
+        guard answer == .alertSecondButtonReturn else { throw CLIError("Jan pressed Don't Delete, or nobody answered") }
         try touchID("approve what Claude asked for")
     }
 
-    /// "Don't Delete" is the default button, so Return or walking away never deletes.
-    static func showPopup(_ ask: Ask) -> Bool {
+    /// "Don't Delete" is the default button, so Return or walking away never deletes. `.abort`
+    /// when nobody answered.
+    static func showPopup(_ ask: Ask) -> NSApplication.ModalResponse {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let alert = popup(ask)
@@ -616,7 +622,7 @@ enum DeleteGuard {
         let timer = Timer(timeInterval: popupTimeout, repeats: false) { _ in app.abortModal() }
         RunLoop.main.add(timer, forMode: .modalPanel)
         defer { timer.invalidate() }
-        return alert.runModal() == .alertSecondButtonReturn
+        return alert.runModal()
     }
 
     /// The alert without showing it. Its buttons and their keys are the safety; the rest is looks.
