@@ -118,6 +118,8 @@ the client never go upstream. `keyling exec a,b -- …` gives one program a sess
   Enclave, and the session check: only a program started by `keyling exec` with the pinned
   cdhash can use it, and it never sees the value. Changing or removing a tier C record still
   asks for Touch ID.
+  One exception: Keyling's agent and app open the Discord record chosen in Settings > Alerts
+  themselves, with no session, to post their own alerts (see "Discord alerts" below).
 
 ### PostHog (`PostHogPolicy.swift`)
 
@@ -436,6 +438,41 @@ instead of treating the file as missing; listing a denied folder fails.
   - Secrets committed to git: `git show HEAD:.env` reads the object store, not the file.
   - Files outside the list, `~/.zsh_history` and atuin's history among them.
     `~/.config/web-app/*.env` hold only domains; the token is in Keyling.
+
+## Rules and Discord alerts (`AgentRules.swift`, `StuckAlerts.swift`, `DiscordAlerts.swift`)
+
+- **`keyling rules`** prints what Keyling blocks for agents and the allowed way, from the same
+  lists the sandbox, secret-file rules and delete guard use. It reads no keychain item and starts
+  no agent. Proxy refusals, needs-user and policy errors and delete-guard messages end with
+  `(see: keyling rules)`.
+- **Stuck events.** The agent notes when an agent waits on Jan: a proxy request refused because a
+  secret is locked, a Touch ID prompt (CLI or proxy), and the delete guard's popup (the hook tells
+  the agent over `agent.sock`; nothing else creates one, and there is no CLI for it). An event ends
+  when the secret's window opens, the prompt is approved, or Jan touched the Mac while it was up
+  (he answered). Unanswered, it stays open up to 30 minutes, and the agent stays running meanwhile.
+- **Posting.** When Settings > Alerts is on, an event has waited the set minutes (default 2) and
+  Jan is away (screen locked, or no keyboard or mouse input for as long), the agent opens the
+  chosen tier C Discord record itself and posts one fixed-wording message: the Mac's name, the
+  repo folder name and the caller's name (letters, digits and a few marks only), and what it
+  waits for. At most one every 5 minutes and 10 an hour; events that arrive meanwhile go out
+  together. `"allowed_mentions": {"parse": []}` goes with every post, so nobody is pinged.
+- **`keyling notify "<message>"`** sends an agent's own words, through the agent, never directly.
+  The agent cleans them: one line, links, mentions and key-shaped strings (the prompt-check
+  patterns, capabilities, any long letter-and-digit run) removed, Discord formatting escaped, at
+  most 200 characters, prefixed with the Mac, repo folder and caller. 3 per hour per caller (a
+  Claude Code session counts as one), 10 per hour in all. To Discord only while Jan is away,
+  otherwise a Mac notification.
+- **Settings** live in `discord-alerts.json` in the support folder, written only by the app and
+  write-protected by the sandbox, so an agent can't switch alerts on, change the wait or point
+  them at another of Jan's webhooks. Adding a webhook in the app asks for Touch ID and seals it as
+  a tier C Discord record pinned to Keyling's own binary; it is never used through a session.
+- **Limits.** The agent keeps what it sent in the last hour in `discord-alerts-sent.json`. The
+  agent may run inside the sandbox (the CLI starts it), so that file can't be write-protected:
+  deleting it resets the counts. Like the Touch ID cooldown, a brake, not a wall. What an agent
+  can do with it: send up to 10 short, link-free messages an hour to Jan's own channel. It can't
+  read the webhook, choose the channel, or make Keyling post anything but its fixed alerts.
+  Text that survives the cleaning (a secret spelled out in words, or split into short pieces)
+  still reaches the channel: notify can leak a little, never a lot, and only to Jan.
 
 ## Disk space (`DiskSpace.swift`)
 
