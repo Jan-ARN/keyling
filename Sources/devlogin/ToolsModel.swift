@@ -44,7 +44,7 @@ struct ToolTile: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(Theme.accent.opacity(0.16))
+                .fill(Theme.tint(Theme.accentFill))
             Image(systemName: symbol)
                 .font(.system(size: size * 0.45))
                 .foregroundStyle(Theme.accent)
@@ -186,15 +186,13 @@ private struct ToolTab: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Theme.surface : hovering ? Theme.hover : .clear, in: .rect(cornerRadius: 12))
-            .overlay {
+            .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Theme.accent.opacity(0.45) : Theme.stroke)
+                    .fill(selected ? Theme.tint(Theme.accentFill) : hovering ? Theme.hover : .clear)
             }
             .overlay(alignment: .topTrailing) {
                 if status.running { BusyDot().padding(8) }
             }
-            .shadow(color: selected ? Theme.accent.opacity(0.12) : .clear, radius: 3)
             .contentShape(.rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)

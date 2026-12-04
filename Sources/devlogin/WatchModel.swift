@@ -290,9 +290,39 @@ struct WatchSettings: Codable, Equatable {
     var off: Set<WatchDetector> = []
     /// Banners are paused until then. Events are still recorded, and rank-3 alerts still show.
     var snoozedUntil: Date? = nil
+    /// Optional so a file written before these existed still decodes.
+    var notificationsOff: Bool? = nil
+    var mutedKinds: Set<NotifyKind>? = nil
+
     func isOn(_ d: WatchDetector) -> Bool { !off.contains(d) }
 
     func isSnoozed(at now: Date = Date()) -> Bool { snoozedUntil.map { $0 > now } ?? false }
+
+    var notifies: Bool { notificationsOff != true }
+
+    func isMuted(_ kind: NotifyKind) -> Bool { mutedKinds?.contains(kind) ?? false }
+
+    /// Whether a notification of this kind shows now. Rank 3 (a fake password window, a keychain
+    /// grab, a worm's file) always does: switching banners off must not hide those.
+    func allows(_ kind: NotifyKind, rank: Int = 0, at now: Date = Date()) -> Bool {
+        if rank >= 3 { return true }
+        return notifies && !isMuted(kind) && !isSnoozed(at: now)
+    }
+}
+
+/// What a notification is about, each with its own mute on the Watch page's bell.
+enum NotifyKind: String, Codable, CaseIterable, Identifiable {
+    case watch, unlock, release
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .watch: "Watch findings"
+        case .unlock: "Secrets unlocked or used"
+        case .release: "Release finished"
+        }
+    }
 }
 
 /// "Pause banners": for the UI, a CLI command and the Watcher. The setting lives in

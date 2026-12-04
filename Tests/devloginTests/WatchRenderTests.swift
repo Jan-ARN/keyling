@@ -69,6 +69,53 @@ final class WatchRenderTests: XCTestCase {
         }
     }
 
+    /// Ask Claude in its states, above the log and inside one finding, and the bell's content.
+    func testClaudeAndBell() throws {
+        let dir = try folder()
+        let store = Store(preview: RenderPagesTests.accounts, secrets: RenderPagesTests.secrets)
+        let alerts = Self.snapshot(Self.alertEvents + Self.infoEvents)
+        WatchCenter.shared.preview(alerts)
+        let answer = ClaudeReview.Answer(verdict: .act, text: "A script showing a password box over your work is the classic move of a password stealer. "
+            + "Don't type your password. Stop osascript, then check what started it under node and Claude Code.")
+        let scanner = Self.alertEvents[1]
+        let fine = ClaudeReview.Answer(verdict: .look, text: "trufflehog is a real secret scanner, but this copy lives in an npm cache folder and is unsigned. "
+            + "If you didn't run it, stop it and look at which package installed it.")
+        let states: [(String, ClaudeReviewModel, UUID?)] = [
+            ("claude-thinking", ClaudeReviewModel(preview: .log, state: .thinking), nil),
+            ("claude-answered", ClaudeReviewModel(preview: .log, state: .answered(answer)), nil),
+            ("claude-failed", ClaudeReviewModel(preview: .log, state: .failed(ClaudeReview.Failure.notLoggedIn.text)), nil),
+            ("claude-entry", ClaudeReviewModel(preview: .event(scanner.id), state: .answered(fine)), scanner.id),
+        ]
+        let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
+        for (name, model, open) in states where only.map(name.hasPrefix) ?? true {
+            let view = RenderPagesTests.shell(list: false) {
+                SecurityView(toast: { _ in }, expanded: open, claude: model)
+            }
+            for (label, size) in ShellRenderTests.sizes {
+                for dark in [true, false] {
+                    try WindowRenderer.render(view, store: store, size: size, dark: dark,
+                                              to: dir.appendingPathComponent("watch-\(name)-\(label)-\(dark ? "dark" : "light").png"))
+                }
+            }
+        }
+        var muted = alerts.settings
+        muted.snoozedUntil = Date().addingTimeInterval(3600)
+        muted.mutedKinds = [.release]
+        let bells: [(String, WatchSettings, WatchCenter.Permission)] = [
+            ("bell-on", alerts.settings, .allowed),
+            ("bell-muted", muted, .allowed),
+            ("bell-denied", alerts.settings, .denied),
+        ]
+        for (name, settings, permission) in bells where only.map(name.hasPrefix) ?? true {
+            for dark in [true, false] {
+                let bell = NotificationBell(settings: settings, permission: permission, setOn: { _ in }, setMuted: { _, _ in }, snooze: { _ in })
+                    .background(Theme.surfaceRaised)
+                try WindowRenderer.render(AnyView(bell), store: store, size: CGSize(width: 320, height: 420), dark: dark,
+                                          to: dir.appendingPathComponent("watch-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     // MARK: Fixtures (invented, in the wording Watch records)
 
     static func snapshot(_ events: [WatchEvent], paused: Bool = false, off: Set<WatchDetector> = []) -> Watcher.Snapshot {

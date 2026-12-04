@@ -25,7 +25,9 @@ extension WatchNotifier {
 
 /// UserNotifications in the bundled app; a log line where there is no bundle (tests, DEBUG binary).
 final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCenterDelegate {
-    private var bundled: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
+    /// UNUserNotificationCenter needs an app bundle; it throws in tests and the bare DEBUG binary.
+    static var bundled: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
+    private var bundled: Bool { Self.bundled }
 
     func start() {
         guard bundled else { return }
@@ -59,6 +61,16 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
+    /// A banner that opens the app rather than Watch (a finished release).
+    func postPlain(title: String, body: String) {
+        guard bundled else { return AgentNotify.log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = PromptText.clean(title, cap: 80)
+        content.body = PromptText.clean(body)
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler(notification.request.content.sound == nil ? [.banner, .list] : [.banner, .sound, .list])
@@ -80,6 +92,11 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
             }
         } else if info["watch"] != nil {
             DispatchQueue.main.async { WatchCenter.shared.open() }
+        } else {
+            DispatchQueue.main.async {
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate()
+            }
         }
         completionHandler()
     }
@@ -368,9 +385,9 @@ final class Watcher {
             record(event, notify: false)
             if Date().timeIntervalSince(line.date) < UnlockNotice.freshFor, line.routine != true { loud.append((line, event)) }
         }
-        if let (line, event) = loud.first, !settings.isSnoozed() {
+        if let (line, _) = loud.first, settings.allows(.unlock) {
             let more = loud.count > 1 ? " (and \(loud.count - 1) more)" : ""
-            notifier.post(title: "Keyling Watch", body: Self.notification(for: event) + more,
+            notifier.post(title: "Keyling Watch", body: Self.unlockNotification(id: line.id) + more,
                           actions: UnlockActions(id: PromptText.clean(line.id, cap: 40), pid: line.pid,
                                                  program: line.program.map { PromptText.clean($0, cap: 40) }))
         }
@@ -543,7 +560,8 @@ final class Watcher {
     private func flushBanners(now: Date = Date()) {
         let events = pendingBanners
         pendingBanners = []
-        if let banner = Self.banner(for: events, snoozed: settings.isSnoozed(at: now)) {
+        let quiet = !settings.allows(.watch, at: now)
+        if let banner = Self.banner(for: events, snoozed: quiet) {
             notifier.post(title: "Keyling Watch", body: banner)
         }
     }
@@ -557,19 +575,24 @@ final class Watcher {
         return notification(for: lead) + (rest > 0 ? " Also \(rest) more finding\(rest == 1 ? "" : "s") in Keyling." : "")
     }
 
+    /// The kind of finding in a plain sentence. Never the event's own text: program names, paths and
+    /// arguments come from whatever Watch saw, and a banner is no place for them.
     static func notification(for e: WatchEvent) -> String {
-        let name = e.process?.name ?? ""
         switch e.detector {
-        case .passwordPrompts: return "\(name) is asking for a password. Probably fake. Don't type your password. Open Keyling to see details."
-        case .keychain: return "\(e.title). If you didn't start this, open Keyling to see details."
-        case .autostart: return "\(e.title). If you didn't install something, open Keyling to see details."
-        case .switches: return "\(e.title). If you didn't change this, open Keyling to see details."
-        case .scanners: return "\(e.title). If you didn't start it, open Keyling to see details."
-        case .cookies: return "\(e.title). If you didn't start it, open Keyling to see details."
-        case .unlockUse: return "\(e.title). If you don't know it, lock it from the menu bar."
-        case .plaintextKeys: return "\(e.title). Open Keyling to see where."
-        case .installs: return "\(e.title). If you didn't install it, open Keyling to see details."
+        case .passwordPrompts: return "A program is asking for your password. It is probably fake: don't type it. Open Keyling to see which."
+        case .keychain: return "A program reached into your keychain. If you didn't start it, open Keyling."
+        case .autostart: return "Something new will start on its own. If you didn't set it up, open Keyling."
+        case .switches: return "A macOS safety switch changed. If you didn't change it, open Keyling."
+        case .scanners: return "A program is searching your files for tokens. If you didn't start it, open Keyling."
+        case .cookies: return "A program reached for your browser's login cookies. If you didn't start it, open Keyling."
+        case .unlockUse: return "A new program is using an unlocked secret. If you don't know it, lock it from the menu bar."
+        case .plaintextKeys: return "A key was saved in plain text. Open Keyling to see where."
+        case .installs: return "Something was installed. If it wasn't you, open Keyling."
         }
+    }
+
+    static func unlockNotification(id: String) -> String {
+        "A new program is using \(PromptText.clean(id, cap: 40)) while it is unlocked. If you don't know it, lock it from the menu bar."
     }
 
     private func push() {
@@ -604,6 +627,27 @@ final class Watcher {
         queue.async { [self] in
             rules.removeAll { $0.id == id }
             WatchFiles.save(rules, to: paths.allowlist)
+            push()
+        }
+    }
+
+    func setNotifications(on: Bool) {
+        changeSettings { $0.notificationsOff = on ? nil : true }
+    }
+
+    func setMuted(_ kind: NotifyKind, _ muted: Bool) {
+        changeSettings { settings in
+            var kinds = settings.mutedKinds ?? []
+            if muted { kinds.insert(kind) } else { kinds.remove(kind) }
+            settings.mutedKinds = kinds.isEmpty ? nil : kinds
+        }
+    }
+
+    private func changeSettings(_ change: @escaping (inout WatchSettings) -> Void) {
+        queue.async { [self] in
+            change(&settings)
+            WatchFiles.save(settings, to: paths.settings)
+            settingsSignature = WatchStat.signature([paths.settings])
             push()
         }
     }
@@ -720,6 +764,7 @@ final class WatchCenter: ObservableObject {
     #if DEBUG
     /// Render tests show fixed events without starting Watch.
     func preview(_ s: Watcher.Snapshot) { update(s) }
+    func previewPermission(_ p: Permission) { permission = p }
     #endif
 
     private func update(_ s: Watcher.Snapshot) {
@@ -746,6 +791,51 @@ final class WatchCenter: ObservableObject {
     func markAllSeen() {
         acknowledge()
         watcher?.markSeen(nil)
+    }
+
+    // MARK: Notifications
+
+    enum Permission: Equatable { case unknown, allowed, denied, unavailable }
+
+    @Published private(set) var permission: Permission = .unknown
+
+    /// Asks macOS what it allows; the bell shows a way to System Settings when it says no.
+    func refreshPermission() {
+        guard SystemWatchNotifier.bundled else {
+            permission = .unavailable
+            return
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let status = settings.authorizationStatus
+            DispatchQueue.main.async {
+                switch status {
+                case .authorized, .provisional, .ephemeral: self.permission = .allowed
+                case .denied: self.permission = .denied
+                default: self.permission = .unknown
+                }
+            }
+        }
+    }
+
+    func setNotifications(on: Bool) {
+        watcher?.setNotifications(on: on)
+        guard on, SystemWatchNotifier.bundled else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+            DispatchQueue.main.async { self.refreshPermission() }
+        }
+    }
+
+    func setMuted(_ kind: NotifyKind, _ muted: Bool) { watcher?.setMuted(kind, muted) }
+
+    /// A banner for something outside Watch (a finished release), under the same switches.
+    func notify(_ kind: NotifyKind, title: String, body: String) {
+        guard snapshot.settings.allows(kind) else { return }
+        notifier.postPlain(title: title, body: body)
+    }
+
+    static func openNotificationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Pause banners for an hour or until tomorrow morning; nil resumes them.

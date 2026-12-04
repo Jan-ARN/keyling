@@ -234,7 +234,9 @@ shadow a record.
 
 - **Use while unlocked.** Any process running as Jan can run `keyling exec gh -- api …` while
   the window is open. It can read every repo the token can read and make the allowed writes.
-  The per-unlock notification and `proxy.log` are how Jan would notice.
+  The unlock and new-caller notifications and `proxy.log` are how Jan would notice. Muting
+  "Secrets unlocked or used" on Watch's bell (or switching notifications off) silences the first
+  two; `proxy.log` and the Watch log still record every use.
 - **The caller class is a guardrail, not a wall.** Malware started outside Claude Code's process
   tree counts as "human".
 - **Broad reads.** A classic `repo` token reads all of Jan's private repos. A fine-grained token
@@ -283,6 +285,32 @@ shadow a record.
 - **Two execs in a row too fast** (before the agent drains its kqueue) count as one. The cdhash
   check per connection still holds, so only the trusted gh binary is ever served.
 
+
+## Unlock button and Ask Claude (`AppUI.swift`, `WatchClaude.swift`)
+
+- **Unlock** in the vault strip, on Home and in ⌘K runs `keyling unlock <id>`'s own code in the
+  app's process: the pin check, the prompt broker (spacing, backoff) and Touch ID. The prompt
+  reads "asked by Keyling (Unlock button)". There is no socket op, URL scheme or CLI flag for it.
+  A click is still a way in for accessibility automation (Appium, computer-use) running outside
+  the shell sandbox: it can press the button, but Touch ID is still asked, under that name.
+- **Ask Claude** on the Watch page runs Claude Code with Sonnet over the findings Jan clicked,
+  never on its own. Watch's text comes partly from the programs it saw, so it is treated as an
+  attacker's text:
+  - `claude -p --safe-mode --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+    --settings '{"disableAllHooks":true}' --setting-sources "" --no-session-persistence
+    --disable-slash-commands`: no tools, no MCP servers, no hooks or plugins (claude-mem never
+    sees the log), no CLAUDE.md, no saved transcript. `--bare` is not used: it ignores the
+    subscription login.
+  - It runs in a new empty temp folder with only `HOME`, `USER`, `LOGNAME`, `PATH=/usr/bin:/bin`
+    and `LANG`. The binary comes from fixed paths (`~/.local/bin/claude`, Homebrew), not `PATH`.
+  - Token-looking strings and long key-like runs are blanked first, the text is capped at 12,000
+    characters, sent on stdin, and fenced in tags with a random name the log can't close.
+  - One run at a time, killed after 60 s. The reply shows as plain text; a verdict counts only if
+    the first line is exactly one of the three labels. The box says Claude can be misled.
+  - A crafted log can still make Claude give a wrong verdict. It can't make it run anything.
+- **Notifications** say only what kind of thing happened, never a program name, path or
+  argument from the log. Fake password windows and keychain grabs show even when notifications
+  are switched off or paused.
 
 ## Delete guard (`ShellSandbox.swift`, `DeleteGuard.swift`)
 

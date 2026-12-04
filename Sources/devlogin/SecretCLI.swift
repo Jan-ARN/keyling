@@ -408,12 +408,20 @@ enum SecretCLI {
     // MARK: Unlocking
 
     private static func unlockCommand(_ id: String) throws {
+        let minutes = try unlockWindow(id, asker: nil) { FileHandle.standardError.write(Data("keyling: \($0)\n".utf8)) }
+        print("ok: \(id) is unlocked for \(minutes) idle min")
+    }
+
+    /// `keyling unlock <id>`, also behind the app's Unlock buttons: the same pin check, broker
+    /// and Touch ID. `asker` replaces the caller chain in the prompt (the app has none worth naming).
+    /// Returns the idle minutes the window stays open.
+    static func unlockWindow(_ id: String, asker: String?, reminder: (String) -> Void = { _ in }) throws -> Int {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
         guard pinHolds(policy) else { throw changed(policy.requestedPath, id: id) }
-        if let reminder = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("keyling: \(reminder)\n".utf8)) }
-        _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
-        print("ok: \(id) is unlocked for \(policy.windowSeconds / 60) idle min")
+        if let text = try Expiry.check(record, id: id) { reminder(text) }
+        _ = try unlock(id, record: record, policy: policy, action: "unlock", asker: asker) { Agent.isOpen(id, digest: record.digest) }
+        return policy.windowSeconds / 60
     }
 
     /// Waits for the broker's go (one prompt at a time, spaced, with backoff after denials),
@@ -451,7 +459,7 @@ enum SecretCLI {
 
     /// One Touch ID in this process, then the window is kept in the agent. Returns the value,
     /// or nil when another caller's prompt opened the window first.
-    private static func unlock(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String,
+    private static func unlock(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String, asker: String? = nil,
                                satisfied: () -> Bool) throws -> String? {
         if satisfied() { return nil }
         do { try admitPrompt(id, satisfied: satisfied) } catch is AlreadyOpen { return nil }
@@ -461,7 +469,7 @@ enum SecretCLI {
         }
         let callers = Callers.describe(pid: getpid())
         let reason = PromptText.touchID("use \(PromptText.subject(id: id, profile: policy.profile))", window: policy.windowSeconds,
-                                        by: callers.who ?? callers.label, context: action == "unlock" ? nil : action)
+                                        by: asker ?? callers.who ?? callers.label, context: action == "unlock" ? nil : action)
         let value: String
         do {
             value = try Secrets.open(record, reason: reason)
@@ -471,7 +479,7 @@ enum SecretCLI {
             throw (error as? CLIError)?.kind == nil ? CLIError(String(describing: error), kind: .needsUser) : error
         }
         do {
-            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers.label)")
+            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(asker ?? callers.label)")
         } catch {
             Agent.promptEnd(id, approved: true)
             FileHandle.standardError.write(Data("keyling: window not kept (\(error))\n".utf8))

@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         menuBar = MenuBarLock()
         WatchCenter.shared.start()
+        WatchCenter.shared.refreshPermission()
+        ReleaseNotices.shared.start()
         DiskSpaceNudge.start()
         UpdateCenter.shared.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in

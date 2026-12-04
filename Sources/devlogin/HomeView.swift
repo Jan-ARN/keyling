@@ -1,15 +1,42 @@
 import SwiftUI
 
-/// The first screen: what is open right now beside the keyhole art, and a tile for each place.
+/// The models Home reads besides the store. Render tests swap in fixtures.
+@MainActor
+struct HomeModels {
+    var ios: IOSReleaseModel
+    var android: AndroidReleaseModel
+    var bump: VersionBumpModel
+    var disk: DiskSpaceModel
+
+    #if DEBUG
+    static var override: HomeModels?
+    #endif
+
+    static var current: HomeModels {
+        #if DEBUG
+        if let override { return override }
+        #endif
+        return HomeModels(ios: .shared, android: .shared, bump: .shared, disk: .shared)
+    }
+}
+
+/// The first screen: what is open right now beside a small keyhole, then a card each for the
+/// secrets (Unlock and Lock right there), Watch's latest findings, my-app's version and last
+/// releases, disk space and logins.
 struct HomeView: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
+    var unlocking: String?
+    var onUnlock: (String) -> Void = { _ in }
+    var onLock: (String) -> Void = { _ in }
     let onLockAll: () -> Void
     let onGo: (Space) -> Void
     let onTool: (Tool) -> Void
+    var onPick: (String) -> Void = { _ in }
     let onNewLogin: () -> Void
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
+    var models = HomeModels.current
 
     private var open: [SecretOps.Info] {
         secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
@@ -18,82 +45,102 @@ struct HomeView: View {
     private var alerts: Int { watch.snapshot.unseenAlerts }
 
     var art: KeyholeArt.State {
+        if unlocking != nil { return .scanning }
         if alerts > 0 { return .alert }
         return open.isEmpty ? .locked : .unlocked
     }
 
-    static let columnWidth: CGFloat = 320
+    static let gap: CGFloat = 14
 
     var body: some View {
         GeometryReader { geo in
             ScrollView {
-                HStack(alignment: .top, spacing: 16) {
-                    hero
-                        .frame(maxWidth: .infinity)
-                        .frame(height: max(geo.size.height - 40, 440))
-                    column.frame(width: Self.columnWidth)
+                VStack(spacing: Self.gap) {
+                    hero(height: min(max(geo.size.height * 0.24, 124), 176))
+                    HStack(alignment: .top, spacing: Self.gap) {
+                        HomeSecretsCard(secrets: secrets, unlocking: unlocking, onUnlock: onUnlock, onLock: onLock,
+                                        onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
+                        HomeWatchCard(snapshot: watch.snapshot, summary: watch.summary) { onGo(.watch) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: Self.gap) {
+                        HomeMobileCard(ios: models.ios, android: models.android, bump: models.bump, disk: models.disk, onTool: onTool)
+                        HomeDiskCard(disk: models.disk) { onTool(.diskSpace) }
+                        HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(20)
+                .frame(maxWidth: 1180)
+                .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
         }
     }
 
     // MARK: Hero
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func hero(height: CGFloat) -> some View {
+        let color = alerts > 0 ? Theme.warning : Theme.accentFill
+        return HStack(spacing: 22) {
             KeyholeArt(state: art)
-                .frame(maxWidth: 480, maxHeight: .infinity)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 20)
-                .padding(.horizontal, 24)
-            VStack(alignment: .leading, spacing: 6) {
+                .frame(width: height - 20, height: height - 20)
+            VStack(alignment: .leading, spacing: 5) {
                 Text("RIGHT NOW")
                     .font(Theme.sectionFont)
+                    .tracking(1.1)
                     .foregroundStyle(Theme.muted)
                 Text(headline)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .contentTransition(.opacity)
                 sentence
-                    .font(.system(size: 14).monospacedDigit())
+                    .font(.system(size: 13.5).monospacedDigit())
                     .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                if !open.isEmpty || alerts > 0 {
-                    HStack(spacing: 8) {
-                        if !open.isEmpty {
-                            Button(action: onLockAll) { Label("Lock all", systemImage: "lock.fill") }
-                                .buttonStyle(.accent)
-                                .help("Lock every secret now (keyling lock)")
-                        }
-                        if alerts > 0 {
-                            Button("Open Watch") { onGo(.watch) }
-                                .buttonStyle(.bordered)
-                        }
-                    }
-                    .padding(.top, 10)
-                }
+                actions.padding(.top, 8)
             }
-            .padding(.horizontal, 26)
-            .padding(.bottom, 24)
-            .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.leading, 18)
+        .padding(.trailing, 22)
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
         .background {
-            ZStack {
-                Theme.surface
-                RadialGradient(colors: [(alerts > 0 ? Theme.warning : Theme.accentFill).opacity(0.09), .clear],
-                               center: UnitPoint(x: 0.5, y: 0.4), startRadius: 0, endRadius: 320)
-            }
-            .clipShape(.rect(cornerRadius: Theme.cardRadius))
+            RadialGradient(colors: [color.opacity(0.13), .clear], center: UnitPoint(x: 0.08, y: 0.5),
+                           startRadius: 0, endRadius: height * 1.6)
         }
-        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.stroke) }
+        .card()
         .animation(.easeInOut(duration: 0.3), value: headline)
     }
 
+    @ViewBuilder
+    private var actions: some View {
+        let gh = UnlockMenu.order(secrets.filter { !$0.unlocked }).first
+        HStack(spacing: 8) {
+            if alerts > 0 {
+                Button { onGo(.watch) } label: { Label("Open Watch", systemImage: "exclamationmark.shield") }
+                    .buttonStyle(.soft(Theme.warning))
+            }
+            if unlocking == nil, open.isEmpty, let gh {
+                Button { onUnlock(gh.id) } label: { Label("Unlock \(gh.id)", systemImage: "touchid") }
+                    .buttonStyle(.accent)
+                    .help("Unlock \(gh.id) with Touch ID")
+            }
+            if !open.isEmpty {
+                Button(action: onLockAll) { Label("Lock all", systemImage: "lock.fill") }
+                    .buttonStyle(.soft)
+                    .help("Lock every secret now (keyling lock)")
+            }
+        }
+        .fixedSize()
+    }
+
     private var headline: String {
+        if unlocking != nil { return "Touch ID…" }
         if alerts > 0 { return "Watch saw something" }
         switch open.count {
         case 0: return "Everything is locked"
@@ -103,6 +150,7 @@ struct HomeView: View {
     }
 
     private var sentence: Text {
+        if let unlocking { return Text("Confirm with your finger to open \(unlocking).") }
         if alerts > 0 {
             return Text("\(Plural.count(alerts, "unseen warning")). Nothing was blocked; have a look.")
         }
@@ -114,58 +162,6 @@ struct HomeView: View {
         }
         let left = Text(timerInterval: now...until, countsDown: true)
         return open.count == 1 ? Text("Locks in \(left) if unused.") : Text("\(first.id) locks first, in \(left).")
-    }
-
-    // MARK: Tiles
-
-    private var column: some View {
-        VStack(spacing: 10) {
-            HomeTile(title: watch.summary, text: watchText, action: { onGo(.watch) }) {
-                IconTile(symbol: alerts > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill",
-                         color: alerts > 0 ? Theme.warning : Theme.dev)
-            }
-            HomeTile(title: logins.isEmpty ? "No logins yet" : Plural.count(logins.count, "login"),
-                     text: Self.loginText(logins), action: logins.isEmpty ? onNewLogin : { onGo(.logins) }) {
-                avatars
-            }
-            HomeTile(title: secrets.isEmpty ? "No secrets yet" : Plural.count(secrets.count, "secret"),
-                     text: secretText, action: secrets.isEmpty ? onNewSecret : { onGo(.secrets) }) {
-                let shown = open.first ?? secrets.first
-                ItemTile(icon: shown?.icon, name: shown?.id ?? "", size: 36, unlocked: !open.isEmpty, placeholder: "key.fill")
-            }
-            VStack(spacing: 0) {
-                ForEach(Tool.allCases) { tool in
-                    ToolLink(tool: tool) { onTool(tool) }
-                }
-            }
-            .padding(6)
-            .background(Theme.surface, in: .rect(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke) }
-        }
-    }
-
-    private var watchText: String {
-        let off = watch.snapshot.settings.off.isEmpty ? "" : " Some checks are off."
-        return (alerts > 0 ? "Nothing was blocked, have a look." : "Keyling warns, it doesn't block.") + off
-    }
-
-    private var secretText: String {
-        if secrets.isEmpty { return "Tokens for terminal tools, behind Touch ID" }
-        return open.isEmpty ? "All locked, sealed by Touch ID" : "\(open.count) unlocked right now"
-    }
-
-    @ViewBuilder
-    private var avatars: some View {
-        if logins.isEmpty {
-            IconTile(symbol: "person.crop.circle.badge.plus", color: Theme.accent)
-        } else {
-            HStack(spacing: -8) {
-                ForEach(logins.prefix(3)) { account in
-                    ItemTile(icon: account.meta.icon, name: account.name, size: 36)
-                        .background(Theme.surface, in: .rect(cornerRadius: 36 * 0.29 + 2).inset(by: -2))
-                }
-            }
-        }
     }
 
     /// "1 Dev, 1 Prod · agents may fill 1". With no logins, what they are for.
@@ -183,55 +179,84 @@ struct HomeView: View {
     }
 }
 
-/// A coloured symbol on a rounded tile, the size of the home tiles' avatars.
-private struct IconTile: View {
-    let symbol: String
-    let color: Color
+// MARK: - Cards
+
+/// The small caps title of a Home card, with an optional link on the right.
+private struct CardHeader: View {
+    let title: String
+    var link: String?
+    var action: (() -> Void)?
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: 36, height: 36)
-            .background(color.opacity(0.14), in: .rect(cornerRadius: 10))
+        HStack(alignment: .firstTextBaseline) {
+            Text(title.uppercased())
+                .font(Theme.sectionFont)
+                .tracking(1.1)
+                .foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            if let link, let action {
+                Button(action: action) {
+                    HStack(spacing: 3) {
+                        Text(link)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }
 
-private struct HomeTile<Icon: View>: View {
-    let title: String
-    let text: String
+/// A row inside a card that highlights under the pointer.
+private struct HoverRow<Content: View>: View {
     let action: () -> Void
-    @ViewBuilder let icon: Icon
+    @ViewBuilder let content: Content
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                icon
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                    Text(text)
-                        .font(.system(size: 12))
+            content
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(hovering ? Theme.hover : .clear, in: .rect(cornerRadius: 9))
+                .contentShape(.rect(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// A whole card as one button: a small stat card that opens its page.
+private struct StatCard<Content: View>: View {
+    let title: String
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(title.uppercased())
+                        .font(Theme.sectionFont)
+                        .tracking(1.1)
                         .foregroundStyle(Theme.muted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(hovering ? Theme.muted : Theme.faint)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.faint)
+                content
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.surface, in: .rect(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(hovering ? Theme.strokeStrong : Theme.stroke)
-            }
-            .contentShape(.rect(cornerRadius: 14))
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(hovering ? Theme.hover : .clear)
+            .card()
+            .contentShape(.rect(cornerRadius: Theme.cardRadius))
         }
         .buttonStyle(.plain)
         .offset(y: hovering ? -1 : 0)
@@ -239,21 +264,305 @@ private struct HomeTile<Icon: View>: View {
     }
 }
 
-/// A tool on the home screen: the sidebar row it had, as a link.
-private struct ToolLink: View {
-    let tool: Tool
-    let action: () -> Void
-    @State private var hovering = false
+/// Every secret with its state and its own Unlock or Lock.
+struct HomeSecretsCard: View {
+    let secrets: [SecretOps.Info]
+    let unlocking: String?
+    let onUnlock: (String) -> Void
+    let onLock: (String) -> Void
+    let onPick: (String) -> Void
+    let onAll: () -> Void
+    let onNew: () -> Void
+
+    static let shown = 4
+
+    /// Open first (soonest to close), then the locked ones, gh first.
+    private var ordered: [SecretOps.Info] {
+        let open = secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
+        return open + UnlockMenu.order(secrets.filter { !$0.unlocked })
+    }
 
     var body: some View {
-        Button(action: action) {
-            ToolRow(tool: tool)
+        VStack(alignment: .leading, spacing: 8) {
+            CardHeader(title: "Secrets", link: secrets.isEmpty ? nil : "All \(secrets.count)", action: onAll)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(hovering ? Theme.hover : .clear, in: .rect(cornerRadius: 9))
-                .contentShape(.rect(cornerRadius: 9))
+            if secrets.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Tokens for terminal tools like gh, released to one pinned program after Touch ID.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("New secret", action: onNew).buttonStyle(.soft(Theme.accent))
+                }
+                .padding(.horizontal, 8)
+            }
+            VStack(spacing: 2) {
+                ForEach(ordered.prefix(Self.shown)) { secret in
+                    row(secret)
+                }
+            }
+            if ordered.count > Self.shown {
+                Button("and \(ordered.count - Self.shown) more", action: onAll)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 8)
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .card()
+    }
+
+    private func row(_ secret: SecretOps.Info) -> some View {
+        HoverRow(action: { onPick("secret:\(secret.id)") }) {
+            HStack(spacing: 10) {
+                ItemTile(icon: secret.icon, name: secret.id, size: 28, unlocked: secret.unlocked, ring: Theme.surface, placeholder: "key.fill")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(secret.id).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    status(secret)
+                        .font(.system(size: 11.5).monospacedDigit())
+                        .foregroundStyle(secret.unlocked ? Theme.accent : Theme.muted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                button(secret)
+            }
+        }
+    }
+
+    private func status(_ secret: SecretOps.Info) -> Text {
+        guard secret.unlocked else { return Text(secret.policy.isProxy && secret.policy.tierValue == .c ? "Locked · no Touch ID needed" : "Locked") }
+        let now = Date.now
+        guard let until = secret.unlockedUntil, until > now else { return Text("Open until you lock it") }
+        return Text("Open · locks in \(Text(timerInterval: now...until, countsDown: true))")
+    }
+
+    @ViewBuilder
+    private func button(_ secret: SecretOps.Info) -> some View {
+        if unlocking == secret.id {
+            HStack(spacing: 5) {
+                Image(systemName: "touchid")
+                Text("Touch ID…")
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+            .phaseAnimator([1.0, 0.5]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
+        } else if secret.unlocked {
+            Button { onLock(secret.id) } label: { Label("Lock", systemImage: "lock.fill") }
+                .buttonStyle(.soft)
+                .help("Lock \(secret.id) now")
+        } else {
+            Button { onUnlock(secret.id) } label: { Label("Unlock", systemImage: "touchid") }
+                .buttonStyle(.soft)
+                .disabled(unlocking != nil)
+                .help("Unlock \(secret.id) with Touch ID")
+        }
+    }
+}
+
+/// Watch at a glance: all quiet or how many warnings, and the latest few findings.
+struct HomeWatchCard: View {
+    let snapshot: Watcher.Snapshot
+    let summary: String
+    let open: () -> Void
+
+    static let shown = 5
+
+    private var latest: [WatchEvent] {
+        Array(snapshot.events.sorted { ($0.lastDate ?? $0.date) > ($1.lastDate ?? $1.date) }.prefix(Self.shown))
+    }
+
+    var body: some View {
+        let alerting = snapshot.unseenAlerts > 0
+        VStack(alignment: .leading, spacing: 8) {
+            CardHeader(title: "Watch", link: "Open", action: open)
+                .padding(.horizontal, 8)
+            HStack(spacing: 10) {
+                Image(systemName: alerting ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(alerting ? Theme.warning : Theme.ok)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.tint(alerting ? Theme.warning : Theme.ok), in: .rect(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(summary)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(alerting ? Theme.warning : Theme.text)
+                    Text(alerting ? "Read them before you type a password." : "Keyling warns, it doesn't block.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+            if latest.isEmpty {
+                Text("Nothing seen yet.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 8)
+            }
+            VStack(spacing: 2) {
+                ForEach(latest) { event in
+                    HoverRow(action: open) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(event.severity == .alert ? Theme.warning : Theme.faint)
+                                .opacity(event.severity == .alert && event.seen ? 0.45 : 1)
+                                .frame(width: 7, height: 7)
+                                .frame(width: 28)
+                            Text(event.title)
+                                .font(.system(size: 12.5, weight: event.seen ? .regular : .semibold))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 6)
+                            Text(Self.ago(event.lastDate ?? event.date))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .card()
+    }
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
+    static func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
+}
+
+/// my-app: the version in the checkout and how the last iOS and Android releases went.
+struct HomeMobileCard: View {
+    @ObservedObject var ios: IOSReleaseModel
+    @ObservedObject var android: AndroidReleaseModel
+    @ObservedObject var bump: VersionBumpModel
+    let disk: DiskSpaceModel
+    let onTool: (Tool) -> Void
+
+    var body: some View {
+        StatCard(title: "my-app", action: { onTool(.versionBump) }) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(bump.versions?.name ?? "Version")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                    if let build = bump.versions?.iosBuild {
+                        Text("build \(build)").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+                release(.iosRelease, "iOS", passed: ios.history.first.map(\.passed), running: ios.isRunning)
+                release(.androidRelease, "Android", passed: android.history.first.map(\.passed), running: android.isRunning)
+            }
+        }
+        .onAppear { if bump.versions == nil && bump.problems.isEmpty { bump.reload() } }
+    }
+
+    private func release(_ tool: Tool, _ label: String, passed: Bool?, running: Bool) -> some View {
+        let status = tool.status(android: android, ios: ios, bump: bump, disk: disk)
+        let color = running ? Theme.accent : passed.map { $0 ? Theme.ok : Theme.warning } ?? Theme.faint
+        return HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).fixedSize()
+            Text(status.text).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+        }
+        .help("\(label): \(status.text)")
+    }
+}
+
+/// Free space on the home volume: read from the volume, no scan. What a scan found to remove, once
+/// one has run.
+struct HomeDiskCard: View {
+    @ObservedObject var disk: DiskSpaceModel
+    let action: () -> Void
+    @State private var measured: Measured?
+
+    struct Measured: Equatable {
+        var free: Int64
+        var total: Int64
+    }
+
+    private var free: Measured? { disk.free.map { Measured(free: $0.free, total: $0.total) } ?? measured }
+
+    var body: some View {
+        StatCard(title: "Disk", action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(free.map { DeleteGuard.size($0.free) + " free" } ?? "Disk space")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let free, free.total > 0 {
+                    let used = 1 - Double(free.free) / Double(free.total)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.well)
+                            Capsule()
+                                .fill(used > 0.9 ? Theme.warning : Theme.accentFill.opacity(0.7))
+                                .frame(width: max(geo.size.width * used, 6))
+                        }
+                    }
+                    .frame(height: 6)
+                }
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task {
+            guard disk.free == nil else { return }
+            let home = Home.path
+            measured = await Task.detached(priority: .utility) {
+                DiskSpace.freeSpace(home: home).map { Measured(free: $0.free, total: $0.total) }
+            }.value
+        }
+    }
+
+    private var detail: String {
+        if disk.snapshot.safeBytes > 0 { return "\(DeleteGuard.size(disk.snapshot.safeBytes)) can go safely" }
+        guard let free else { return "What takes space, what can go" }
+        return "of \(DeleteGuard.size(free.total)) · scan to see what can go"
+    }
+}
+
+/// The logins: how many, Dev or Prod, and whether agents may fill them.
+struct HomeLoginsCard: View {
+    let logins: [Account]
+    let action: () -> Void
+
+    var body: some View {
+        StatCard(title: "Logins", action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Text(logins.isEmpty ? "None yet" : "\(logins.count)")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                    HStack(spacing: -6) {
+                        ForEach(logins.prefix(4)) { account in
+                            ItemTile(icon: account.meta.icon, name: account.name, size: 24, ring: Theme.surface)
+                                .background(Theme.surface, in: .rect(cornerRadius: 24 * 0.29 + 2).inset(by: -2))
+                        }
+                    }
+                }
+                Text(HomeView.loginText(logins))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Across the top of every screen: each unlocked secret with its time left and its own Lock, and
-/// Lock all. Red while Watch has an unseen alert.
+/// Across the top of every screen: each unlocked secret with its time left and its own Lock,
+/// Unlock (Touch ID) for the locked ones, and Lock all. Rose while Watch has an unseen alert.
 struct VaultStrip: View {
     let secrets: [SecretOps.Info]
     let alerts: Int
+    var unlocking: String?
+    var onUnlock: (String) -> Void = { _ in }
     let onLock: (String) -> Void
     let onLockAll: () -> Void
     let onOpenWatch: () -> Void
@@ -19,6 +21,8 @@ struct VaultStrip: View {
 
     private var tint: Color? { alerts > 0 ? Theme.warning : open.isEmpty ? nil : Theme.accent }
 
+    private var locked: [SecretOps.Info] { UnlockMenu.order(secrets.filter { !$0.unlocked }) }
+
     var body: some View {
         HStack(spacing: 12) {
             glyph
@@ -30,11 +34,15 @@ struct VaultStrip: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 0)
+            if !locked.isEmpty {
+                UnlockMenu(locked: locked, unlocking: unlocking, onUnlock: onUnlock)
+            }
             if !open.isEmpty {
                 Button(action: onLockAll) {
                     Label("Lock all", systemImage: "lock.fill")
                 }
-                .controlSize(.small)
+                .buttonStyle(.soft)
+                .fixedSize()
                 .help("Lock every secret now (keyling lock)")
             }
             ViewThatFits(in: .horizontal) {
@@ -50,8 +58,8 @@ struct VaultStrip: View {
             ZStack {
                 Theme.background
                 if let tint {
-                    LinearGradient(colors: [tint.opacity(0.15), tint.opacity(0)], startPoint: .leading,
-                                   endPoint: UnitPoint(x: 0.6, y: 0.5))
+                    LinearGradient(colors: [tint.opacity(0.08), tint.opacity(0)], startPoint: .leading,
+                                   endPoint: UnitPoint(x: 0.5, y: 0.5))
                 }
             }
         }
@@ -63,12 +71,11 @@ struct VaultStrip: View {
     private var glyph: some View {
         ZStack {
             if alerts > 0 {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.warning)
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.background)
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.tint(Theme.warning))
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
             } else if !open.isEmpty {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Image(systemName: "lock.open.fill").foregroundStyle(Theme.onAccent)
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.tint(Theme.accentFill))
+                Image(systemName: "lock.open.fill").foregroundStyle(Theme.accent)
             } else {
                 RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.surfaceRaised)
                 Image(systemName: "lock.fill").foregroundStyle(Theme.muted)
@@ -158,7 +165,6 @@ struct VaultStrip: View {
             .padding(.vertical, 6)
             .frame(width: wide ? 180 : nil)
             .background(Theme.field, in: .rect(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.stroke) }
             .contentShape(.rect(cornerRadius: 9))
         }
         .buttonStyle(.plain)
@@ -172,31 +178,77 @@ private struct VaultPill: View {
     let secret: SecretOps.Info
     let compact: Bool
     let onLock: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
             ItemTile(icon: secret.icon, name: secret.id, size: 20, unlocked: true, placeholder: "key.fill")
             if !compact {
-                Text(secret.id).fontWeight(.semibold).lineLimit(1)
+                Text(secret.id).fontWeight(.semibold).foregroundStyle(Theme.text).lineLimit(1)
             }
-            UnlockCountdown(until: secret.unlockedUntil).monospacedDigit()
+            UnlockCountdown(until: secret.unlockedUntil).monospacedDigit().foregroundStyle(Theme.accent)
             Button(action: onLock) {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.text : Theme.muted)
                     .frame(width: 20, height: 20)
-                    .background(Theme.accentFill.opacity(0.18), in: Circle())
+                    .background(hovering ? Theme.surfaceRaised : .clear, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering = $0 }
             .help("Lock \(secret.id) now")
             .accessibilityLabel("Lock \(secret.id)")
         }
         .font(.system(size: 12.5))
-        .foregroundStyle(Theme.accent)
         .padding(.leading, 4)
-        .padding(.trailing, 4)
+        .padding(.trailing, 3)
         .padding(.vertical, 3)
-        .background(Theme.accentFill.opacity(0.14), in: Capsule())
+        .background(Theme.selection, in: Capsule())
         .help(compact ? secret.id : "")
+    }
+}
+
+/// Unlock for the locked secrets: one button for one, a menu for several. Each runs the same Touch ID
+/// path as `keyling unlock <id>`; while it waits the button says so.
+struct UnlockMenu: View {
+    let locked: [SecretOps.Info]
+    let unlocking: String?
+    let onUnlock: (String) -> Void
+
+    /// gh first (the one Jan unlocks by hand most), then by name.
+    static func order(_ secrets: [SecretOps.Info]) -> [SecretOps.Info] {
+        secrets.sorted { ($0.id == "gh" ? 0 : 1, $0.id) < ($1.id == "gh" ? 0 : 1, $1.id) }
+    }
+
+    var body: some View {
+        Group {
+            if let unlocking {
+                Label("Touch ID for \(unlocking)…", systemImage: "touchid")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Theme.tint(Theme.accentFill), in: Capsule())
+                    .phaseAnimator([1.0, 0.55]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
+            } else if locked.count == 1, let only = locked.first {
+                Button { onUnlock(only.id) } label: { Label("Unlock \(only.id)", systemImage: "touchid") }
+                    .buttonStyle(.soft(Theme.accent))
+                    .help("Unlock \(only.id) with Touch ID")
+            } else {
+                Menu {
+                    ForEach(locked) { secret in
+                        Button("Unlock \(secret.id)") { onUnlock(secret.id) }
+                    }
+                } label: {
+                    Label("Unlock", systemImage: "touchid")
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(.soft(Theme.accent))
+                .help("Unlock a secret with Touch ID")
+            }
+        }
+        .fixedSize()
     }
 }

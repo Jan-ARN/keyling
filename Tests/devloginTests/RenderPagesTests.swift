@@ -32,6 +32,8 @@ final class RenderPagesTests: XCTestCase {
         _ = NSApplication.shared
         let store = Store(preview: Self.accounts, secrets: Self.secrets)
         WatchCenter.shared.preview(Self.snapshot)
+        HomeModels.override = ShellRenderTests.homeModels
+        defer { HomeModels.override = nil }
         AndroidReleaseModel.shared.preview(checkouts: ReleaseFixtures.checkouts, history: ReleaseFixtures.history,
                                            present: ReleaseFixtures.present)
         let alert = Self.snapshot.events[0].id

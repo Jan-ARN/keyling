@@ -103,7 +103,8 @@ final class UnlockNoticeTests: XCTestCase {
         let watcher = Watcher(paths: paths, processes: FakeProcesses(), notifier: notifier, home: dir) { _ in }
         watcher.queue.sync { watcher.readUnlockNotices() }
         XCTAssertEqual(notifier.posts.count, 1)
-        XCTAssertTrue(notifier.posts[0].contains("gh is being used by python3 (started by node) while unlocked"), notifier.posts[0])
+        XCTAssertEqual(notifier.posts[0], Watcher.unlockNotification(id: "gh"))
+        XCTAssertFalse(notifier.posts[0].contains("python3"), "no program names in a banner")
         let log = WatchFiles.load(WatchEventLog.self, from: paths.events)
         XCTAssertEqual(log?.events.count, 2, "the stale one is still logged")
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.unlockNotices))

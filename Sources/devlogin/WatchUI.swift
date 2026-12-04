@@ -9,6 +9,7 @@ struct SecurityView: View {
     enum Page: String, CaseIterable { case log, checks, activity, allowlist }
 
     @ObservedObject var center = WatchCenter.shared
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
     @State private var page: Page
     @State private var focus: WatchDetector?
@@ -16,9 +17,11 @@ struct SecurityView: View {
     @State private var search: String
     @State private var expanded: UUID?
 
+    @MainActor
     init(toast: @escaping (String) -> Void, page: Page = .log, focus: WatchDetector? = nil,
-         filter: WatchLogFilter = .all, search: String = "", expanded: UUID? = nil) {
+         filter: WatchLogFilter = .all, search: String = "", expanded: UUID? = nil, claude: ClaudeReviewModel? = nil) {
         self.toast = toast
+        self.claude = claude ?? .shared
         _page = State(initialValue: page)
         _focus = State(initialValue: focus)
         _filter = State(initialValue: filter)
@@ -35,13 +38,17 @@ struct SecurityView: View {
                     switch page {
                     case .log:
                         if snapshot.events.isEmpty { quiet } else { header }
+                        if claude.target == .log, let state = claude.state {
+                            ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                         if let paused = center.snoozeText {
                             Banner(text: paused, systemImage: "bell.slash", color: .orange)
                         }
                         WatchChecksStrip(snapshot: snapshot, open: openPage)
                         if !snapshot.events.isEmpty {
                             WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
-                                     unseen: snapshot.unseenAlerts, toast: toast)
+                                     unseen: snapshot.unseenAlerts, claude: claude, toast: toast)
                         }
                     case .checks:
                         back
@@ -71,6 +78,7 @@ struct SecurityView: View {
         // New alerts while Jan is looking at this screen need no red icon; in the background they do.
         .onChange(of: center.snapshot.unseenAlerts) { if NSApp.isActive { center.acknowledge() } }
         .animation(.easeInOut(duration: 0.2), value: page)
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: claude.target)
     }
 
     private func openPage(_ page: Page, _ detector: WatchDetector?) {
@@ -96,7 +104,13 @@ struct SecurityView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            snoozeMenu.padding(.top, 4)
+            HStack(spacing: 8) {
+                AskClaudeButton(title: claude.busy && claude.target == .log ? "Asking…" : "Ask Claude", disabled: claude.busy) {
+                    claude.ask(about: ClaudeReviewModel.logEvents(snapshot.events), target: .log)
+                }
+                snoozeMenu
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -119,13 +133,7 @@ struct SecurityView: View {
     }
 
     private var snoozeMenu: some View {
-        Menu(center.snoozeText == nil ? "Pause banners" : "Banners paused") {
-            Button("For 1 hour") { center.snooze(.hour) }
-            Button("Until tomorrow") { center.snooze(.tomorrow) }
-            if center.snoozeText != nil { Button("Show banners again") { center.snooze(nil) } }
-        }
-        .fixedSize()
-        .help(center.snoozeText ?? "Events are still recorded. Fake password windows and keychain grabs always show.")
+        NotificationBellButton(center: center)
     }
 }
 
@@ -198,8 +206,7 @@ struct WatchChecksStrip: View {
         .foregroundStyle(alerting ? AnyShapeStyle(Theme.warning) : on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(Theme.well, in: Capsule())
-        .overlay { Capsule().strokeBorder(alerting ? Theme.warning.opacity(0.45) : Theme.stroke, lineWidth: 0.75) }
+        .background(alerting ? Theme.tint(Theme.warning) : Theme.well, in: Capsule())
         .contentShape(Capsule())
     }
 }
@@ -215,6 +222,7 @@ struct WatchLog: View {
     @Binding var search: String
     @Binding var expanded: UUID?
     let unseen: Int
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
 
     /// A repeat moves an event's last time but not its place in the file, so the list sorts by it.
@@ -252,7 +260,7 @@ struct WatchLog: View {
             }
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
                 if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 0.5) }
-                WatchLogRow(event: event, open: expanded == event.id, toast: toast) { toggle(event) }
+                WatchLogRow(event: event, open: expanded == event.id, claude: claude, toast: toast) { toggle(event) }
             }
         }
         .card()
@@ -278,7 +286,6 @@ struct WatchLog: View {
             .padding(.vertical, 5)
             .frame(minWidth: 120, maxWidth: .infinity)
             .background(Theme.field, in: .rect(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.stroke, lineWidth: 0.75) }
             if unseen > 0 {
                 Button("Mark all seen") { WatchCenter.shared.markAllSeen() }
                     .fixedSize()
@@ -298,6 +305,7 @@ struct WatchLog: View {
 struct WatchLogRow: View {
     let event: WatchEvent
     let open: Bool
+    @ObservedObject var claude: ClaudeReviewModel
     let toast: (String) -> Void
     let onToggle: () -> Void
     @State private var confirmStop = false
@@ -356,7 +364,6 @@ struct WatchLogRow: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Theme.well, in: .rect(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.stroke, lineWidth: 0.75) }
                     .frame(maxWidth: 150, alignment: .trailing)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -397,6 +404,9 @@ struct WatchLogRow: View {
             }
             .font(.callout)
             actions
+            if claude.target == .event(event.id), let state = claude.state {
+                ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+            }
         }
         .padding(.leading, 36)
         .padding(.trailing, 16)
@@ -421,8 +431,7 @@ struct WatchLogRow: View {
     @ViewBuilder
     private var actions: some View {
         let reveal = (event.file ?? event.process?.path).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
-        if event.suggestedRule != nil || event.process != nil || reveal != nil {
-            HStack(spacing: 8) {
+        HStack(spacing: 8) {
                 if event.suggestedRule != nil {
                     Button("That was me") {
                         WatchCenter.shared.watcher?.allow(event)
@@ -437,7 +446,10 @@ struct WatchLogRow: View {
                 if let reveal {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
                 }
-            }
+                Spacer(minLength: 0)
+                AskClaudeButton(title: "Ask Claude about this", disabled: claude.busy) {
+                    claude.ask(about: [event], target: .event(event.id))
+                }
         }
     }
 }
@@ -662,5 +674,128 @@ struct AllowlistList: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
             }
         }
+    }
+}
+
+// MARK: Notifications bell
+
+/// The bell on the Watch page: notifications on or off, a mute per kind, and a pause.
+struct NotificationBellButton: View {
+    @ObservedObject var center: WatchCenter
+    @State private var open = false
+
+    private var settings: WatchSettings { center.snapshot.settings }
+
+    private var label: (String, String) {
+        if !settings.notifies { return ("Notifications off", "bell.slash") }
+        if settings.isSnoozed() { return ("Muted", "moon.fill") }
+        if center.permission == .denied { return ("Blocked by macOS", "bell.badge") }
+        return ("Notifications", "bell.fill")
+    }
+
+    var body: some View {
+        Button { open.toggle() } label: { Label(label.0, systemImage: label.1) }
+            .buttonStyle(.soft)
+            .fixedSize()
+            .help("What Keyling shows as a notification")
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                NotificationBell(settings: settings, permission: center.permission,
+                                 setOn: { center.setNotifications(on: $0) },
+                                 setMuted: { center.setMuted($0, $1) },
+                                 snooze: { center.snooze($0) })
+            }
+            .onAppear { center.refreshPermission() }
+    }
+}
+
+/// The bell's content, on its own so it can be drawn without a popover.
+struct NotificationBell: View {
+    let settings: WatchSettings
+    let permission: WatchCenter.Permission
+    let setOn: (Bool) -> Void
+    let setMuted: (NotifyKind, Bool) -> Void
+    let snooze: (WatchSnooze.Choice?) -> Void
+
+    private var mutedUntil: String? {
+        guard let until = settings.snoozedUntil, until > Date() else { return nil }
+        let f = DateFormatter()
+        f.dateStyle = Calendar.current.isDate(until, inSameDayAs: Date()) ? .none : .short
+        f.timeStyle = .short
+        return f.string(from: until)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Notifications").font(.system(size: 14, weight: .semibold))
+                    Text("A banner when Keyling sees something, so you don't have to watch the menu bar icon.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("Notifications", isOn: Binding(get: { settings.notifies }, set: setOn))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
+            }
+            if permission == .denied {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("macOS blocks Keyling's notifications, so you see none of these.", systemImage: "bell.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open System Settings") { WatchCenter.openNotificationSettings() }
+                        .buttonStyle(.soft)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.tint(Theme.warning), in: .rect(cornerRadius: 10))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("NOTIFY ME ABOUT")
+                    .font(Theme.sectionFont)
+                    .tracking(1.1)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.bottom, 4)
+                ForEach(NotifyKind.allCases) { kind in
+                    HStack {
+                        Text(kind.title).font(.system(size: 13))
+                        Spacer()
+                        Toggle(kind.title, isOn: Binding(get: { !settings.isMuted(kind) }, set: { setMuted(kind, !$0) }))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+            .disabled(!settings.notifies)
+            .opacity(settings.notifies ? 1 : 0.45)
+            Group {
+                if let mutedUntil {
+                    HStack {
+                        Label("Muted until \(mutedUntil)", systemImage: "moon.fill")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.accent)
+                        Spacer()
+                        Button("Unmute") { snooze(nil) }.buttonStyle(.soft)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Button("Mute for 1 hour") { snooze(.hour) }.buttonStyle(.soft)
+                        Button("Until tomorrow") { snooze(.tomorrow) }.buttonStyle(.soft)
+                    }
+                }
+            }
+            .disabled(!settings.notifies)
+            Text("Fake password windows and keychain grabs always show. Banners never contain what Watch logged, only what kind of thing happened.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 320)
     }
 }

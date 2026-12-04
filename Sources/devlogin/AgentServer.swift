@@ -138,7 +138,10 @@ enum AgentServer {
             // No banner after a Touch ID Jan just gave; one when nothing asked (tier C, no prompt pending).
             let prompted = policy.tierValue != .c && broker.isBusy
             broker.end(id, approved: true)
-            if !prompted { AgentNotify.post("\(id) unlocked", body: request.note ?? "") }
+            let settings = WatchFiles.load(WatchSettings.self, from: WatchPaths.support.settings) ?? WatchSettings()
+            if !prompted, settings.allows(.unlock) {
+                AgentNotify.post("\(id) unlocked", body: "It opened without a Touch ID prompt. If that wasn't you, lock it from the menu bar.")
+            }
         case "status":
             let (id, digest) = try cachedDigest(request)
             response.windowOpen = windows.isOpen(.init(id: id, digest: digest))

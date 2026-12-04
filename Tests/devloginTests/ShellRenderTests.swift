@@ -26,7 +26,13 @@ final class ShellRenderTests: XCTestCase {
 
     override func tearDown() {
         WatchCenter.shared.preview(Watcher.Snapshot())
+        HomeModels.override = nil
         super.tearDown()
+    }
+
+    static var homeModels: HomeModels {
+        HomeModels(ios: ToolsRenderTests.ios("uploaded"), android: ToolsRenderTests.android("idle"), bump: ToolsRenderTests.bump("normal"),
+                   disk: DiskSpaceRenderTests.sample)
     }
 
     /// The fixture secrets with exactly these ids unlocked.
@@ -53,6 +59,7 @@ final class ShellRenderTests: XCTestCase {
         let dir = try folder()
         AndroidReleaseModel.shared.preview(checkouts: ReleaseFixtures.checkouts, history: ReleaseFixtures.history,
                                            present: ReleaseFixtures.present)
+        HomeModels.override = Self.homeModels
         let states: [(String, [String], Bool)] = [
             ("open0", [], false),
             ("open1", ["gh"], false),
@@ -80,6 +87,18 @@ final class ShellRenderTests: XCTestCase {
                         try WindowRenderer.render(AnyView(view), store: store, size: size, dark: dark,
                                                   to: dir.appendingPathComponent(name))
                     }
+                }
+            }
+        }
+        // Waiting for Touch ID after an Unlock button.
+        WatchCenter.shared.preview(Self.quietSnapshot)
+        let waiting = Store(preview: RenderPagesTests.accounts, secrets: Self.secrets(open: []))
+        waiting.previewUnlocking("gh")
+        if only == nil || only == "home" {
+            for (label, size) in Self.sizes {
+                for dark in [true, false] {
+                    try WindowRenderer.render(AnyView(ContentView(selection: nil)), store: waiting, size: size, dark: dark,
+                                              to: dir.appendingPathComponent("home-unlocking-\(label)-\(dark ? "dark" : "light").png"))
                 }
             }
         }

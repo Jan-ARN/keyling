@@ -186,7 +186,8 @@ final class WatchBannerTests: XCTestCase {
         let events = [event(.autostart, .alert, "Your git config has new lines"), event(.keychain, .alert, "node tried to read a saved password"),
                       event(.scanners, .alert, "grep is searching for tokens")]
         let banner = Watcher.banner(for: events, snoozed: false)!
-        XCTAssertTrue(banner.hasPrefix("node tried to read a saved password"), banner)
+        XCTAssertTrue(banner.hasPrefix(Watcher.notification(for: events[1])), banner)
+        XCTAssertFalse(banner.contains("node"), "no program names in a banner")
         XCTAssertTrue(banner.contains("Also 2 more findings"), banner)
         XCTAssertNil(Watcher.banner(for: [], snoozed: false))
         XCTAssertFalse(Watcher.banner(for: [events[0]], snoozed: false)!.contains("Also"))
@@ -196,9 +197,35 @@ final class WatchBannerTests: XCTestCase {
         let git = event(.autostart, .alert, "Your git config has new lines")
         let worm = event(.autostart, .alert, "A worm's loader file appeared", critical: true)
         XCTAssertNil(Watcher.banner(for: [git], snoozed: true))
-        XCTAssertTrue(Watcher.banner(for: [git, worm], snoozed: true)!.hasPrefix("A worm's loader file appeared"))
+        XCTAssertEqual(Watcher.banner(for: [git, worm], snoozed: true), Watcher.notification(for: worm), "only the worm, no \"Also 1 more\"")
         XCTAssertNotNil(Watcher.banner(for: [event(.passwordPrompts, .alert, "x")], snoozed: true))
         XCTAssertEqual(event(.installs, .info, "x").rank, 1)
+    }
+
+    func testNotificationSwitches() {
+        var settings = WatchSettings()
+        XCTAssertTrue(settings.allows(.watch))
+        settings.mutedKinds = [.release]
+        XCTAssertFalse(settings.allows(.release))
+        XCTAssertTrue(settings.allows(.watch))
+        settings.notificationsOff = true
+        XCTAssertFalse(settings.allows(.watch))
+        XCTAssertTrue(settings.allows(.watch, rank: 3), "a fake password window always shows")
+        settings = WatchSettings(snoozedUntil: Date().addingTimeInterval(60))
+        XCTAssertFalse(settings.allows(.unlock))
+    }
+
+    func testOldSettingsFileStillDecodes() throws {
+        let old = #"{"off":["installs"],"snoozedUntil":"2026-01-01T08:00:00Z"}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let settings = try decoder.decode(WatchSettings.self, from: Data(old.utf8))
+        XCTAssertEqual(settings.off, [.installs])
+        XCTAssertNotNil(settings.snoozedUntil)
+        XCTAssertTrue(settings.notifies)
+        let again = try JSONDecoder().decode(WatchSettings.self, from: JSONEncoder().encode(WatchSettings(notificationsOff: true, mutedKinds: [.unlock])))
+        XCTAssertFalse(again.notifies)
+        XCTAssertTrue(again.isMuted(.unlock))
     }
 
     func testSnoozeTimesAndSettingsFile() throws {

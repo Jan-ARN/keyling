@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A login's or secret's tile: its brand mark in the text colour, or the first letter of its name.
-/// Dev or Prod shows as a dot on the corner; an unlocked secret fills the tile with the accent.
+/// Dev or Prod shows as a dot on the corner; an unlocked secret tints the tile and its mark with the accent.
 struct ItemTile: View {
     let icon: String?
     let name: String
@@ -20,14 +20,10 @@ struct ItemTile: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-                .fill(unlocked ? AnyShapeStyle(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep],
-                                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                               : AnyShapeStyle(Theme.surfaceRaised))
-            RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-                .strokeBorder(unlocked ? .clear : Theme.stroke, lineWidth: 1)
+                .fill(unlocked ? Theme.tint(Theme.accentFill) : Theme.surfaceRaised)
             mark
         }
-        .foregroundStyle(unlocked ? Theme.onAccent : Theme.text)
+        .foregroundStyle(unlocked ? Theme.accent : Theme.text)
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
             if let environment {
