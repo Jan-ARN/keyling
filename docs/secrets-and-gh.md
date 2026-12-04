@@ -40,8 +40,8 @@ One Touch ID opens a **window** for one secret. While it is open, requests go th
 
 | Tier | How long | Used for |
 |---|---|---|
-| A | 15 idle minutes (configurable), 8 h at most, closes on screen lock | gh, production API keys |
-| B | one Touch ID per 8 h, survives screen lock | PostHog, dev API keys |
+| A | 15 idle minutes (configurable), 8 h at most, closes on screen lock | gh, one company API's prod keys |
+| B | one Touch ID per 8 h, survives screen lock | PostHog, that API's dev keys and its web UI |
 | C | no Touch ID, still sealed and pinned | Discord webhooks |
 
 Prompts name what they unlock and who asks, for example
@@ -67,6 +67,7 @@ Every change to a secret (remove, replace, window, expiry, repin, policy) needs 
 `keyling scan` looks for keys saved in plain text (Claude Code's chats, shell history, Downloads,
 `.env`-like files) and shows where, never the key. `--redact` blanks them in Claude Code's history.
 
-The built-in profiles are PostHog, Discord and two for a custom API; those two are
-configured in the code, not yet a setting. The full gh policy and every profile:
+`--profile` takes `posthog`, `discord`, or one of two profiles for a custom API, whose
+hosts are fixed in the code (not yet a setting). gh uses the built-in `github` profile. The full gh
+policy and every profile:
 [SECURITY.md](../SECURITY.md#how-gh-works-now).

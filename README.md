@@ -20,10 +20,10 @@ worms do. Agents still get their work done, without ever seeing a password or to
   Claude Code hooks, and ask Claude about a finding. [Watch](docs/watch.md)
 - **Get a Discord message** when an agent waits on you while you're away. [Alerts](docs/alerts.md)
 - **Ship a mobile app** from the Tools pages: Android and iOS releases, an Ad Hoc build to your
-  iPhone, version bumps (set up for one project in the code, not yet a setting), and disk clean-up.
-  [Tools](docs/tools.md)
-- **Update from the app.** Releases are signed with your key and checked before they install.
-  [Updates and releases](docs/updates-and-releases.md)
+  iPhone and version bumps (all set up for one project in the code, not yet a setting), plus disk
+  clean-up. [Tools](docs/tools.md)
+- **Update from the app.** Releases are signed and checked before they install; the release repo
+  and signer are set in the code. [Updates and releases](docs/updates-and-releases.md)
 
 ## Install
 
