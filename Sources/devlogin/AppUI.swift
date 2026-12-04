@@ -31,6 +31,7 @@ struct KeylingApp: App {
 /// Keyling > Settings (⌘,).
 struct SettingsTabs: View {
     @StateObject private var secretFiles = SecretExceptionsModel()
+    @StateObject private var alerts = DiscordAlertsModel()
 
     var body: some View {
         TabView {
@@ -38,6 +39,8 @@ struct SettingsTabs: View {
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
             SecretFilesSettings(model: secretFiles)
                 .tabItem { Label("Secret files", systemImage: "lock.doc") }
+            DiscordAlertsSettings(model: alerts)
+                .tabItem { Label("Alerts", systemImage: "bell.badge") }
         }
     }
 }
