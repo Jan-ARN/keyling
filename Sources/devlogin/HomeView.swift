@@ -389,7 +389,7 @@ struct HomeWatchCard: View {
                     Text(summary)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(alerting ? Theme.warning : Theme.text)
-                    Text(alerting ? "Nothing was blocked. Read them before you type a password." : "Keyling warns, it doesn't block.")
+                    Text(alerting ? "Read them before you type a password." : "Keyling warns, it doesn't block.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
