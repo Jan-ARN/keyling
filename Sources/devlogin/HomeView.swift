@@ -20,7 +20,7 @@ struct HomeModels {
     }
 }
 
-/// The first screen: what is open right now beside a small keyhole, then a card each for the
+/// The first screen: the keyhole field with what is open right now, then a card each for the
 /// secrets (Unlock and Lock right there), Watch's latest findings, my-app's version and last
 /// releases, disk space and logins.
 struct HomeView: View {
@@ -56,11 +56,11 @@ struct HomeView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: Self.gap) {
-                    hero(height: min(max(geo.size.height * 0.24, 124), 176))
+                    hero(height: Self.heroHeight(geo.size.height), width: min(geo.size.width, 1180) - 40)
                     HStack(alignment: .top, spacing: Self.gap) {
                         HomeSecretsCard(secrets: secrets, unlocking: unlocking, onUnlock: onUnlock, onLock: onLock,
                                         onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
-                        HomeWatchCard(snapshot: watch.snapshot, summary: watch.summary) { onGo(.watch) }
+                        HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: Self.gap) {
@@ -81,37 +81,56 @@ struct HomeView: View {
 
     // MARK: Hero
 
-    private func hero(height: CGFloat) -> some View {
+    /// Big enough to be the page's picture, small enough that the cards still peek in below.
+    static func heroHeight(_ available: CGFloat) -> CGFloat {
+        min(max(available * 0.62, 300), 520)
+    }
+
+    /// How far right the art moves so the text at the bottom left does not sit on it. The field's
+    /// outer eighth is faded out, so text may overlap that.
+    static func artShift(width: CGFloat, art: CGFloat) -> CGFloat {
+        let left = (width - art) / 2 + art * 0.12
+        return min(max(0, textWidth - left), max(0, (width - art) / 2 - 12))
+    }
+
+    private static let textWidth: CGFloat = 370
+
+    private func hero(height: CGFloat, width: CGFloat) -> some View {
         let color = alerts > 0 ? Theme.warning : Theme.accentFill
-        return HStack(spacing: 22) {
+        let side = min(480, height - 24)
+        let shift = Self.artShift(width: width, art: side)
+        return ZStack(alignment: .bottomLeading) {
             KeyholeArt(state: art)
-                .frame(width: height - 20, height: height - 20)
-            VStack(alignment: .leading, spacing: 5) {
+                .frame(width: side, height: side)
+                .offset(x: shift)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 12)
+            VStack(alignment: .leading, spacing: 6) {
                 Text("RIGHT NOW")
                     .font(Theme.sectionFont)
                     .tracking(1.1)
                     .foregroundStyle(Theme.muted)
                 Text(headline)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .contentTransition(.opacity)
                 sentence
-                    .font(.system(size: 13.5).monospacedDigit())
+                    .font(.system(size: 14).monospacedDigit())
                     .foregroundStyle(Theme.muted)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                actions.padding(.top, 8)
+                actions.padding(.top, 10)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: Self.textWidth - 26, alignment: .leading)
+            .padding(.horizontal, 26)
+            .padding(.bottom, 24)
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 22)
         .frame(height: height)
         .frame(maxWidth: .infinity)
         .background {
-            RadialGradient(colors: [color.opacity(0.13), .clear], center: UnitPoint(x: 0.08, y: 0.5),
-                           startRadius: 0, endRadius: height * 1.6)
+            RadialGradient(colors: [color.opacity(0.09), .clear], center: UnitPoint(x: 0.5 + shift / max(width, 1), y: 0.42),
+                           startRadius: 0, endRadius: height * 0.75)
         }
         .card()
         .animation(.easeInOut(duration: 0.3), value: headline)
@@ -365,7 +384,6 @@ struct HomeSecretsCard: View {
 /// Watch at a glance: all quiet or how many warnings, and the latest few findings.
 struct HomeWatchCard: View {
     let snapshot: Watcher.Snapshot
-    let summary: String
     let open: () -> Void
 
     static let shown = 5
@@ -374,8 +392,18 @@ struct HomeWatchCard: View {
         Array(snapshot.events.sorted { ($0.lastDate ?? $0.date) > ($1.lastDate ?? $1.date) }.prefix(Self.shown))
     }
 
+    /// Headline, line under it and dots all come from the same events, so they cannot disagree.
+    static func headline(_ events: [WatchEvent]) -> (title: String, line: String, alerting: Bool) {
+        let unseen = events.filter(isNew).count
+        if unseen > 0 { return ("\(unseen) to look at", "Read them before you type a password.", true) }
+        if events.contains(where: { $0.severity == .alert }) { return ("All quiet", "Nothing new since you last looked.", false) }
+        return ("All quiet", "Keyling warns, it doesn't block.", false)
+    }
+
+    static func isNew(_ event: WatchEvent) -> Bool { event.severity == .alert && !event.seen }
+
     var body: some View {
-        let alerting = snapshot.unseenAlerts > 0
+        let (title, line, alerting) = Self.headline(snapshot.events)
         VStack(alignment: .leading, spacing: 8) {
             CardHeader(title: "Watch", link: "Open", action: open)
                 .padding(.horizontal, 8)
@@ -386,10 +414,10 @@ struct HomeWatchCard: View {
                     .frame(width: 28, height: 28)
                     .background(Theme.tint(alerting ? Theme.warning : Theme.ok), in: .rect(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(summary)
+                    Text(title)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(alerting ? Theme.warning : Theme.text)
-                    Text(alerting ? "Read them before you type a password." : "Keyling warns, it doesn't block.")
+                    Text(line)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.muted)
                         .lineLimit(1)
@@ -408,13 +436,12 @@ struct HomeWatchCard: View {
                     HoverRow(action: open) {
                         HStack(spacing: 10) {
                             Circle()
-                                .fill(event.severity == .alert ? Theme.warning : Theme.faint)
-                                .opacity(event.severity == .alert && event.seen ? 0.45 : 1)
+                                .fill(Self.isNew(event) ? Theme.warning : Theme.faint)
                                 .frame(width: 7, height: 7)
                                 .frame(width: 28)
                             Text(event.title)
-                                .font(.system(size: 12.5, weight: event.seen ? .regular : .semibold))
-                                .foregroundStyle(Theme.text)
+                                .font(.system(size: 12.5, weight: Self.isNew(event) ? .semibold : .regular))
+                                .foregroundStyle(Self.isNew(event) ? Theme.text : Theme.muted)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 6)

@@ -100,11 +100,20 @@ final class ThemeRenderTests: XCTestCase {
     }
 
     private static var art: some View {
-        HStack(spacing: 8) {
-            ForEach(KeyholeArt.State.allCases, id: \.self) { state in
-                VStack {
-                    KeyholeArt(state: state, still: 4.2).frame(width: 220, height: 220)
-                    Text(KeyholeArt.label(state)).font(.caption).foregroundStyle(Theme.muted)
+        let shapes: [(String, FieldShape, Color?)] = [("keyhole", .keyhole, nil), ("shield", .shield, Theme.ok), ("person", .person, nil)]
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(shapes, id: \.0) { name, shape, breath in
+                HStack(spacing: 8) {
+                    ForEach(FieldArt.State.allCases, id: \.self) { state in
+                        VStack {
+                            FieldArt(shape, state: state, breath: breath, still: 4.2).frame(width: 220, height: 220)
+                            Text("\(name) \(FieldArt.label(state))").font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    VStack(spacing: 8) {
+                        FieldArt(shape, state: .locked, breath: breath, still: 4.2).frame(width: 120, height: 120)
+                        FieldArt(shape, state: .working, breath: breath, still: 4.2).frame(width: 64, height: 64)
+                    }
                 }
             }
         }

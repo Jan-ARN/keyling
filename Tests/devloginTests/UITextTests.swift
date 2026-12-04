@@ -16,6 +16,20 @@ final class UITextTests: XCTestCase {
         XCTAssertEqual(HomeView.loginText([]), "Test accounts agents fill without seeing the password")
     }
 
+    func testHomeWatchHeadlineMatchesTheDots() {
+        func event(_ severity: WatchSeverity, seen: Bool) -> WatchEvent {
+            WatchEvent(date: Date(), detector: .autostart, severity: severity, title: "t", detail: "", seen: seen)
+        }
+        let seenAlerts = [event(.alert, seen: true), event(.alert, seen: true), event(.info, seen: false)]
+        XCTAssertEqual(HomeWatchCard.headline(seenAlerts).title, "All quiet")
+        XCTAssertFalse(seenAlerts.contains(where: HomeWatchCard.isNew))
+        let fresh = seenAlerts + [event(.alert, seen: false), event(.alert, seen: false)]
+        XCTAssertEqual(HomeWatchCard.headline(fresh).title, "2 to look at")
+        XCTAssertTrue(HomeWatchCard.headline(fresh).alerting)
+        XCTAssertEqual(fresh.filter(HomeWatchCard.isNew).count, 2)
+        XCTAssertEqual(HomeWatchCard.headline([]).line, "Keyling warns, it doesn't block.")
+    }
+
     func testWindowText() {
         XCTAssertEqual(WindowText.short(0), "every time")
         XCTAssertEqual(WindowText.short(15), "15 min")
