@@ -1,43 +1,36 @@
 # Watch
 
-Keyling stays in the menu bar and watches for what password stealers and worms typically do.
-A finding turns the menu bar icon red and sends a notification. Watch warns; it never blocks.
+Keyling sits in the menu bar and looks for what infostealers and worms do. When it sees one, the
+icon turns red and you get a notification. Watch warns; it never blocks.
 
-## What it looks for
+## What it catches
 
-- **Fake password windows:** a password field in a window drawn by a script, `osascript` or
-  unsigned code, and the commands stealers use to show such a dialog or test the password typed
-  into it.
-- **Keychain grabs:** `security` dumping, exporting or reading sensitive items, and copies of
-  keychain files.
-- **New autostart entries:** LaunchAgents and LaunchDaemons, shell startup files, the crontab.
-- **Dev-tool hooks:** new Claude Code hooks, plugins and MCP servers, editor tasks and extensions,
-  `~/.gitconfig`, command lines in `~/.ssh/config`, in your home folder and in each repo under
-  `~/workspace`. The 2026 npm worms persist there.
-- **Browser cookie theft:** a program that names a browser's cookie or password store.
-- **Homebrew tampering:** installers piped from hosts other than Homebrew's, new taps, tools in
-  Homebrew's bin folder that stop pointing into the Cellar.
-- **Safety switches:** SIP, Gatekeeper, FileVault or Developer Mode moving to the unsafe side.
-- **Secret scanners, keys saved in plain text, new apps using an unlock.**
+- **Fake password prompts** drawn by a script or unsigned code, and the commands stealers use to
+  test the password you typed.
+- **Keychain grabs:** dumping or exporting the keychain, or reading a browser's cookie key.
+- **Cookie and password theft** from browser profiles.
+- **New autostart entries:** LaunchAgents, shell startup files, the crontab.
+- **Hooks planted in dev tools:** Claude Code hooks and MCP servers, editor tasks and extensions,
+  `~/.gitconfig`, `~/.ssh/config`. Recent npm worms hide here.
+- **Suspicious installers:** a download piped into a shell from an unexpected host, and Homebrew
+  tampering.
+- **Safety switches** turned off: SIP, Gatekeeper, FileVault, or Developer Mode turned on.
+- Optional: secret scanners, keys saved in plain text, new apps using an open unlock.
 
-Each check can be switched off; the menu bar menu says when one is.
+## When you get an alert
 
-## The Watch page
+Open the Watch page. Each finding says what happened in plain words.
 
-- Lists findings and the activity log (gh requests, secret uses, fills).
-- **That was me** adds an exact allowlist entry, so the same thing stays quiet next time.
-- **Ask Claude** sends the findings you picked to Claude Code (Sonnet) for a second opinion. It
-  runs with no tools, no MCP servers, no hooks and no saved transcript, in an empty folder, with
-  key-like strings blanked. A crafted log can still mislead it; it can't make it run anything.
-- Banners can be paused for an hour or until tomorrow. Fake password windows, keychain or cookie
-  grabs, worm loaders and Homebrew tampering still show.
+- **That was me** marks it as yours, so the same thing stays quiet next time.
+- **Ask Claude** asks Claude Code for a second opinion on the findings you pick. It runs with no
+  tools and no saved transcript, so a crafted log can mislead it but can't make it run anything.
+- Banners can be paused for an hour or until tomorrow. The serious ones (fake prompts, keychain
+  and cookie grabs, worm loaders) still show.
 
-Notifications say only what kind of thing happened, never a program name, path or argument from
-the log.
+Notifications never show a program name, path or argument, only what kind of thing happened.
 
 ## Limits
 
-Keyling sees processes by polling every 2 s, so a very short command can slip through. A
-determined attacker can rename tools, draw a convincing window from a signed app, or kill
-Keyling. Watch catches common off-the-shelf stealers and worms, not a targeted attack. Details:
-[SECURITY.md, Watch](../SECURITY.md#watch).
+Watch catches common off-the-shelf stealers and worms, not a targeted attack. A very short command
+can slip between scans, and an attacker running as you can kill Keyling. How each check works:
+[Watch checks](security/watch-checks.md).

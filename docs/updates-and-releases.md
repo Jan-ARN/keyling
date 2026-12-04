@@ -1,54 +1,32 @@
-# Updates and releases
+# Updates
 
-## Updating
+Keyling updates itself from signed releases of this repository. You never need to pull and
+rebuild by hand.
 
-Keyling checks GitHub for a new release on launch and every 6 hours. Menu bar >
-**Check for Updates…** checks now. When one is out, the menu shows "Update Keyling…" with a dot.
-The update window lists what's new; **Update and Restart** asks for Touch ID, installs the release
-and restarts Keyling. If anything fails, the old Keyling stays.
+## Day to day
 
-Only the app starts an update. There is no CLI command, socket call or hook for it.
-`keyling version` shows the installed release, commit and where it was built from.
+Keyling looks for a new release on launch and every 6 hours. When one is out, the menu bar shows
+**Update Keyling…** with a dot. The update window lists what's new. **Update and Restart** asks
+for Touch ID, installs the release and restarts Keyling. Menu bar > **Check for Updates…** checks
+right away. `keyling version` shows what is installed.
 
-## Publishing a release
+Only the app can start an update. An agent cannot, from the CLI or any other way.
 
-```sh
-scripts/release.sh 1.4.0
-```
+## What is checked before anything installs
 
-Run it on a clean `main` that matches GitHub's. It tags `v1.4.0` signed with your SSH key (through
-1Password), opens the editor for the notes shown under "What's new", and pushes the tag after you
-confirm. GitHub Actions then builds the app. The script waits, checks the download and signs it.
-If the wait runs out: `scripts/release.sh sign 1.4.0`.
+- **The release is signed by the maintainer's key.** That public key is built into your copy of
+  Keyling, so a release tagged by anyone else, even someone with access to the GitHub repository,
+  is never offered.
+- **The download matches.** A ready-made build must match its checksum and carry the maintainer's
+  signature, and the app inside must be built from exactly the signed release.
+- **It is signed on your Mac.** Keyling code-signs the new app with your own signing identity
+  before it swaps it in, so keychain access and permissions carry over.
 
-## How an update is checked
+## If a check fails
 
-```mermaid
-flowchart TD
-    T["release.sh: signed tag v1.4.0"] --> CI["GitHub Actions builds Keyling.app (not signed)"]
-    CI --> Z["Zip and checksum on the GitHub release"]
-    Z --> S["release.sh checks the zip and signs its checksum"]
-    S --> O{"Keyling: tag signed by your key?"}
-    O -->|"no"| N["Not offered"]
-    O -->|"yes"| U["Update and Restart (Touch ID)"]
-    U --> V{"Zip signature and checks OK?"}
-    V -->|"yes"| I["Code-sign locally, swap in, restart"]
-    V -->|"no, missing, or network error"| B["Build on This Mac from the signed tag"]
-    B --> I
-```
+Nothing changes: your current Keyling keeps running. The window says what failed and offers
+**Build on This Mac**, which builds the signed release from source after another Touch ID. If
+the download cannot be reached (no network, or your gh token cannot see the repository), you get
+the same choice.
 
-- **The tag must be signed by your key.** The public key is compiled into the app, so a commit
-  that changes `release-signers` changes nothing for the running app. An unsigned release is never
-  offered.
-- **CI builds, your Mac signs.** CI has no secrets. It checks the tag, runs `./build.sh bundle`
-  and attaches `Keyling-vX.Y.Z.zip` and its `.sha256`. `release.sh` checks the zip holds only
-  Keyling, built from the tag's commit, then signs `tag + commit + checksum` with your key.
-- **The app checks again.** It downloads the zip, checks the checksum and your signature, unpacks
-  it, and `build.sh install-prebuilt` checks it all again, signs it with your development identity
-  and swaps it in. The swap verifies the signature and keeps or restores the old app on any failure.
-- **Fallback.** A zip with no signature or a bad one, a failed check or a network error shows the
-  reason and offers **Build on This Mac**: a local build from the verified signed tag, after another Touch ID.
-
-What remains: between CI uploading the zip and you signing it, someone with your GitHub account
-could swap it. A local build has no such window. Details:
-[SECURITY.md, Updates](../SECURITY.md#updates-updaterswift-buildsh-update).
+How each step works and what risk remains: [update trust chain](security/updates.md).

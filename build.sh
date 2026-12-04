@@ -10,7 +10,7 @@
 #
 # `./build.sh install-prebuilt --pid <pid> --expect <commit> --zip <path> --sha256 <hex> [--source <checkout>]`
 # installs a release's CI build instead of building it: run from a checkout at that release, it
-# checks the zip and the app inside, signs it with Jan's key and swaps it in like `update`.
+# checks the zip and the app inside, signs it with the local signing identity and swaps it in like `update`.
 #
 # `./build.sh bundle` builds and assembles build/Keyling.app without signing it (release.yml).
 set -euo pipefail
@@ -59,8 +59,8 @@ SWAPS=NO
 if [[ $MODE == update || $MODE == prebuilt ]]; then SWAPS=YES; fi
 
 # Signing with a stable identity keeps keychain "Always Allow" grants valid across rebuilds.
-# Pinned by SHA-1 to "Apple Development: 72962267+Jan-ARN@users.noreply.github.com" (Personal Team); a name would also
-# match another certificate. The key lives in the signing keychain, which must be unlocked.
+# Pinned by SHA-1, because a name could match another certificate in the keychain.
+# The key lives in the signing keychain, which must be unlocked.
 IDENTITY="${DEVLOGIN_SIGN_IDENTITY:-0000000000000000000000000000000000000000}"
 SIGNING_KEYCHAIN="${DEVLOGIN_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
 # Kept on purpose after the rename to Keyling: keychain ACLs, the designated requirement,
@@ -74,7 +74,7 @@ LOGS=~/Library/Logs/Keyling
 STAGE=~/Applications/Keyling.app.new
 SCRATCH=
 # Relock the signing keychain however the script ends: while it is unlocked, any process
-# running as Jan could sign its own binary with his certificate.
+# running as the same user could sign its own binary with that certificate.
 cleanup() {
     if [[ $MODE != bundle ]]; then security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true; fi
     if [[ -n $SCRATCH ]]; then rm -rf "$SCRATCH"; fi
@@ -109,7 +109,7 @@ fail() {
     exit 1
 }
 
-# An update builds exactly the commit Jan approved, with nothing uncommitted. (A release is
+# An update builds exactly the commit the user approved, with nothing uncommitted. (A release is
 # built in a detached worktree, so the branch is not checked here; the app checks it.)
 check_pinned() {
     # core.worktree in .git/config would point git's checks at another folder than the one built.
@@ -234,7 +234,7 @@ if [[ $MODE == prebuilt ]]; then
     [[ $(plist_get "$APP" KeylingCommit) == "$EXPECT" ]] || fail "The download was built from another commit"
     [[ -n $VERSION_TAG && $(plist_get "$APP" KeylingVersion) == "$VERSION_TAG" ]] || fail "The download is not stamped as this release"
     [[ $(plist_get "$APP" KeylingDirty) == false ]] || fail "The download was built from uncommitted changes"
-    # CI cannot know where Jan's checkout is; the local signature seals the corrected path.
+    # CI cannot know where the local checkout is; the local signature seals the corrected path.
     plutil -replace KeylingSource -string "${SOURCE:-$(pwd -P)}" "$APP/Contents/Info.plist" || fail "Could not stamp the source folder"
     xattr -cr "$APP"
     replace_step "✓ Download checked"

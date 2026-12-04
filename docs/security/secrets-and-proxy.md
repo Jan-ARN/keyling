@@ -1,0 +1,62 @@
+# Secrets and the proxy
+
+How a sealed token is used without the program ever holding it.
+
+## Sealing
+
+Each secret is encrypted with a Secure Enclave key. The record's policy (pinned program, its
+cdhash, mode, expiry, extra rules) is the AES-GCM associated data, so changing any of it without
+Touch ID breaks decryption. Lookups are pinned to the login keychain, so a keychain added to the
+search list cannot shadow a record.
+
+## Who may use a session
+
+`keyling exec <id> -- <program>` opens a session, then execs the program with a random 32-byte
+stand-in. For every connection to the proxy (a Unix socket, or a fixed port on 127.0.0.1) the
+Keyling agent checks:
+
+1. the caller's pid and pidversion from the kernel's audit token (for TCP: which process holds
+   the other end of the socket);
+2. a live session for that pid with exactly one exec since it was opened;
+3. the running code's cdhash equals the pinned program's, `CS_VALID` set, `CS_DEBUGGED` clear;
+4. the stand-in, compared in constant time.
+
+A stolen stand-in is useless outside that process. A swapped binary has the wrong cdhash, before,
+during and after exec. Code planted through config or `PATH` runs with its own pid and no session.
+
+Then the request is parsed strictly, checked against the policy, the window is checked (Touch ID
+if locked), and it is sent upstream over TLS with the real token. Redirects are not followed and
+`Set-Cookie` is stripped. The upstream host comes from the sealed record, never from the request.
+`proxy.log` (0600) gets one line per request, without headers, query values or bodies.
+
+## Tiers
+
+| Tier | Window | Notes |
+|---|---|---|
+| A | 15 idle minutes, 8 h at most, closes on screen lock | gh |
+| B | one Touch ID per 8 h, survives screen lock | most API keys |
+| C | no Touch ID | still sealed and pinned; the program never sees the value |
+
+## GitHub policy
+
+- **Reads** (GET/HEAD) pass.
+- **Writes** pass only on an allowlist: issues, comments, labels, assignees, pull requests,
+  reviews, requested reviewers, update-branch, reactions, and Actions rerun and cancel.
+- **New private repos** on your own account pass.
+- **Touch ID every time**: merging, approving a review, workflow dispatch, and creating, editing
+  or uploading a release. Claude Code may not touch releases at all. A merge or approval must be
+  the only mutation in its request, so one fingerprint approves one PR.
+- **GraphQL** bodies are re-encoded and every operation is parsed (aliases and fragments
+  expanded). A mutation passes only if gh itself sends it for an allowed command. Anything the
+  scanner cannot read is refused.
+- **Always refused**, even with an extra rule: OAuth and app settings, admin and enterprise APIs,
+  runners, webhooks, deploy keys, user keys and emails, repo settings, visibility, deletion and
+  transfer, contents, refs and merges outside the PR flow, rulesets, Actions secrets and
+  variables, collaborators and org members, gists, Pages, Codespaces, public repos, forks and org
+  repos.
+- **Download hosts** (`objects.githubusercontent.com` and the Actions log hosts) get GET only
+  and no token. Every other host is refused.
+- `keyling policy allow '<METHOD /path/*>'` adds one write rule, with Touch ID.
+
+Other profiles (PostHog, Discord webhooks, and two for a custom API) follow the same pattern
+with their own short allowlists, in `*Policy.swift`.

@@ -1,0 +1,45 @@
+# Watch checks
+
+How Watch spots stealer and worm behaviour, and where it is blind.
+
+## Checks
+
+- **Fake password windows.** Every 2 s Keyling lists on-screen windows. If the owner is a script
+  runner, `osascript`, a program started from a terminal, or code Apple did not sign or notarize,
+  it looks for a password field via the Accessibility API. It also flags `osascript` with
+  `hidden answer` and `dscl ... -authonly`, which stealers use to test a typed password.
+- **Keychain grabs.** `security` dumping, exporting, unlocking or reading a browser's "Safe
+  Storage" key or other sensitive items, and copy tools that name a keychain file. Commands you
+  typed in a terminal are only logged.
+- **Browser cookie theft.** A program whose arguments name a browser's cookie or password store,
+  unless it is the browser itself (checked by signature).
+- **Autostart entries.** LaunchAgents and LaunchDaemons (FSEvents), shell startup files (every
+  10 s) and the crontab (every 5 min).
+- **Dev-tool hooks.** Claude Code hooks, plugins and MCP servers, editor tasks and extensions,
+  `~/.gitconfig`, command lines in `~/.ssh/config`, new `authorized_keys`, and the same files in
+  each repo under `~/workspace`. Known worm loader files and token-monitor LaunchAgents get a
+  specific warning.
+- **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
+  new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
+- **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.
+- **Optional:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
+  using an open unlock.
+
+## Privacy
+
+Notifications say only what kind of thing happened. The event log (last 500, 0600) redacts token
+prefixes and never stores a password typed into `security` or `dscl`. The baseline keeps hashes of
+startup-file lines, not their text.
+
+## Ask Claude
+
+Runs Claude Code on findings you pick, with no tools, MCP servers, hooks or saved transcript, in
+an empty folder, with key-like strings blanked and the log fenced. A crafted log can mislead the
+verdict but cannot make it run anything.
+
+## Blind spots
+
+No Endpoint Security entitlement, so processes are polled; a command that lives a few
+milliseconds can slip through. Arguments only: a stealer that opens files from its own code, or
+calls the Keychain API directly, is not seen. `curl ... | sudo bash` is not caught. Keyling runs as
+you and can be killed.

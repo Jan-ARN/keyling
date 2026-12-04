@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test:
-    # Xcode 27 image (macOS 27): the same Xcode 27.2 Jan builds with. Image readme:
+    # Xcode 27 image (macOS 27): the same Xcode 27.2 local builds use. Image readme:
     # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
     runs-on: xcode-27
     timeout-minutes: 40

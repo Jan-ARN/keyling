@@ -1,8 +1,8 @@
 #!/bin/bash
-# Publishes a Keyling release: tags the current main as vX.Y.Z, signed with Jan's SSH key (1Password),
+# Publishes a Keyling release: tags the current main as vX.Y.Z, signed with the maintainer's SSH key,
 # with release notes, and pushes the tag. GitHub Actions (release.yml) then builds the app and
 # attaches it unsigned; this script waits for that, checks the zip and signs its checksum, so
-# Keyling installs the CI build only when Jan vouched for it. Run it by hand only.
+# Keyling installs the CI build only when the maintainer vouched for it. Run it by hand only.
 #
 #   scripts/release.sh 1.3.0         tag, push, wait for CI, sign the download
 #   scripts/release.sh sign 1.3.0    only the last step, e.g. after CI took longer than the wait

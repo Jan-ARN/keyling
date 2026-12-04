@@ -1,59 +1,30 @@
-# Keyling for agents
+# For agents
 
-Keyling sits between coding agents (Claude Code) and your Mac: a sandbox around every Bash call,
-a delete guard, a proxy that adds tokens per request, and Touch ID for anything that matters. When
-it refuses something, the agent should find out why and what the allowed way is, not guess.
+When Keyling refuses something, an agent should find out why and use the allowed way, not guess or
+work around it.
 
-## Discovery
+- `keyling rules` (or `--json`) lists everything Keyling blocks for agents and the allowed way for
+  each. It is built from the same lists the sandbox uses, so it can't drift.
+- Every Keyling refusal ends with `(see: keyling rules)`. A bare `Operation not permitted` in a
+  Bash call is the sandbox.
+- `keyling status` shows whether gh and other secrets are unlocked.
+- `keyling notify "<message>"` tells you what the agent waits for. See [Alerts](alerts.md).
 
-- `keyling rules` prints, in plain words, what Keyling blocks for agents and the allowed way for
-  each: deletes, git working-tree commands, secret files, protected settings files, programs that
-  escape the sandbox, gh, releases, sealed tokens, and `keyling notify`. It is built from the same
-  lists the sandbox uses, so it can't drift. `keyling rules --json` is the same for programs.
-- Every Keyling refusal ends with `(see: keyling rules)`: proxy answers (`blocked by Keyling: …`),
-  CLI errors that need you or are refused by policy, and the delete guard's messages.
-- A raw `Operation not permitted` in a Bash call comes from the sandbox and cannot carry the hint.
-  `keyling rules` says which actions produce it.
-- `keyling status` shows whether gh and the other secrets are unlocked.
-
-## Telling you
-
-- `keyling notify "<message>"`: the agent says what it waits for. While you are away (screen
-  locked, or no input for the minutes set in Settings > Alerts) it goes to your Discord; otherwise
-  it shows as a Mac notification. At most 200 characters, 3 per hour per agent, 10 per hour in all.
-  Links, mentions and key-like strings are removed.
-- Keyling also posts by itself when an agent has waited that long on you: a locked secret (gh), an
-  unanswered Touch ID prompt, or an unanswered delete popup. One message per event, at most one
-  every 5 minutes and 10 an hour; events that come in meanwhile go out together.
-
-## Set up
-
-1. In Discord, make a private channel only you can read, then Channel settings > Integrations >
-   Webhooks > New Webhook, and copy its URL.
-2. Keyling > Settings > Alerts > Add a webhook…, paste it, confirm with Touch ID. It is sealed like
-   every Discord secret (tier C, so posting never waits for a fingerprint).
-3. Switch on "Tell me on Discord when an agent is stuck", pick the wait, press Send test message.
-
-## Suggested section for your agent skill
-
-Add this to the skill or instructions your agents follow when Keyling blocks something:
+## Suggested section for your agent instructions
 
 ```markdown
 ## When Keyling blocks something
 
-- Run `keyling rules` (or `keyling rules --json`). It lists everything Keyling blocks for agents
-  and the allowed way for each. Every Keyling refusal ends with "(see: keyling rules)"; a bare
-  "Operation not permitted" in a Bash call is Keyling's sandbox too.
+- Run `keyling rules`. It lists everything Keyling blocks for agents and the allowed way for each.
+  Every refusal ends with "(see: keyling rules)"; a bare "Operation not permitted" in Bash is
+  Keyling's sandbox too.
 - Use the allowed way it names, once. Never look for another way around a block.
-- If only the user can unblock you (gh locked, a Touch ID prompt, a delete to approve), say so in the
-  chat, then run `keyling notify "<what you wait for and why, one sentence>"`. It reaches the user's
-  Discord while they are away, else their Mac. Do not paste links, paths beyond the repo name, or
-  anything secret; Keyling strips them anyway. Send it once per blocker, not in a loop: a few
-  per hour are allowed and "Try again in N s" means the limit is reached.
-- Then wait. `keyling status` shows when gh is unlocked again; try the blocked call once more after that.
+- If only the user can unblock you (gh locked, a Touch ID prompt, a delete to approve), say so,
+  then run `keyling notify "<what you wait for, one sentence>"` once. No links or secrets.
+- Then wait. `keyling status` shows when gh is unlocked again; retry once after that.
 ```
 
-## Suggested line for your global CLAUDE.md
+## Suggested line for a global CLAUDE.md
 
 ```markdown
 When Keyling blocks something ("blocked by Keyling", "see: keyling rules", or "Operation not permitted" in Bash), run `keyling rules` and use the allowed way it names; if only the user can unblock it, run `keyling notify "<why>"` once and wait.

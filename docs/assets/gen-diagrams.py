@@ -201,7 +201,7 @@ def icon_key(x, y):
 
 
 def simple():
-    w, h = 1280, 440
+    w, h = 1280, 504
     gx = 640
     lanes = [
         # y, what the agent does, outcome, allowed, icon, Mac item
@@ -209,23 +209,24 @@ def simple():
         (240, "uses GitHub", "after your Touch ID", True, icon_branch, "GitHub"),
         (304, "deletes a folder", "asks you first", False, icon_folder, "Your files"),
         (368, "reads your SSH key", "blocked", False, icon_key, "SSH keys"),
+        (432, "fakes a password prompt", "you are warned", False, icon_key, "Passwords"),
     ]
-    parts = [card_open(w, h, "How Keyling works: your AI agent asks, Keyling decides what reaches your Mac", [(gx, 230, 300, 0.5)])]
+    parts = [card_open(w, h, "How Keyling works: your AI agent or malware asks, Keyling decides what reaches your Mac and warns you", [(gx, 230, 300, 0.5)])]
     parts.append(f'<g stroke="{ACCENT}" stroke-width="2.2" stroke-linecap="round" fill="none" opacity="0.55">\n    '
                  f'{field(gx, 168, 0.62, 30, 470, 810, 0, h, fade=520)}\n    </g>')
 
-    parts.append(box(36, 36, 250, 368, rx=22))
+    parts.append(box(36, 36, 250, 432, rx=22))
     parts.append(robot(161, 168, 1.05))
     parts.append(text(161, 276, "Your AI agent", 28, weight=700, anchor="middle"))
-    parts.append(text(161, 308, "Claude Code", 21, MUTED, anchor="middle"))
+    parts.append(text(161, 308, "or malware", 21, MUTED, anchor="middle"))
 
-    parts.append(box(994, 36, 250, 368, rx=22))
+    parts.append(box(994, 36, 250, 432, rx=22))
     parts.append(laptop(1119, 78, 0.7))
     parts.append(text(1119, 132, "Your Mac", 28, weight=700, anchor="middle"))
 
-    parts.append(box(gx - 72, 24, 144, 392, rx=30, fill="url(#gate)", fop=1, stroke=ACCENT, sop=0.55, sw=2))
+    parts.append(box(gx - 72, 24, 144, 456, rx=30, fill="url(#gate)", fop=1, stroke=ACCENT, sop=0.55, sw=2))
     parts.append(keyhole(gx, 92, 0.42))
-    parts.append(text(gx, 400, "Keyling", 24, weight=800, anchor="middle", spacing=-0.5))
+    parts.append(text(gx, 464, "Keyling", 24, weight=800, anchor="middle", spacing=-0.5))
 
     for y, action, outcome, ok, icon, item in lanes:
         parts.append(line([(286, y), (gx - 88, y)], "#c9d2df", 3, opacity=0.55))

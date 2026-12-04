@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the app for a vX.Y.Z tag and attaches it, unsigned, to a GitHub release. Jan's Mac checks
+# Builds the app for a vX.Y.Z tag and attaches it, unsigned, to a GitHub release. The maintainer's Mac checks
 # and signs it (scripts/release.sh signs the download, Keyling's updater verifies and code-signs it).
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check the tag is Jan's
+      - name: Check the tag is the maintainer's
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG is not vX.Y.Z"; exit 1; }
           [[ $(git cat-file -t "refs/tags/$TAG") == tag ]] || { echo "::error::$TAG is not an annotated tag"; exit 1; }

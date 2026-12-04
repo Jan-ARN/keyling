@@ -1,38 +1,11 @@
 # Set up
 
-`Install Keyling.command` (or `./build.sh install`) puts the app in `~/Applications` and links
-`keyling`, `keyling-shell` and the old name `devlogin` into `~/.local/bin`. `~/.local/bin` must be
-on your `PATH`. The steps below connect Keyling to the tools it guards. `keyling doctor` tells
-you which ones are still missing.
-
-## gh
-
-Run `scripts/setup-proxy.sh <your GitHub login>` once, in Terminal. It:
-
-1. checks that Developer Mode is off,
-2. builds and installs Keyling,
-3. writes gh's own config for the proxy (`keyling secret setup-gh`),
-4. trusts the gh binary and moves the token to proxy mode (one Touch ID),
-5. finds gh's old token outside Keyling and offers to delete it,
-6. lists what to check by hand.
-
-After that, `~/.local/bin/gh` is a small wrapper that runs `keyling exec gh -- "$@"`, and gh
-never holds the token. To check that the background agent can show Touch ID (needed for merges,
-workflow dispatch and releases), run `keyling check-touch-id`.
+After install, connect Keyling to the tools it guards. `keyling doctor` tells you which steps are
+still missing. `~/.local/bin` must be on your `PATH`.
 
 ## Claude Code
 
-In `~/.claude/settings.json`:
-
-- **Sandbox:** set the environment variable `CLAUDE_CODE_SHELL_PREFIX` to the full path of
-  `~/.local/bin/keyling-shell`. Claude Code then hands every Bash command and hook to it.
-- **Delete guard:** add `~/.local/bin/keyling delete-guard` as a `PreToolUse` hook command for
-  Bash, Write, Edit, MultiEdit and NotebookEdit.
-- **Prompt check:** add `~/.local/bin/keyling prompt-check` as a `UserPromptSubmit` hook command.
-
-Use the full path: hooks run with a fixed `PATH`.
-
-For example:
+Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `PATH`):
 
 ```json
 {
@@ -49,17 +22,32 @@ For example:
 }
 ```
 
-Once the sandbox runs, an agent can no longer change this file. Edit it yourself, outside
-Claude Code.
+- `CLAUDE_CODE_SHELL_PREFIX` sandboxes every Bash command.
+- `delete-guard` asks you before a delete.
+- `prompt-check` stops prompts that contain a key.
 
-## Web fill
+Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
 
-Firefox fill types with the Accessibility permission. Allow Keyling in System Settings >
-Privacy & Security > Accessibility.
+## gh
+
+Run once, in Terminal:
+
+```sh
+scripts/setup-proxy.sh <your GitHub login>
+```
+
+It installs Keyling, moves your gh token into Keyling (one Touch ID), offers to delete gh's old
+copy and lists what to check by hand. From then on `gh` is a small wrapper and never holds the
+token. `keyling check-touch-id` confirms the background agent can show Touch ID, which merges and
+releases need.
+
+## Firefox fill
+
+Allow Keyling in System Settings > Privacy & Security > Accessibility.
 
 ## Check
 
 ```sh
 keyling doctor     # every part of the setup, never prompts
-keyling status     # the short form: agent, keychain, what is unlocked
+keyling status     # short form: agent, keychain, what is unlocked
 ```
