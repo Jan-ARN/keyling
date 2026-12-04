@@ -9,6 +9,8 @@ work around it.
   Bash call is the sandbox.
 - `keyling status` shows whether gh and other secrets are unlocked.
 - `keyling notify "<message>"` tells you what the agent waits for. See [Alerts](alerts.md).
+- Exit codes: 69 means only the user can act and 77 is a policy refusal (never retry), 75 means
+  try again later, 64 is a usage error.
 
 ## Suggested section for your agent instructions
 

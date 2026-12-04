@@ -20,7 +20,7 @@ which:
 3. asks for Touch ID if the secret is locked,
 4. sends the request on with the real token.
 
-A token copied out of gh's environment is useless anywhere else. For gh, reads and everyday writes
+The stand-in copied out of gh's environment is useless anywhere else. For gh, reads and everyday writes
 pass, and dangerous calls (repo settings, deploy keys, pushing code, public repos) are always
 refused. The full list: [GitHub policy](security/secrets-and-proxy.md#github-policy).
 

@@ -66,7 +66,8 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
 
 - **Secrets and logins** stay in your login keychain, sealed to this Mac's Secure Enclave.
 - **Settings, allowlists and logs** live in `~/Library/Application Support/DevLogin` and
-  `~/Library/Logs/DevLogin`, readable only by you. Logs never hold a token, header or body.
+  `~/Library/Logs/DevLogin`. The support folder is 0700 and the logs 0600. Logs never hold a
+  token, header or body.
 - **What leaves your Mac:** the requests the proxy forwards, the Discord alerts you switch on,
   update checks against GitHub, and, only when you click **Ask Claude**, the findings you picked
   (with key-like strings blanked) go to Claude.
@@ -76,8 +77,8 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
 
 - **Use while unlocked.** Any program running as you can use an open window through
   `keyling exec`. Notifications and the activity log are how you notice.
-- **Root, a kernel exploit or a debugger with your rights.** Keyling's protections assume the
-  hardened runtime holds and Developer Mode stays off.
+- **Root or a kernel exploit.** The hardened runtime and Developer Mode staying off keep
+  same-user debuggers out of Keyling's memory; root or a kernel exploit gets past that.
 - **Code you run yourself.** Repo files stay writable, so code an agent writes (a git hook, a
   `package.json` script, a Makefile) can run outside the sandbox later when you run it.
 - **Claude Code's own Read, Grep and Glob tools and MCP servers.** They run outside the sandbox.

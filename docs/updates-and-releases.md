@@ -19,8 +19,8 @@ Only the app can start an update. An agent cannot, from the CLI or any other way
   is never offered.
 - **The download matches.** A ready-made build must match its checksum and carry the maintainer's
   signature, and the app inside must be built from exactly the signed release.
-- **It is signed on your Mac.** Keyling code-signs the new app with your own signing identity
-  before it swaps it in, so keychain access and permissions carry over.
+- **It is signed on your Mac.** Keyling code-signs the new app with the identity `build.sh`
+  signs with before it swaps it in, so keychain access and permissions carry over.
 
 ## If a check fails
 

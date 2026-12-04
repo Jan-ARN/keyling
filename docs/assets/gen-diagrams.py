@@ -8,6 +8,7 @@ ACCENT = "#4C8DFF"
 ACCENT2 = "#5fb0ff"
 GREEN = "#3ddc97"
 ROSE = "#FF4D7A"
+AMBER = "#FFB547"
 INK = "#eceef1"
 MUTED = "#a9b0bb"
 FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif"
@@ -173,6 +174,12 @@ def badge_x(cx, cy, r=17):
             f'<path d="M{cx - k} {cy - k}L{cx + k} {cy + k}M{cx + k} {cy - k}L{cx - k} {cy + k}" stroke="{ROSE}" stroke-width="3.5" stroke-linecap="round"/>')
 
 
+def badge_warn(cx, cy, r=17):
+    return (f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#2a1f0c" stroke="{AMBER}" stroke-width="2.5"/>'
+            f'<path d="M{cx} {cy - 8}V{cy + 2}" stroke="{AMBER}" stroke-width="3.5" stroke-linecap="round"/>'
+            f'<circle cx="{cx}" cy="{cy + 8}" r="2.2" fill="{AMBER}"/>')
+
+
 def badge_ok(cx, cy, r=17):
     return (f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#0c2a1f" stroke="{GREEN}" stroke-width="2.5"/>'
             f'<path d="M{cx - 7} {cy + 1}L{cx - 2} {cy + 6}L{cx + 8} {cy - 6}" fill="none" stroke="{GREEN}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>')
@@ -209,7 +216,7 @@ def simple():
         (240, "uses GitHub", "after your Touch ID", True, icon_branch, "GitHub"),
         (304, "deletes a folder", "asks you first", False, icon_folder, "Your files"),
         (368, "reads your SSH key", "blocked", False, icon_key, "SSH keys"),
-        (432, "fakes a password prompt", "you are warned", False, icon_key, "Passwords"),
+        (432, "fakes a password prompt", "you are warned", None, icon_key, "Passwords"),
     ]
     parts = [card_open(w, h, "How Keyling works: your AI agent or malware asks, Keyling decides what reaches your Mac and warns you", [(gx, 230, 300, 0.5)])]
     parts.append(f'<g stroke="{ACCENT}" stroke-width="2.2" stroke-linecap="round" fill="none" opacity="0.55">\n    '
@@ -240,12 +247,15 @@ def simple():
                 parts.append(fingerprint(gx + 104, y - 22, GREEN, 0.75))
                 tx = gx + 124
             parts.append(text(tx, y - 12, outcome, 21, GREEN, weight=600))
+        elif ok is None:
+            parts.append(badge_warn(gx - 72, y))
+            parts.append(text(gx + 92, y + 7, outcome, 21, AMBER, weight=700))
         else:
             parts.append(badge_x(gx - 72, y))
             parts.append(text(gx + 92, y + 7, outcome, 21, ROSE, weight=700))
         dim = "" if ok else ' opacity="0.55"'
         parts.append(f'<g{dim}>{icon(1030, y)}{text(1056, y + 7, item, 21, INK if ok else MUTED, weight=600)}</g>')
-        if not ok:
+        if ok is False:
             parts.append(f'<g opacity="0.9"><rect x="1196" y="{y - 6}" width="18" height="14" rx="3" fill="{ROSE}"/>'
                          f'<path d="M1199 {y - 6}V{y - 11}A6 6 0 0 1 1211 {y - 11}V{y - 6}" fill="none" stroke="{ROSE}" stroke-width="2.6"/></g>')
 

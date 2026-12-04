@@ -23,7 +23,7 @@ write them.
 - **Ready-made build.** The zip's SHA-256 must match, and a `.sig` over
   `tag + commit + checksum` must verify against the compiled-in key. The app inside must have the
   right bundle id, commit and version. It is then checked again in a fresh folder, code-signed
-  with your local identity and swapped in.
+  with the local signing identity and swapped in.
 - **Build on this Mac.** Used when there is no ready-made build or a check fails. Builds the
   verified tag in a clean worktree and a fresh build folder, and checks the commit and a clean
   tree before and after building.
