@@ -235,11 +235,12 @@ enum AlertText {
     }
 
     private static let urlPattern = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|app|co|gg|me|sh|xyz|ly|ai|de)(?:[/:?#]\S*)?)"#)
+        pattern: #"(?i)\b(?:[a-z][a-z0-9+.-]*://\S+|www\.\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|co|gg|me|xyz|ly|ai|de)(?:[/:?#]\S*)?)"#)
     private static let mentionPatterns = [#"<[@#][!&]?[0-9]+>"#, #"(?i)@(everyone|here)\b"#, #"<a?:[A-Za-z0-9_]+:[0-9]+>"#]
         .map { try! NSRegularExpression(pattern: $0) }
-    /// Long runs of letters and digits mixed with digits read as a token, whatever its prefix.
-    private static let tokenLike = try! NSRegularExpression(pattern: #"[A-Za-z0-9_\-+/=]{24,}"#)
+    /// A long run of letters and digits with both in it reads as a token, whatever its prefix.
+    /// Not across `/` or `-`: branch names and paths stay readable.
+    private static let tokenLike = try! NSRegularExpression(pattern: #"[A-Za-z0-9_]{24,}"#)
 
     /// An agent's own words, made safe for Jan's channel: one line, no links, no mentions, no
     /// key-shaped strings, at most 200 characters. Markdown that could hide text is flattened.

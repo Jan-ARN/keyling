@@ -445,7 +445,8 @@ instead of treating the file as missing; listing a denied folder fails.
   lists the sandbox, secret-file rules and delete guard use. It reads no keychain item and starts
   no agent. Proxy refusals, needs-user and policy errors and delete-guard messages end with
   `(see: keyling rules)`.
-- **Stuck events.** The agent notes when an agent waits on Jan: a proxy request refused because a
+- **Stuck events.** The agent notes when a caller under Claude Code (by signature) waits on Jan; dev
+  servers and Jan's own terminal never count. Events are: a proxy request refused because a
   secret is locked, a Touch ID prompt (CLI or proxy), and the delete guard's popup (the hook tells
   the agent over `agent.sock`; nothing else creates one, and there is no CLI for it). An event ends
   when the secret's window opens, the prompt is approved, or Jan touched the Mac while it was up

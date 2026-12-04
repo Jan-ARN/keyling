@@ -74,12 +74,15 @@ final class AlertCenter {
     private let local: (String, String) -> Void
     private let persist: (AlertLedger) -> Void
     private let mac: String
+    private let background: (@escaping () -> Void) -> Void
+    private static let posting = DispatchQueue(label: "keyling.alerts.post")
 
     init(now: @escaping () -> Date = Date.init, probe: AwayProbe = .system,
          settings: @escaping () -> DiscordAlertSettings = { DiscordAlertSettings.load() },
          ledger: AlertLedger = AlertLedger.load(), persist: @escaping (AlertLedger) -> Void = { $0.save() },
          send: @escaping (String, DiscordAlertSettings) throws -> Void = DiscordAlertPoster.post,
-         local: @escaping (String, String) -> Void = AgentNotify.post, mac: String = AlertCenter.macName) {
+         local: @escaping (String, String) -> Void = AgentNotify.post, mac: String = AlertCenter.macName,
+         background: @escaping (@escaping () -> Void) -> Void = { AlertCenter.posting.async(execute: $0) }) {
         self.now = now
         self.probe = probe
         self.settings = settings
@@ -88,12 +91,15 @@ final class AlertCenter {
         self.send = send
         self.local = local
         self.mac = mac
+        self.background = background
         tracker = StuckTracker(now: now)
     }
 
     static var macName: String { Host.current().localizedName ?? "this Mac" }
 
+    /// Only agents: a dev server or Jan's own terminal waiting on a locked secret is not news.
     func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
+        guard caller.callerClass == .claudeCode else { return }
         let (who, repo) = Self.origin(caller: caller, pid: pid)
         tracker.begin(key, kind: kind, secretId: secretId, who: who, repo: repo)
     }
@@ -108,13 +114,19 @@ final class AlertCenter {
         guard settings.isReady else { return }
         let due = tracker.due(minutes: settings.minutes)
         guard !due.isEmpty, probe.isAway(minutes: settings.minutes) else { return }
-        lock.withLock {
+        let go: Bool = lock.withLock {
             let t = now()
-            guard ledger.stuckWait(t) == nil else { return }
+            guard ledger.stuckWait(t) == nil else { return false }
             ledger.record(AlertLedger.stuckSource, at: t)
             persist(ledger)
+            return true
+        }
+        guard go else { return }
+        let text = AlertText.stuck(due, mac: mac), send = send, tracker = tracker
+        // Discord may take a while to answer; the sweep that closes unlock windows must not wait for it.
+        background {
             do {
-                try send(AlertText.stuck(due, mac: mac), settings)
+                try send(text, settings)
                 tracker.markPosted(due.map(\.key))
             } catch {
                 AgentNotify.log("Discord alert not sent: \(error)")
@@ -123,7 +135,9 @@ final class AlertCenter {
     }
 
     /// `keyling notify`: cleaned, limited, and sent to Discord only while Jan is away.
-    func notify(_ raw: String, who: String, repo: String?, caller: String) throws -> NotifyOutcome {
+    /// `caller` is a caller group; one Claude Code session is one caller whatever program it runs the CLI from.
+    func notify(_ raw: String, who: String, repo: String?, caller group: String) throws -> NotifyOutcome {
+        let caller = String(group.prefix { $0 != "|" })
         let text = AlertText.cleanAgentText(raw)
         guard !text.isEmpty else { throw CLIError("usage: keyling notify \"<message>\" (nothing left to send)") }
         let settings = settings()

@@ -80,6 +80,13 @@ final class AlertTextTests: XCTestCase {
         XCTAssertTrue(clean.contains("[key removed]"))
     }
 
+    func testEverydayAgentWordsSurvive() {
+        let raw = "gh is locked, PR for fix/42-login-button-polish needs a merge; build.sh and Keyling.app are fine"
+        XCTAssertEqual(AlertText.cleanAgentText(raw),
+                       "gh is locked, PR for fix/42-login-button-polish needs a merge; build.sh and Keyling.app are fine")
+        XCTAssertEqual(AlertText.cleanAgentText("see docs.example.com/x"), "see [link removed]")
+    }
+
     func testAgentTextIsOneShortLineWithMarkdownEscaped() {
         let clean = AlertText.cleanAgentText("line one\nline two **bold** `code` ||spoiler||")
         XCTAssertFalse(clean.contains("\n"))
@@ -210,7 +217,7 @@ final class AlertLogicTests: XCTestCase {
                                if sink.fail { throw CLIError("down") }
                                sink.discord.append(text)
                            },
-                           local: { _, body in sink.local.append(body) }, mac: "Mac")
+                           local: { _, body in sink.local.append(body) }, mac: "Mac", background: { $0() })
     }
 
     func testStuckAlertGoesOnceWhenAwayAndDueAndCoalesces() {
@@ -236,6 +243,24 @@ final class AlertLogicTests: XCTestCase {
         alerts.tick(unlocked: [])
         XCTAssertEqual(sink.discord.count, 2)
         XCTAssertTrue(sink.discord[1].hasSuffix("And 1 more agent is waiting."), sink.discord[1])
+    }
+
+    func testOnlyAgentsGetStuckEvents() {
+        let alerts = center(away: { true }, sink: Sink())
+        alerts.begin("a", kind: .locked, secretId: "gh", caller: CallerInfo(callerClass: .human, label: "zsh ← Terminal"), pid: getpid())
+        XCTAssertTrue(alerts.tracker.isEmpty)
+        alerts.begin("a", kind: .locked, secretId: "gh", caller: CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code"),
+                      pid: getpid())
+        XCTAssertFalse(alerts.tracker.isEmpty)
+    }
+
+    func testOneSessionIsOneCallerWhateverRunsTheCLI() throws {
+        let alerts = center(away: { false }, sink: Sink())
+        for immediate in ["zsh/true", "env/true", "python3/false"] {
+            _ = try alerts.notify("hi", who: "w", repo: nil, caller: "claude-code:42|\(immediate)")
+        }
+        XCTAssertThrowsError(try alerts.notify("hi", who: "w", repo: nil, caller: "claude-code:42|sh/true|routine"))
+        XCTAssertNoThrow(try alerts.notify("hi", who: "w", repo: nil, caller: "claude-code:43|zsh/true"))
     }
 
     func testStuckAlertNeedsTheSetting() {
