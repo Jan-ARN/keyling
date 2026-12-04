@@ -69,6 +69,7 @@ extension Tool {
         case .iosRelease:
             if ios.isRunning { return (ios.phase?.title ?? "Starting…", true) }
             guard let last = ios.history.first else { return ("Archive and upload my-app", false) }
+            if last.outcome == .installed { return ("\(last.version.text) on iPhone", false) }
             return ("\(last.version.text): \(last.headline.lowercased())", false)
         case .versionBump:
             return (bump.versions.map { "\($0.name) (\($0.iosBuild))" } ?? "Bump my-app's version", false)
