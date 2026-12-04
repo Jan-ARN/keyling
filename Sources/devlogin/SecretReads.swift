@@ -13,7 +13,7 @@ enum SecretReads {
     }
 
     static let guarded: [Guarded] = [
-        Guarded(title: "SSH private keys", place: "~/.ssh (config, known_hosts and .pub files stay readable)",
+        Guarded(title: "SSH private keys", place: "~/.ssh, but not config, known_hosts, .pub",
                 patterns: [#"\.ssh/[^/]+"#, #"\.ssh/.+/(id_[^/]*|[^/]*\.(pem|key|p12|pfx|ppk))"#]),
         Guarded(title: "AWS credentials", place: "~/.aws", patterns: [#"\.aws(/.*)?"#]),
         Guarded(title: "GitHub CLI login", place: "~/.config/gh", patterns: [#"\.config/gh(/.*)?"#]),
@@ -26,7 +26,7 @@ enum SecretReads {
         Guarded(title: "atuin sync key", place: "~/.local/share/atuin/key", patterns: [#"\.local/share/atuin/key"#]),
         Guarded(title: "claude-mem memory", place: "~/.claude-mem", patterns: [#"\.claude-mem(/.*)?"#]),
         Guarded(title: "web-app profiles", place: "~/.config/web-app/*.env", patterns: [#"\.config/web-app/[^/]+\.env"#]),
-        Guarded(title: ".env files", place: "~/workspace (.env.example, .env.sample and .env.template stay readable)",
+        Guarded(title: ".env files", place: "~/workspace, but not .env.example, .sample, .template",
                 patterns: [#"workspace/(.*/)?\.env(\.[^/]*)?"#]),
     ]
 

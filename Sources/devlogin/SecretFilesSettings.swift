@@ -97,13 +97,16 @@ struct SecretFilesSettings: View {
                     ExceptionRow(exception: exception) { model.remove(exception) }
                 }
                 HStack {
-                    Picker("For", selection: $model.lifetime) {
+                    Button("Allow a file…") { pick() }
+                        .fixedSize()
+                        .disabled(model.asking)
+                    Spacer()
+                    Text("for").foregroundStyle(.secondary)
+                    Picker("for", selection: $model.lifetime) {
                         ForEach(SecretReads.Lifetime.allCases) { Text($0.label).tag($0) }
                     }
+                    .labelsHidden()
                     .fixedSize()
-                    Spacer()
-                    Button("Allow a file…") { pick() }
-                        .disabled(model.asking)
                 }
                 if let problem = model.problem {
                     Text(problem).foregroundStyle(.red).font(.callout)
