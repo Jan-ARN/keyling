@@ -153,7 +153,7 @@ final class ShellSandboxTests: XCTestCase {
         let top = DeleteGuard.canonical(repo)
         let failing = #"cd \#(repo) && git commit -q -am "test(personal-chat): drop the mock" && git merge --no-edit origin/perf/x"#
         XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, stashes: false, commitsFirst: .all))
-        let wrapped = "source /s.sh && eval '" + "git commit -m 'a; b && c' && git merge x".replacingOccurrences(of: "'", with: #"'''"#)
+        let wrapped = "source /s.sh && eval '" + "git commit -m 'a; b && c' && git merge x".replacingOccurrences(of: "'", with: #"'\''"#)
             + "' < /dev/null && pwd -P >| /tmp/cwd"
         let payload = try XCTUnwrap(ShellSandbox.evalPayload(wrapped))
         XCTAssertEqual(ShellSandbox.gitSegments(payload)?.map(\.words),
@@ -297,5 +297,18 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(refused.why?.contains("differs at character") == true, refused.why ?? "")
         XCTAssertTrue(ShellSandbox.redeemExplained(ran, folder: folder).why?.contains("not found") == true)
         XCTAssertNil(ShellSandbox.redeemExplained("eval 'ls' < /dev/null", folder: folder).why, "no pass, nothing to say")
+    }
+
+    /// 2026-12-12: an approved `xargs rm < list` could not use its pass, because Claude Code drops
+    /// `< /dev/null` when the command has its own input.
+    func testPayloadIsReadWithOrWithoutDevNull() {
+        let prefix = #"source /s.sh 2>/dev/null || true && { \builtin unalias -- 'which'; } >/dev/null 2>&1 || true && "#
+        XCTAssertEqual(ShellSandbox.evalPayload(prefix + "eval 'xargs rm < /tmp/list.txt' && pwd -P >| /tmp/claude-1-cwd"),
+                       "xargs rm < /tmp/list.txt")
+        XCTAssertEqual(ShellSandbox.evalPayload(prefix + #"eval 'echo '"'"'it'"'"'\'"'"''"'"'s'"'"' && ls' < /dev/null && pwd -P >| /tmp/c"#),
+                       #"echo 'it'\''s' && ls"#)
+        XCTAssertEqual(ShellSandbox.evalPayload("eval 'a '\\''b'\\'' c' < /dev/null && pwd -P >| /tmp/c"), "a 'b' c")
+        XCTAssertNil(ShellSandbox.evalPayload("eval 'unterminated"))
+        XCTAssertNil(ShellSandbox.evalPayload("~/.local/bin/keyling delete-guard"))
     }
 }

@@ -76,7 +76,8 @@ enum AgentRules {
                      + ". Also Apple events, LaunchServices and ssh to this Mac.",
                  allowed: "There is no way around this. Ask Jan to do it himself. `keyling fill … --target web` goes through "
                      + "the Keyling agent instead; if it says the agent was started from inside the sandbox, do not retry, ask Jan.",
-                 recognise: "\"Operation not permitted\" when starting the program."),
+                 recognise: "\"Operation not permitted\" when starting the program.",
+                 details: ["ps and top are setuid, so they cannot start inside the sandbox either: use `pgrep -fl <name>`."]),
             Rule(id: "github",
                  title: "GitHub (gh)",
                  blocked: "gh never holds the token. Writes outside everyday issue, PR, label, review and Actions rerun work are refused. "

@@ -45,13 +45,42 @@ enum ShellSandbox {
     }
 
     /// The command Claude Code wraps around a Bash call ends in `eval '<command>' < /dev/null`.
+    /// Claude Code leaves out `< /dev/null` when the command reads its own input (`xargs rm < list`),
+    /// so the quoted word is read as the shell would, not found by what follows it.
     static func evalPayload(_ shellString: String) -> String? {
-        guard let start = shellString.range(of: "eval '", options: .backwards) else { return nil }
-        let rest = shellString[start.upperBound...]
-        guard let end = rest.range(of: "' < /dev/null", options: .backwards) else { return nil }
-        return String(rest[..<end.lowerBound])
-            .replacingOccurrences(of: #"'\''"#, with: "'")
-            .replacingOccurrences(of: #"'"'"'"#, with: "'")
+        guard let start = shellString.range(of: "eval '") else { return nil }
+        var payload = "", i = shellString.index(before: start.upperBound)
+        while i < shellString.endIndex, !" \t\n;&|".contains(shellString[i]) {
+            let c = shellString[i]
+            i = shellString.index(after: i)
+            switch c {
+            case "'":
+                guard let close = shellString[i...].firstIndex(of: "'") else { return nil }
+                payload += shellString[i..<close]
+                i = shellString.index(after: close)
+            case "\"":
+                while i < shellString.endIndex, shellString[i] != "\"" {
+                    if shellString[i] == "\\", shellString.index(after: i) < shellString.endIndex {
+                        i = shellString.index(after: i)
+                    } else if "$`".contains(shellString[i]) {
+                        return nil
+                    }
+                    payload.append(shellString[i])
+                    i = shellString.index(after: i)
+                }
+                guard i < shellString.endIndex else { return nil }
+                i = shellString.index(after: i)
+            case "\\":
+                guard i < shellString.endIndex else { return nil }
+                payload.append(shellString[i])
+                i = shellString.index(after: i)
+            default:
+                payload.append(c)
+            }
+        }
+        let after = shellString[i...]
+        guard after.isEmpty || after.hasPrefix(" < /dev/null") || after.hasPrefix(" && ") else { return nil }
+        return payload
     }
 
     /// Takes the pass out of the folder (one use) and returns it if it belongs to this exact command.
