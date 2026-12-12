@@ -56,16 +56,31 @@ enum ShellSandbox {
 
     /// Takes the pass out of the folder (one use) and returns it if it belongs to this exact command.
     static func redeem(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> Pass? {
+        redeemExplained(shellString, now: now, folder: folder).pass
+    }
+
+    /// The pass, or why there is none: an approved delete that still fails must say which check refused it.
+    static func redeemExplained(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> (pass: Pass?, why: String?) {
         let re = try! NSRegularExpression(pattern: #"KEYLING_DELETE_PASS=([0-9a-f]{32});"#)
         let range = NSRange(shellString.startIndex..., in: shellString)
-        guard let m = re.firstMatch(in: shellString, range: range), let r = Range(m.range(at: 1), in: shellString) else { return nil }
+        guard let m = re.firstMatch(in: shellString, range: range), let r = Range(m.range(at: 1), in: shellString) else {
+            return (nil, shellString.contains("KEYLING_DELETE_PASS") ? "marker unreadable" : nil)
+        }
         let token = String(shellString[r])
         let path = folder.appendingPathComponent(token).path
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard let data = FileManager.default.contents(atPath: path) else { return (nil, "pass \(token.prefix(8)) not found (used already?)") }
         try? FileManager.default.removeItem(atPath: path)
-        guard let pass = try? JSONDecoder().decode(Pass.self, from: data), pass.expires > now else { return nil }
-        guard evalPayload(shellString) == marker(token) + " " + pass.command else { return nil }
-        return pass
+        guard let pass = try? JSONDecoder().decode(Pass.self, from: data) else { return (nil, "pass \(token.prefix(8)) unreadable") }
+        guard pass.expires > now else { return (nil, "pass \(token.prefix(8)) expired \(Int(now.timeIntervalSince(pass.expires))) s ago") }
+        let expected = marker(token) + " " + pass.command
+        guard let payload = evalPayload(shellString) else { return (nil, "pass \(token.prefix(8)): no eval '…' in the shell string") }
+        guard payload == expected else {
+            let same = zip(payload, expected).prefix { $0 == $1 }.count
+            return (nil, "pass \(token.prefix(8)): command differs at character \(same) of \(expected.count): ran "
+                + String(payload.dropFirst(same).prefix(60)).debugDescription + ", approved "
+                + String(expected.dropFirst(same).prefix(60)).debugDescription)
+        }
+        return (pass, "pass \(token.prefix(8)) redeemed for \(pass.paths.count) paths")
     }
 
     // MARK: Profile
@@ -206,7 +221,7 @@ enum ShellSandbox {
     /// git's objects and the folders that hold them and the refs: moving or deleting these loses
     /// history. Also inside submodules (`.git/modules/<name>/`).
     static let gitHistory: [String] = {
-        let inside = [#"objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#, #"objects/pack/pack-[0-9a-f]+\.(pack|idx|rev|bitmap|keep|promisor|mtimes)$"#,
+        let inside = [#"objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#, #"objects/pack/pack-[0-9a-f]+\.(pack|idx|rev|bitmap|promisor|mtimes)$"#,
                       #"objects$"#, #"objects/[0-9a-f][0-9a-f]$"#, #"objects/pack$"#, #"objects/info$"#, #"refs$"#, #"logs$"#]
         return inside.flatMap { [#"/\.git/"# + $0, #"/\.git/modules/.+/"# + $0] }
     }()
@@ -299,7 +314,7 @@ enum ShellSandbox {
     /// call, so the sandbox would stop that command half-way.
     static func needsPlainGit(_ command: String) -> Bool {
         let unquoted = command.replacingOccurrences(of: #"'[^']*'|"[^"]*""#, with: "''", options: .regularExpression)
-        guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am)(\s|$|;)"#,
+        guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash(?!\s+(list|show)))(\s|$|;)"#,
                              options: .regularExpression) != nil else { return false }
         guard let segments = gitSegments(command) else { return true }
         return segments.enumerated().contains { index, segment in
@@ -524,8 +539,15 @@ enum ShellSandbox {
         }
         let support = Support.folder.path
         var allowed: [String] = []
-        if let pass = redeem(shellString) {
+        let redeemed = redeemExplained(shellString)
+        if let pass = redeemed.pass {
             allowed = pass.paths
+        }
+        if let why = redeemed.why {
+            DeleteGuard.audit("shell\n" + why)
+            if redeemed.pass == nil {
+                FileHandle.standardError.write(Data("keyling: Jan's delete approval could not be used (\(why)). Deletes in this call will fail; tell Jan, do not retry another way.\n".utf8))
+            }
         }
         let payload = evalPayload(shellString) ?? ""
         let git = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))

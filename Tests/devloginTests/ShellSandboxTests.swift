@@ -287,4 +287,15 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(ShellSandbox.isFreeToDelete(home, home: home))
         XCTAssertFalse(ShellSandbox.isFreeToDelete("/", home: home))
     }
+
+    func testAnUnusablePassSaysWhy() throws {
+        let folder = URL(fileURLWithPath: root!).appendingPathComponent("passes")
+        let token = try ShellSandbox.issue(command: "rm a", paths: ["/x"], folder: folder)
+        let ran = "eval '\(ShellSandbox.marker(token)) rm b' < /dev/null"
+        let refused = ShellSandbox.redeemExplained(ran, folder: folder)
+        XCTAssertNil(refused.pass)
+        XCTAssertTrue(refused.why?.contains("differs at character") == true, refused.why ?? "")
+        XCTAssertTrue(ShellSandbox.redeemExplained(ran, folder: folder).why?.contains("not found") == true)
+        XCTAssertNil(ShellSandbox.redeemExplained("eval 'ls' < /dev/null", folder: folder).why, "no pass, nothing to say")
+    }
 }

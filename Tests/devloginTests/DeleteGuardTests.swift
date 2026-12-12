@@ -170,4 +170,17 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertNotNil(DeleteGuard.warning(for: home + "/workspace/app", home: home, cwd: home + "/workspace/app/src"))
         XCTAssertNil(DeleteGuard.warning(for: home + "/workspace/app/build", home: home, cwd: home + "/workspace/app"))
     }
+
+    /// 2026-12-12: the merge ran after the approved rm and stopped half-way, leaving 132 files behind.
+    func testARewriteMixedWithOtherProgramsIsRefusedBeforeAnyPopup() {
+        for command in [#"git status --porcelain | awk '/^\?\?/{print $2}' | xargs rm && git merge --no-edit origin/master 2>&1 | tail -15; git status -sb | head -20"#,
+                        "xargs rm < /tmp/list.txt && git merge --no-edit origin/master 2>&1 | tail -8; git status -sb | head -15; git submodule status",
+                        "git stash && npm test"] {
+            let result = decide(input(command)) { _ in XCTFail("asked: \(command)") }
+            XCTAssertEqual(result.code, 2, command)
+            XCTAssertTrue(result.message.contains("keyling rules"), command)
+        }
+        XCTAssertEqual(decide(input("git stash list | cat")) { _ in XCTFail("asked") }.code, 0)
+        XCTAssertEqual(decide(input(#"git commit -qam "fix(x): y" && git merge x 2>&1 | tail -5"#)) { _ in XCTFail("asked") }.code, 0)
+    }
 }

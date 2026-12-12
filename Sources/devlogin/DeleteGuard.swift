@@ -525,9 +525,10 @@ enum DeleteGuard {
     /// Refused before it runs: the sandbox would stop git half-way and leave a broken checkout.
     static let plainGitRefusal = """
         Keyling stopped this before it ran: git commands that change checked-out files (checkout, switch, merge, pull, rebase, \
-        cherry-pick, revert, am) only work in a plain git call. Run it again with git commands only, chained with && or ;, \
+        cherry-pick, revert, am, stash) only work in a plain git call. Run it again with git commands only, chained with && or ;, \
         optionally after one `cd <dir>`. Quoted messages are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. \
-        No variables, $(), ||, globs or other programs in that call; run those separately.
+        No variables, $(), ||, globs or other programs in that call; run those separately. Run an `rm` in its own call \
+        first: Jan gets a popup for it.
         """ + AgentRules.hint
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
@@ -552,8 +553,7 @@ enum DeleteGuard {
                 """, log: "refused change of \(path)")
             }
         }
-        if input.tool == "Bash", !looksLikeDelete(input.command), ShellSandbox.needsPlainGit(input.command),
-           canonical(input.cwd).hasPrefix(home + "/") {
+        if input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), canonical(input.cwd).hasPrefix(home + "/") {
             return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
         }
         guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
@@ -676,7 +676,7 @@ enum DeleteGuard {
         if let answer { throw answer }
     }
 
-    private static func audit(_ details: String) {
+    static func audit(_ details: String) {
         try? Support.ensureFolder()
         let line = "=== \(ISO8601DateFormatter().string(from: Date())) " + details + "\n\n"
         let path = Support.path("delete-guard.log")
