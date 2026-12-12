@@ -27,6 +27,10 @@ if arguments.first == PromptGuard.command {
 if arguments.first == DeleteGuard.command {
     exit(DeleteGuard.main())
 }
+// Claude Code's after-tool hook: names Keyling when the sandbox refused something.
+if arguments.first == SandboxHint.command {
+    exit(SandboxHint.main())
+}
 if arguments.first == "__stop-agent" {
     Agent.shutdown()
     exit(0)

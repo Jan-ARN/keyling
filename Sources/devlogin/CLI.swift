@@ -40,6 +40,9 @@ usage:
   keyling prompt-check
       Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json
       to stop prompts that contain a key before they reach the model.
+  keyling sandbox-hint
+      Claude Code hook: add `keyling sandbox-hint` as a PostToolUse command (matcher Bash) so agents learn that
+      an "Operation not permitted" came from Keyling.
   keyling            (no arguments) opens the app
 
 exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later, 77 refused by policy, 1 other

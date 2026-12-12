@@ -15,6 +15,10 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
       { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [{ "type": "command", "command": "~/.local/bin/keyling delete-guard" }] }
     ],
+    "PostToolUse": [
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
+    ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "~/.local/bin/keyling prompt-check" }] }
     ]
@@ -24,6 +28,7 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
 
 - `CLAUDE_CODE_SHELL_PREFIX` sandboxes every Bash command.
 - `delete-guard` asks you before a delete.
+- `sandbox-hint` tells the agent when an "Operation not permitted" came from Keyling.
 - `prompt-check` stops prompts that contain a key.
 
 Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
