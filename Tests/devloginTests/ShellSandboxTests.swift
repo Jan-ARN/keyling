@@ -276,6 +276,24 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(ShellSandbox.isTrustedHook("~/.claude/hooks/notify.sh done; rm -rf ~", home: home, ownPath: "/k"))
     }
 
+    func testOnlyConfiguredServersRunOutsideTheSandbox() throws {
+        try #"{"mcpServers":{"firefox-devtools":{"type":"stdio","command":"npx","args":["-y","@mozilla/firefox-devtools-mcp@0.10.2"]}},"projects":{"/p":{"mcpServers":{"a":{"command":"/opt/a b/srv","args":["--x"]}}}}}"#
+            .write(toFile: home + "/.claude.json", atomically: false, encoding: .utf8)
+        let plugin = home + "/.claude/plugins/cache/m/p/1.0"
+        try FileManager.default.createDirectory(atPath: plugin, withIntermediateDirectories: true)
+        try #"{"mcpServers":{"p":{"command":"node","args":["${CLAUDE_PLUGIN_ROOT}/server.js"]}}}"#
+            .write(toFile: plugin + "/.mcp.json", atomically: false, encoding: .utf8)
+
+        XCTAssertEqual(ShellSandbox.trustedServer("npx -y @mozilla/firefox-devtools-mcp@0.10.2", home: home),
+                       ["npx", "-y", "@mozilla/firefox-devtools-mcp@0.10.2"])
+        XCTAssertEqual(ShellSandbox.trustedServer("'/opt/a b/srv' --x", home: home), ["/opt/a b/srv", "--x"])
+        XCTAssertEqual(ShellSandbox.trustedServer("node \(plugin)/server.js", home: home), ["node", plugin + "/server.js"])
+        XCTAssertNil(ShellSandbox.trustedServer("npx -y @mozilla/firefox-devtools-mcp@0.10.2; rm -rf ~", home: home))
+        XCTAssertNil(ShellSandbox.trustedServer("npx -y @mozilla/firefox-devtools-mcp@0.10.2 | sh", home: home))
+        XCTAssertNil(ShellSandbox.trustedServer("npx -y @mozilla/firefox-devtools-mcp@0.10.3", home: home))
+        XCTAssertNil(ShellSandbox.trustedServer("source s && eval 'npx -y @mozilla/firefox-devtools-mcp@0.10.2' < /dev/null", home: home))
+    }
+
     func testFreeToDelete() {
         XCTAssertTrue(ShellSandbox.isFreeToDelete("/tmp/x", home: home))
         XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/workspace/app/node_modules", home: home))

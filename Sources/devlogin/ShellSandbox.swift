@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// `keyling-shell`: Claude Code's `CLAUDE_CODE_SHELL_PREFIX`. Claude Code hands it the shell string
-/// of every Bash call and hook (MCP servers it starts directly, outside the sandbox) and it runs that string under `sandbox-exec`, where
+/// of every Bash call, hook and MCP server, and it runs that string under `sandbox-exec`, where
 /// deleting or renaming anything in the home folder is refused by the kernel, whatever program or
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
 /// targets of a delete Jan approved in `keyling delete-guard` (a one-time pass for that exact
@@ -547,6 +547,51 @@ enum ShellSandbox {
         return commands
     }
 
+    /// Claude Code starts MCP servers through this prefix too, as `command args…`. Firefox and the
+    /// simulators can't start inside a sandbox, so a server Jan configured runs outside: one from
+    /// `~/.claude.json` or an installed plugin, which the sandbox keeps Claude from changing. A
+    /// repo's `.mcp.json` is the agent's to write, so its servers stay inside. Returns the argv to run.
+    static func trustedServer(_ shellString: String, home: String) -> [String]? {
+        guard unquotedPipe(Substring(shellString)) == nil, let segments = gitSegments(shellString),
+              segments.count == 1 else { return nil }
+        let words = segments[0].words
+        return serverCommands(home: home).contains(words) ? words : nil
+    }
+
+    static func serverCommands(home: String) -> Set<[String]> {
+        var commands = Set<[String]>()
+        func add(_ servers: Any?, root: String?) {
+            guard let servers = servers as? [String: Any] else { return }
+            for case let server as [String: Any] in servers.values {
+                guard let command = server["command"] as? String else { continue }
+                let argv = [command] + (server["args"] as? [Any] ?? []).compactMap { $0 as? String }
+                commands.insert(argv.map { word in root.map { word.replacingOccurrences(of: "${CLAUDE_PLUGIN_ROOT}", with: $0) } ?? word })
+            }
+        }
+        func json(_ path: String) -> [String: Any]? {
+            FileManager.default.contents(atPath: path).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        if let config = json(home + "/.claude.json") {
+            add(config["mcpServers"], root: nil)
+            for case let project as [String: Any] in (config["projects"] as? [String: Any] ?? [:]).values {
+                add(project["mcpServers"], root: nil)
+            }
+        }
+        // ~/.claude/plugins/cache/<marketplace>/<plugin>/<version>
+        let cache = home + "/.claude/plugins/cache"
+        func list(_ path: String) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [] }
+        for marketplace in list(cache) {
+            for plugin in list("\(cache)/\(marketplace)") {
+                for version in list("\(cache)/\(marketplace)/\(plugin)") {
+                    let root = "\(cache)/\(marketplace)/\(plugin)/\(version)"
+                    if let file = json(root + "/.mcp.json") { add(file["mcpServers"] ?? file, root: root) }
+                    add(json(root + "/.claude-plugin/plugin.json")?["mcpServers"], root: root)
+                }
+            }
+        }
+        return commands
+    }
+
     static func main(_ args: [String]) -> Int32 {
         guard args.count == 1 else {
             FileHandle.standardError.write(Data("keyling-shell: expected one shell string, got \(args.count) arguments\n".utf8))
@@ -557,6 +602,13 @@ enum ShellSandbox {
         let ownPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
             .deletingLastPathComponent().appendingPathComponent("keyling").path
         let shell = "/bin/zsh"
+        if let server = trustedServer(shellString, home: home) {
+            for name in ProcessInfo.processInfo.environment.keys
+            where name.hasPrefix("DYLD_") || ["NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT"].contains(name) {
+                unsetenv(name)
+            }
+            return executeSearchingPath(server)
+        }
         if isTrustedHook(shellString, home: home, ownPath: ownPath) {
             // Outside the sandbox: no variable may make the shell or the hook load other code.
             for name in ProcessInfo.processInfo.environment.keys
@@ -599,5 +651,12 @@ enum ShellSandbox {
         execv(argv[0], cArgs)
         FileHandle.standardError.write(Data("keyling-shell: could not start \(argv[0]): \(String(cString: strerror(errno)))\n".utf8))
         return 126
+    }
+
+    private static func executeSearchingPath(_ argv: [String]) -> Int32 {
+        let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
+        execvp(argv[0], cArgs)
+        FileHandle.standardError.write(Data("keyling-shell: could not start \(argv[0]): \(String(cString: strerror(errno)))\n".utf8))
+        return 127
     }
 }

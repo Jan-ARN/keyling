@@ -38,7 +38,9 @@ Exceptions are added only in the app, with Touch ID, for good, 1 hour or 1 day.
 ## Limits
 
 - Overwriting a file is not a delete.
-- MCP servers and `xcrun simctl spawn` run outside the sandbox.
+- MCP servers from `~/.claude.json` or an installed plugin run outside the sandbox: Firefox and
+  the simulators cannot start inside one. A repo's `.mcp.json` servers stay inside.
+- `xcrun simctl spawn` runs outside the sandbox.
 - The keychain is not a file read: `security find-generic-password` still works where an item's
   access list allows it.
 - Secrets committed to git are readable through the object store.

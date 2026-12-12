@@ -11,6 +11,9 @@ import LocalAuthentication
 /// targets. For Write and Edit it asks before Claude changes a file that controls the protection.
 ///
 /// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
+///
+/// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
+/// delete just runs, git is not limited, and a delete the preview can't list still asks.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -471,6 +474,14 @@ enum DeleteGuard {
                    more: more, closing: [footer])
     }
 
+    static func unlistedAsk(_ command: String, cwd: String, home: String) -> Ask {
+        let shown = command.count > 300 ? String(command.prefix(300)) + "…" : command
+        let closing = ["Keyling can't tell which files it deletes.", "Approve only if you expect this."]
+        return Ask(title: "Claude wants to run a command that deletes files",
+                   body: (["In \(display(cwd, home: home)):\n\(shown)"] + closing).joined(separator: "\n\n"),
+                   closing: closing)
+    }
+
     static func protectedAsk(_ path: String, home: String) -> Ask {
         let url = URL(fileURLWithPath: path)
         let place = display(url.deletingLastPathComponent().path, home: home)
@@ -553,7 +564,9 @@ enum DeleteGuard {
                 """, log: "refused change of \(path)")
             }
         }
-        if input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), canonical(input.cwd).hasPrefix(home + "/") {
+        // Without keyling-shell this popup is the whole protection: no passes, no git rules.
+        let sandboxed = environment["CLAUDE_CODE_SHELL_PREFIX"]?.hasSuffix("keyling-shell") == true
+        if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), canonical(input.cwd).hasPrefix(home + "/") {
             return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
         }
         guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
@@ -566,27 +579,43 @@ enum DeleteGuard {
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
-        guard !guarded.isEmpty else {
+        // No sandbox behind this popup: when the preview finds nothing to list, ask anyway.
+        let script = !sandboxed && guarded.isEmpty && (preview.targets.isEmpty || matches(scriptPatterns, input.command))
+        guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
         }
 
-        let gitPath = ["/usr/bin/git", "/opt/homebrew/bin/git"].first { FileManager.default.isExecutableFile(atPath: $0) }
-        let deadline = Date().addingTimeInterval(factsBudget)
-        let listed = Array(guarded.prefix(maxListedTargets))
-        var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
-        facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
-        let question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
+        let question: Ask
+        if script {
+            question = unlistedAsk(input.command, cwd: cwd, home: home)
+        } else {
+            let gitPath = ["/usr/bin/git", "/opt/homebrew/bin/git"].first { FileManager.default.isExecutableFile(atPath: $0) }
+            let deadline = Date().addingTimeInterval(factsBudget)
+            let listed = Array(guarded.prefix(maxListedTargets))
+            var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
+            facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
+            question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
+        }
         let log = question.title + "\n" + question.body + "\n" + summary
         do {
             try confirm(question)
         } catch {
             return Decision(code: 2, message: """
             Keyling blocked this command: it deletes files and Jan did not approve it (\(error)).
-            Do not retry it or work around it with another command; every other way to delete is blocked too. Tell Jan what you wanted to delete and why, and wait.\(AgentRules.hint)
+            Do not retry it or work around it with another command. Tell Jan what you wanted to delete and why, and wait.\(AgentRules.hint)
 
             \(question.title)
             \(question.body)
             """, log: "refused\n" + log)
+        }
+        guard sandboxed else {
+            let output: [String: Any] = ["hookSpecificOutput": [
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "permissionDecisionReason": "Jan approved this delete in Keyling",
+            ]]
+            let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
+            return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
         }
         do {
             let token = try issuePass(input.command, guarded)

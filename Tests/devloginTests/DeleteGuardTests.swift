@@ -30,13 +30,37 @@ final class DeleteGuardTests: XCTestCase {
         ])
     }
 
-    private func decide(_ data: Data, confirm: (DeleteGuard.Ask) throws -> Void,
+    private func decide(_ data: Data, sandboxed: Bool = true, confirm: (DeleteGuard.Ask) throws -> Void,
                         issued: ((String, [String]) -> Void)? = nil) -> DeleteGuard.Decision {
-        DeleteGuard.decide(data, environment: environment, home: home, support: root.appendingPathComponent("support").path,
+        var environment = environment
+        if sandboxed { environment["CLAUDE_CODE_SHELL_PREFIX"] = "/Users/x/.local/bin/keyling-shell" }
+        return DeleteGuard.decide(data, environment: environment, home: home, support: root.appendingPathComponent("support").path,
                            confirm: confirm) { command, paths in
             issued?(command, paths)
             return String(repeating: "a", count: 32)
         }
+    }
+
+    func testWithoutTheSandboxTheGuardIsJustThePopup() {
+        let merge = decide(input("git status --short | head && git merge --no-edit origin/master"), sandboxed: false) { _ in
+            XCTFail("no popup for a merge")
+        }
+        XCTAssertEqual(merge.code, 0)
+
+        var issued = false
+        let approved = decide(input("rm -rf ../other"), sandboxed: false, confirm: { _ in }, issued: { _, _ in issued = true })
+        XCTAssertEqual(approved.code, 0)
+        XCTAssertFalse(issued)
+        XCTAssertFalse(approved.output.contains("updatedInput"))
+        XCTAssertTrue(approved.output.contains("allow"))
+
+        var asked: DeleteGuard.Ask?
+        let script = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), sandboxed: false) { asked = $0 }
+        XCTAssertEqual(script.code, 0)
+        XCTAssertEqual(asked?.title, "Claude wants to run a command that deletes files")
+
+        let refused = decide(input("rm -rf ../other"), sandboxed: false) { _ in throw CLIError("no") }
+        XCTAssertEqual(refused.code, 2)
     }
 
     func testRecognisesDeletes() {

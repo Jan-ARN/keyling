@@ -33,6 +33,11 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
 
 Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
 
+**Popup only.** Leave out the `env` line and `keyling-shell` is off: no sandbox, git works as
+usual, and `delete-guard` still asks before every delete it can see (`rm`, `find -delete`,
+`git clean`, `reset --hard`, scripts that delete). It can't stop a delete hidden in a program it
+doesn't recognise; the sandbox can.
+
 ## gh
 
 Run once, in Terminal:
