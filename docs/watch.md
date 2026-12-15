@@ -3,19 +3,17 @@
 Keyling sits in the menu bar and looks for what infostealers and worms do. When it sees one, the
 icon turns red and you get a notification. Watch warns; it never blocks.
 
+<p align="center">
+  <img src="assets/screens/watch.png" alt="The Watch page with one warning: an unsigned program read a browser's password key from the keychain" width="100%">
+</p>
+
 ## What it catches
 
-- **Fake password prompts** drawn by a script or unsigned code, and the commands stealers use to
-  test the password you typed.
-- **Keychain grabs:** dumping or exporting the keychain, or reading a browser's cookie key.
-- **Cookie and password theft** from browser profiles.
-- **New autostart entries:** LaunchAgents, shell startup files, the crontab.
-- **Hooks planted in dev tools:** Claude Code hooks and MCP servers, editor tasks and extensions,
-  `~/.gitconfig`, `~/.ssh/config`. Recent npm worms hide here.
-- **Suspicious installers:** a download piped into a shell from an unexpected host, and Homebrew
-  tampering.
-- **Safety switches** turned off: SIP, Gatekeeper, FileVault, or Developer Mode turned on.
-- Optional: secret scanners, keys saved in plain text, new apps using an open unlock.
+Fake password prompts, keychain grabs, browser cookie and password theft, new autostart entries,
+hooks planted in dev tools (where recent npm worms hide), suspicious installers and Homebrew
+tampering, and safety switches like SIP or Gatekeeper turned off. Optional checks look for secret
+scanners, keys saved in plain text and new apps using an open unlock. How each check works:
+[Watch checks](security/watch-checks.md).
 
 ## When you get an alert
 
@@ -29,8 +27,5 @@ Open the Watch page. Each finding says what happened in plain words.
 
 Notifications never show a program name, path or argument, only what kind of thing happened.
 
-## Limits
-
-Watch catches common off-the-shelf stealers and worms, not a targeted attack. A very short command
-can slip between scans, and an attacker running as you can kill Keyling. How each check works:
-[Watch checks](security/watch-checks.md).
+Watch catches common off-the-shelf stealers and worms, not a targeted attack. Where it is
+blind: [Watch checks](security/watch-checks.md#blind-spots).

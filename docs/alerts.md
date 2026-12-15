@@ -27,6 +27,10 @@ characters, and it goes to Discord only while you are away. At most 3 an hour pe
 3. Switch on "Tell me on Discord when an agent is stuck", pick the wait, press
    **Send test message**.
 
+<p align="center">
+  <img src="assets/screens/alerts.png" alt="Settings > Alerts: Discord alerts switched on after 2 minutes, with a webhook and a Send test message button" width="540">
+</p>
+
 Only the app can change these settings, so an agent can't switch alerts on or point them at
 another webhook. An agent can send a few short messages an hour to your channel; it can't read the
 webhook or choose the channel.

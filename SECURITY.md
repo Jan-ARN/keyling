@@ -1,18 +1,14 @@
-# Keyling threat model
+# Security
 
 Keyling runs as you, on your Mac. It cannot stop malware that runs as you from *using* what you
 have unlocked. It works hard to stop that malware from *taking* it, and it tells you when
 something behaves like a stealer.
 
-## What it protects
+## Reporting a vulnerability
 
-- **Your files.** No agent shell command deletes or renames anything in your home folder without
-  your OK.
-- **Your secrets.** API tokens and test passwords stay sealed in the Secure Enclave and the
-  keychain. Programs get a stand-in; the real token is added per request by Keyling.
-- **Your setup.** Agents cannot change their own settings, hooks, shell startup files,
-  LaunchAgents or Keyling itself.
-- **Your attention.** Signs of stealers and worms show up as alerts instead of going unseen.
+Please report security problems privately through GitHub: the repository's **Security** tab >
+**Report a vulnerability**. Don't open a public issue for them. Include what you found, how to
+reproduce it and which version (`keyling version`) you ran.
 
 ## Who it protects against
 
@@ -26,18 +22,21 @@ something behaves like a stealer.
 ## The layers
 
 1. **Sandbox.** Every Bash call from Claude Code runs under `sandbox-exec`. Every child inherits
-   it and nothing inside can lift it. Details: [sandbox profile](docs/security/sandbox-profile.md).
+   it and nothing inside can lift it. [Sandbox profile](docs/security/sandbox-profile.md)
 2. **Delete guard.** A hook previews each delete and asks you in plain words. Approving needs
    Touch ID and gives a one-time pass for exactly those paths.
 3. **Secret files.** The sandbox refuses to read private keys, cloud credentials and `.env` files.
 4. **Prompt check.** A hook stops a prompt that contains a key before it reaches the model.
 5. **Sealed secrets and the proxy.** Tokens are sealed to a Secure Enclave key that needs your
    fingerprint. The program gets a random stand-in; Keyling checks who is calling and what is
-   asked, then adds the real token. Details: [secrets and proxy](docs/security/secrets-and-proxy.md).
+   asked, then adds the real token. [Secrets and proxy](docs/security/secrets-and-proxy.md)
 6. **Watch.** The menu bar app looks for what stealers and worms do. It warns; it never blocks.
-   Details: [Watch checks](docs/security/watch-checks.md).
+   [Watch checks](docs/security/watch-checks.md)
 7. **Signed updates.** A release is offered only when its tag is signed by the maintainer's key,
-   which is compiled into the app. Details: [updates](docs/security/updates.md).
+   which is compiled into the app. [Update trust chain](docs/security/updates.md)
+
+Agents cannot change their own settings, hooks, shell startup files, LaunchAgents or Keyling
+itself.
 
 ## What gh may do
 
@@ -66,8 +65,8 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
 
 - **Secrets and logins** stay in your login keychain, sealed to this Mac's Secure Enclave.
 - **Settings, allowlists and logs** live in `~/Library/Application Support/DevLogin` and
-  `~/Library/Logs/DevLogin`. The support folder is 0700 and the logs 0600. Logs never hold a
-  token, header or body.
+  `~/Library/Logs/DevLogin` (Keyling's old name). The support folder is 0700 and the logs 0600.
+  Logs never hold a token, header or body.
 - **What leaves your Mac:** the requests the proxy forwards, the Discord alerts you switch on,
   update checks against GitHub, and, only when you click **Ask Claude**, the findings you picked
   (with key-like strings blanked) go to Claude.
@@ -81,7 +80,7 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
   same-user debuggers out of Keyling's memory; root or a kernel exploit gets past that.
 - **Code you run yourself.** Repo files stay writable, so code an agent writes (a git hook, a
   `package.json` script, a Makefile) can run outside the sandbox later when you run it.
-- **Claude Code's own Read, Grep and Glob tools and MCP servers.** They run outside the sandbox.
+- **Claude Code's own Read, Grep and Glob tools, and MCP servers from `~/.claude.json` or a plugin.** They run outside the sandbox; a repo's `.mcp.json` servers stay inside.
   Close them with `permissions.deny` rules in Claude Code's settings.
 - **The network.** A file an allowed tool reads can still be sent anywhere.
 - **Fills that leak to same-user code.** A fill keeps a password out of the agent's transcript.
@@ -98,19 +97,7 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
 - **Same-user denial of service.** Malware can delete Keyling's files or kill it. That breaks
   things but leaks nothing. Rate limits (prompt backoff, alert counts) can be reset this way.
 - **The window before a release is signed.** Between CI uploading a build and the maintainer
-  signing it, someone with the maintainer's GitHub account could swap it. Building locally from
+  signing it, someone with the maintainer's GitHub account or a compromised CI runner could swap
+  it. Building locally from
   the signed tag avoids that window.
 - **A build script in a release** runs with your rights, like any `./build.sh install`.
-
-## Old names
-
-Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
-and `dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and
-the `DEVLOGIN_*` variables.
-
-## Testing
-
-`swift test` covers the request parser, policies, the GraphQL scanner, the prompt broker, sessions
-(real fork and exec), peer identity and argument rules. `Tests/integration/proxy.sh` runs the
-debug build against a fake upstream with the real gh. The debug-only seams (`DEVLOGIN_DEBUG_*`)
-are compiled out of release builds.

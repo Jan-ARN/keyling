@@ -60,7 +60,7 @@ final class ShellRenderTests: XCTestCase {
         let states: [(String, [String], Bool)] = [
             ("open0", [], false),
             ("open1", ["gh"], false),
-            ("open3", ["gh", "posthog", "myapi"], false),
+            ("open3", ["gh", "posthog", "shopapi"], false),
             ("alert", ["gh"], true),
         ]
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]

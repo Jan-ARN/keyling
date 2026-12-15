@@ -32,6 +32,6 @@ write them.
 
 ## Remaining risk
 
-Between CI uploading a build and the maintainer signing it, someone with the maintainer's GitHub
-account or a compromised runner could swap the zip. Building on this Mac from the signed tag has no
-such window. A build script in a release runs with your rights.
+The window between CI uploading a build and the maintainer signing it, and build scripts that run
+with your rights: [SECURITY.md](../../SECURITY.md#what-keyling-does-not-stop). Building on this
+Mac from the signed tag has no such window.

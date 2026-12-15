@@ -39,7 +39,7 @@ final class RenderPagesTests: XCTestCase {
         let pages: [(String, AnyView, Bool)] = [
             ("empty", AnyView(ContentView(selection: nil)), false),
             ("secret-a-unlocked", AnyView(ContentView(selection: "secret:gh")), true),
-            ("secret-a-locked", AnyView(ContentView(selection: "secret:myapi")), true),
+            ("secret-a-locked", AnyView(ContentView(selection: "secret:shopapi")), true),
             ("secret-b", AnyView(ContentView(selection: "secret:posthog")), true),
             ("secret-c", AnyView(ContentView(selection: "secret:discord")), true),
             ("secret-env", AnyView(ContentView(selection: "secret:legacy-tool")), true),
@@ -134,8 +134,8 @@ final class RenderPagesTests: XCTestCase {
                                                   upstream: "api.github.com"),
                            expires: Calendar.current.date(byAdding: .day, value: 5, to: now), renewURL: "https://github.com/settings/tokens",
                            unlocked: true, unlockedUntil: now.addingTimeInterval(13 * 60 + 20)),
-            SecretOps.Info(id: "myapi", policy: policy("myapi", "/opt/homebrew/bin/myapi", "MYAPI_KEY", proxy: true, tier: .a,
-                                                     profile: "myapi", upstream: "api.myapp.example.com", environment: "prod", port: 47_311),
+            SecretOps.Info(id: "shopapi", policy: policy("shopapi", "/opt/homebrew/bin/shopapi", "SHOP_API_KEY", proxy: true, tier: .a,
+                                                     profile: "shopapi", upstream: "api.myapp.example.com", environment: "prod", port: 47_311),
                            expires: Calendar.current.date(byAdding: .day, value: 80, to: now), unlocked: false),
             SecretOps.Info(id: "posthog", policy: policy("posthog", "/Users/demo/.local/bin/posthog-cli", "POSTHOG_API_KEY", proxy: true,
                                                        tier: .b, profile: "posthog", upstream: "eu.posthog.example.com", port: 47_312),
@@ -190,7 +190,7 @@ final class RenderPagesTests: XCTestCase {
             "\(at(25))  pid=16716  claude-code  POST  /graphql  200  graphql-read  profile=x  id=gh",
             "\(at(24))  pid=16716  claude-code  POST  /graphql  200  graphql-read  profile=x  id=gh",
             "\(at(20))  pid=16716  claude-code  PUT  /repos/example/app/pulls/1234/merge  403  merge-needs-touch-id  profile=x  id=gh",
-            "\(at(9))  pid=16801  zsh  GET  /api/orders?status=open&limit=50  200  read  profile=x  id=myapi",
+            "\(at(9))  pid=16801  zsh  GET  /api/orders?status=open&limit=50  200  read  profile=x  id=shopapi",
             "\(at(5))  pid=16802  node  POST  /api/events  202  write  profile=x  id=posthog",
         ]
         try (proxy.joined(separator: "\n") + "\n").write(to: support.appendingPathComponent("proxy.log"), atomically: true, encoding: .utf8)

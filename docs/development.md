@@ -1,8 +1,7 @@
 # Development
 
 Keyling is one Swift package. The product and binary are `keyling`; the module is still called
-`devlogin`, and stored names keep the old DevLogin name on purpose (see
-[SECURITY.md, Old names](../SECURITY.md#old-names)).
+`devlogin`, and stored names keep the old DevLogin name on purpose (see [Old names](#old-names)).
 
 ## Build
 
@@ -27,6 +26,10 @@ Inside Keyling's own sandbox (an agent's Bash call), add `--disable-sandbox`: sa
 nest. There the `DeleteGuard`, `ShellSandbox` and `DiskSpace` suites fail, as expected. CI skips
 the same suites plus tests that need Touch ID or adb.
 
+`swift test` covers the request parser, policies, the GraphQL scanner, the prompt broker, sessions
+(real fork and exec), peer identity and argument rules. `Tests/integration/proxy.sh` runs the
+debug build against a fake upstream with the real gh.
+
 ## Render checks
 
 Render tests draw app pages into PNGs. They run only with `KEYLING_RENDER_DIR` set and need the
@@ -41,6 +44,13 @@ swift test --skip-build --filter RenderPagesTests
 `KEYLING_RENDER_ONLY=<page>` draws one page. The `DEVLOGIN_DEBUG_*` seams exist only in debug
 builds. Releases and CI: [For maintainers](maintainers.md).
 
-Org-specific profiles, tools and Watch rules belong in an add-on, not here: [Add-ons](add-ons.md).
+Profiles, tools and Watch rules for your own private APIs belong in an add-on, not here:
+[Add-ons](add-ons.md).
 
 Brand icons are path data from Simple Icons (CC0); the trademarks belong to their owners.
+
+## Old names
+
+Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
+and `dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and
+the `DEVLOGIN_*` variables.

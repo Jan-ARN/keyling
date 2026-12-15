@@ -7,7 +7,7 @@ watches your Mac for what stealers and worms do. Start with the [main README](..
 
 | Page | What it covers |
 |---|---|
-| [Set up](setup.md) | After install: Claude Code, gh, the doctor |
+| [Set up](setup.md) | Install, Claude Code, gh, the doctor |
 | [Sandbox](sandbox.md) | What agents can and can't do, the delete guard, secret files, prompt check |
 | [Secrets and gh](secrets-and-gh.md) | Tokens behind Touch ID, stand-ins, unlock windows |
 | [Logins](logins.md) | Test accounts and `keyling fill` |
@@ -19,7 +19,7 @@ watches your Mac for what stealers and worms do. Start with the [main README](..
 
 ## Security
 
-[SECURITY.md](../SECURITY.md) is the threat model. Details:
+[SECURITY.md](../SECURITY.md) is the threat model and says how to report a problem. Details:
 [sandbox profile](security/sandbox-profile.md), [secrets and proxy](security/secrets-and-proxy.md),
 [Watch checks](security/watch-checks.md), [update trust chain](security/updates.md).
 

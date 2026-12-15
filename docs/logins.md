@@ -25,7 +25,5 @@ agents.
 - **Firefox:** typed into a Firefox started by WebDriver, only when the page is on one of the
   login's servers and the focused field is the right kind. Needs the Accessibility permission.
 
-## Limits
-
 A fill keeps the password out of the agent's transcript. A program that goes looking can still
 read the simulator pasteboard until it is cleared, or a page's own field.

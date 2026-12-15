@@ -24,8 +24,8 @@ final class ProxyLogEntryTests: XCTestCase {
     }
 
     func testRefusalBeforeIdentifyHasProfileButNoID() {
-        let e = ProxyLogEntry.parse("2026-11-06T00:27:06Z  pid=0  -  -  -  403  no-session  profile=myapi  id=-")
-        XCTAssertEqual(e?.profile, "myapi")
+        let e = ProxyLogEntry.parse("2026-11-06T00:27:06Z  pid=0  -  -  -  403  no-session  profile=shopapi  id=-")
+        XCTAssertEqual(e?.profile, "shopapi")
         XCTAssertNil(e?.id)
         XCTAssertEqual(e?.refused, true)
     }

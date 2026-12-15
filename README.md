@@ -2,73 +2,68 @@
   <img src="docs/assets/banner.svg" alt="Keyling: agent guardrails, a secrets vault and a stealer watch for your Mac" width="100%">
 </p>
 
-Keyling is a macOS menu bar app and a `keyling` command. It does three jobs at once:
+Keyling is a macOS menu bar app and a `keyling` command. It lets AI coding agents like Claude Code
+work on your Mac without handing them your files, keys and tokens.
 
-1. **Guardrails for AI coding agents.** Every shell command Claude Code runs is sandboxed. Nothing
-   in your home folder is deleted without your OK, secret files can't be read, prompts with a key
-   in them are stopped, and agents can't change their own settings.
-2. **A vault for your secrets.** API tokens and test passwords stay behind Touch ID. Programs get
-   a stand-in; Keyling adds the real token to each request it allows. Agents log in to apps
-   without ever seeing the password.
-3. **A watch for stealers and worms.** Fake password prompts, keychain grabs, cookie theft, new
-   autostart entries, hooks planted in your dev tools, keys left in plain text and suspicious
-   installers raise an alert.
-
-## What you get day to day
-
-- **Agents keep working.** Builds, tests, git and gh work as usual; only risky actions wait for
-  you. [Sandbox](docs/sandbox.md)
-- **One Touch ID unlocks gh for a while.** Merges and releases ask again.
-  [Secrets and gh](docs/secrets-and-gh.md)
-- **Agents log in to test apps** in the iOS Simulator, on Android and in Firefox with
-  `keyling fill`. [Logins](docs/logins.md)
-- **A red menu bar icon** when something on your Mac acts like a stealer. [Watch](docs/watch.md)
-- **A Discord message** when an agent waits on you while you're away. [Alerts](docs/alerts.md)
-- **Extras:** a disk space page that cleans build folders, caches and old simulators.
-  [Disk space](docs/tools.md)
+An agent runs shell commands with your rights. A bad prompt or a poisoned package can make it
+delete a folder, read your SSH key or misuse your GitHub token. Keyling lets builds, tests, git
+and gh run as usual, and stops or asks you about the risky parts.
 
 <p align="center">
-  <img src="docs/assets/how-simple.svg" alt="An AI agent or malware on the left, Keyling in the middle, your Mac on the right. Logging into a test app and using GitHub pass; deleting a folder asks you first; reading your SSH key is blocked; a fake password prompt raises a warning." width="100%">
+  <img src="docs/assets/how-simple.svg" alt="Your AI agent holds only a stand-in. Keyling checks each request: gh pr view gets the real token added, gh pr merge needs Touch ID, gh repo delete is refused. Real tokens stay sealed by the Secure Enclave." width="100%">
 </p>
 
-## Is it safe?
+## Features
 
-Keyling runs as you and can't stop code running as you from using what you have unlocked. It
-makes taking your secrets hard and makes misuse visible. What it stops and what it doesn't:
-[SECURITY.md](SECURITY.md).
+- **Sandbox and delete guard.** Agent shell commands run in a macOS sandbox. Nothing in your home
+  folder is deleted without your OK, secret files can't be read, and agents can't change their own
+  settings. [Sandbox](docs/sandbox.md)
+- **Secrets behind Touch ID.** Programs like gh get a stand-in token. Keyling's proxy adds the
+  real token to each request the policy allows. [Secrets and gh](docs/secrets-and-gh.md)
+- **Test logins.** Agents log in to apps in the iOS Simulator, on Android and in Firefox without
+  seeing the password. [Logins](docs/logins.md)
+- **Watch.** The menu bar icon turns red when something on your Mac acts like an infostealer or a
+  worm. [Watch](docs/watch.md)
+- **Alerts.** A Discord message when an agent waits on you while you are away.
+  [Alerts](docs/alerts.md)
+
+<p align="center">
+  <img src="docs/assets/screens/home.png" alt="Keyling's main window: two secrets are open and lock on their own, Watch is quiet" width="56%">
+  <img src="docs/assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a folder that holds unsaved work" width="40%">
+</p>
 
 ## Install
 
-You need macOS 26, Xcode and an Apple Development signing identity. Keyling signs itself with it,
-so keychain grants survive updates. Set `KEYLING_SIGN_IDENTITY` to the identity's SHA-1
-(`security find-identity -v -p codesigning`) in `~/.zshrc`: the in-app updater builds in a login
-shell, so a variable exported in one terminal only is not enough. If the key lives in a keychain
-of its own, set `KEYLING_SIGN_KEYCHAIN` to it (default `~/Library/Keychains/signing.keychain-db`)
-and Keyling locks it again after signing.
+You need macOS 26, Xcode and an Apple Development signing identity. Keyling signs itself with it.
 
-1. Double-click `Install Keyling.command`, or run `./build.sh install`. It installs the app in
-   `~/Applications` and links `keyling` into `~/.local/bin`. When macOS asks to use the key,
-   choose **Always Allow**.
-2. Connect it to Claude Code and gh: [Set up](docs/setup.md).
-3. Run `keyling doctor`. It checks the setup and never asks for Touch ID.
+```sh
+export KEYLING_SIGN_IDENTITY=<SHA-1 of the identity>   # put this in ~/.zshrc too
+./build.sh install                                     # or double-click "Install Keyling.command"
+keyling doctor
+```
 
-Updates then come from the app, from signed releases only: [Updates](docs/updates-and-releases.md).
+Then connect it to Claude Code and gh: [Set up](docs/setup.md). Later updates come from the app,
+from signed releases only: [Updates](docs/updates-and-releases.md).
+
+## Docs
+
+- [All docs](docs/README.md)
+- [SECURITY.md](SECURITY.md): what Keyling protects against, what it does not, and how to report
+  a problem
+- [Add-ons](docs/add-ons.md): your own API rules and tools, without changing Keyling's code
 
 <details>
 <summary>How it fits together</summary>
 
 <p align="center">
-  <img src="docs/assets/how-technical.svg" alt="Claude Code runs every Bash call through keyling-shell under sandbox-exec, and hooks guard deletes and prompts. Inside the sandbox, CLIs hold only a stand-in and the keyling CLI talks to the Keyling agent over agent.sock. The agent unlocks secrets from the Keychain with Touch ID and its proxy adds the real token on the way to GitHub, PostHog and Discord. keyling fill types logins into the Simulator, Android and Firefox." width="100%">
+  <img src="docs/assets/how-technical.svg" alt="Claude Code runs every Bash call in keyling-shell under sandbox-exec. keyling exec starts the pinned gh with a stand-in. The local proxy checks the caller, applies the API policy (allow, Touch ID or deny), unseals the token and sends the request with the real token. Beside it, Watch warns about stealer behaviour and the updater installs only signed releases." width="100%">
 </p>
 
 </details>
 
-All docs: [docs/](docs/README.md). To add rules for your own company's APIs or tools without
-forking: [Add-ons](docs/add-ons.md).
-
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE)
 
 <p align="center">
   <img src="docs/assets/footer.svg" alt="" width="100%">

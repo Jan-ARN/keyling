@@ -139,15 +139,15 @@ final class SecretListTests: XCTestCase {
         p.valueNames = ["agentDone", "prOpened"]
         let line = SecretCLI.listLine(.init(id: "discord", policy: p, unlocked: false))
         XCTAssertEqual(line, "discord  discord → discord.com  2 webhooks: agentDone, prOpened  program /opt/node  tier C, no prompt")
-        var i = SecretPolicy(id: "myapi-dev", requestedPath: "/x/myapi-real", binary: "/x/myapi-real", binarySHA256: "", envVar: "MYAPI_KEY", windowSeconds: 28800)
+        var i = SecretPolicy(id: "shopapi-dev", requestedPath: "/x/shopapi-real", binary: "/x/shopapi-real", binarySHA256: "", envVar: "SHOP_API_KEY", windowSeconds: 28800)
         i.mode = "proxy"
-        i.profile = "myapi"
+        i.profile = "shopapi"
         i.tier = "B"
         i.upstream = "api.example.dev"
         i.environment = "dev"
         i.port = 41234
-        XCTAssertEqual(SecretCLI.listLine(.init(id: "myapi-dev", policy: i, unlocked: false)),
-                       "myapi-dev  myapi → api.example.dev  dev  127.0.0.1:41234  program /x/myapi-real  tier B, 8 h")
+        XCTAssertEqual(SecretCLI.listLine(.init(id: "shopapi-dev", policy: i, unlocked: false)),
+                       "shopapi-dev  shopapi → api.example.dev  dev  127.0.0.1:41234  program /x/shopapi-real  tier B, 8 h")
         var gh = SecretPolicy(id: "gh", requestedPath: "/opt/homebrew/bin/gh", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900)
         gh.mode = "proxy"
         gh.profile = "github"

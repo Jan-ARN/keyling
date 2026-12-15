@@ -1,6 +1,6 @@
 # Add-ons
 
-Keyling ships with general rules: gh, PostHog, Discord, Disk space. A company's own APIs, release
+Keyling ships with general rules: gh, PostHog, Discord, Disk space. Your own private APIs, release
 tools and Watch exceptions belong in an add-on that you keep in a private repo and build on top of
 Keyling. The public code doesn't change.
 

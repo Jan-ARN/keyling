@@ -1,7 +1,20 @@
 # Set up
 
-After install, connect Keyling to the tools it guards. `keyling doctor` tells you which steps are
-still missing. `~/.local/bin` must be on your `PATH`.
+`keyling doctor` tells you which of these steps are still missing. It never asks for Touch ID.
+
+## Install
+
+You need macOS 26, Xcode and an Apple Development signing identity. Keyling signs itself with it,
+so keychain grants survive updates.
+
+1. Find the identity's SHA-1 with `security find-identity -v -p codesigning`. Set
+   `KEYLING_SIGN_IDENTITY` to it in `~/.zshrc`. The in-app updater builds in a login shell, so a
+   variable exported in one terminal is not enough.
+2. If the key lives in a keychain of its own, set `KEYLING_SIGN_KEYCHAIN` to it (default
+   `~/Library/Keychains/signing.keychain-db`). Keyling locks it again after signing.
+3. Double-click `Install Keyling.command`, or run `./build.sh install`. It installs the app in
+   `~/Applications` and links `keyling` into `~/.local/bin`, which must be on your `PATH`. When
+   macOS asks to use the key, choose **Always Allow**.
 
 ## Claude Code
 
@@ -37,6 +50,8 @@ Once the sandbox runs, an agent can't change this file. Edit it yourself, outsid
 usual, and `delete-guard` still asks before every delete it can see (`rm`, `find -delete`,
 `git clean`, `reset --hard`, scripts that delete). It can't stop a delete hidden in a program it
 doesn't recognise; the sandbox can.
+
+To tell your agent what to do when Keyling blocks it, see [For agents](agents.md).
 
 ## gh
 

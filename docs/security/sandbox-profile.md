@@ -1,6 +1,7 @@
 # Sandbox profile
 
-What `keyling-shell` allows and refuses for every Bash call Claude Code makes.
+What `keyling-shell` allows and refuses for every Bash call Claude Code makes. The overview is in
+[Sandbox](../sandbox.md).
 
 ## Deletes
 
@@ -28,10 +29,16 @@ Hooks that exactly match a command in your Claude Code settings run outside the 
 
 ## Secret files
 
-Reading is refused for `~/.ssh` private keys (config, `known_hosts`, public keys and agent
-sockets stay readable), `~/.aws`, `~/.config/gh`, `~/.netrc`, git credentials, Docker and kube
-configs, GnuPG private keys, and `.env` / `.env.*` in the code folders (`~/workspace` by default; except `.example`,
-`.sample`, `.template`). Matching ignores case. Existence checks still work, so tools fail loudly.
+Reading is refused for:
+
+- `~/.ssh` private keys (config, `known_hosts`, public keys and agent sockets stay readable)
+- `~/.aws`, `~/.config/gh`, `~/.netrc`, git credentials
+- `~/.docker/config.json`, `~/.kube/config`, GnuPG private keys
+- the 1Password CLI config, the atuin sync key and `~/.claude-mem` (its own hooks may still read it)
+- `.env` and `.env.*` in the code folders (`~/workspace` by default), except `.example`, `.sample`
+  and `.template`
+
+Matching ignores case. Existence checks still work, so tools fail loudly.
 
 Exceptions are added only in the app, with Touch ID, for good, 1 hour or 1 day. The code folders
 live in the support folder, which the sandbox can't write; removing one needs Touch ID, and a
@@ -40,6 +47,8 @@ missing or broken list falls back to `~/workspace`.
 ## Limits
 
 - Overwriting a file is not a delete.
+- Claude Code's own Read, Grep and Glob tools run outside the sandbox. Close them with
+  `permissions.deny` rules in Claude Code's settings.
 - MCP servers from `~/.claude.json` or an installed plugin run outside the sandbox: Firefox and
   the simulators cannot start inside one. A repo's `.mcp.json` servers stay inside.
 - `xcrun simctl spawn` runs outside the sandbox.
@@ -47,3 +56,5 @@ missing or broken list falls back to `~/workspace`.
   access list allows it.
 - Secrets committed to git are readable through the object store.
 - Inside the sandbox nothing can start its own sandbox: `swift build` needs `--disable-sandbox`.
+
+More limits that apply to all of Keyling: [SECURITY.md](../../SECURITY.md#what-keyling-does-not-stop).

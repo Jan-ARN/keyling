@@ -10,6 +10,10 @@ Keyling looks for a new release on launch and every 6 hours. When one is out, th
 for Touch ID, installs the release and restarts Keyling. Menu bar > **Check for Updates…** checks
 right away. `keyling version` shows what is installed.
 
+<p align="center">
+  <img src="assets/screens/update.png" alt="The update window: Keyling v1.3.0 is available, with what's new and an Update and Restart button" width="540">
+</p>
+
 Only the app can start an update. An agent cannot, from the CLI or any other way.
 
 Keyling lists releases over SSH (`git@github.com:`), so checking for updates needs an SSH key
@@ -22,14 +26,11 @@ that GitHub accepts.
   is never offered.
 - **The download matches.** A ready-made build must match its checksum and carry the maintainer's
   signature, and the app inside must be built from exactly the signed release.
-- **It is signed on your Mac.** Keyling code-signs the new app with the identity `build.sh`
-  signs with before it swaps it in, so keychain access and permissions carry over.
+- **It is signed on your Mac.** Keyling code-signs the new app with your own signing identity
+  before it swaps it in, so keychain access and permissions carry over.
 
-## If a check fails
-
-Nothing changes: your current Keyling keeps running. The window says what failed and offers
-**Build on This Mac**, which builds the signed release from source after another Touch ID. If
-the download cannot be reached (no network, or your gh token cannot see the repository), you get
-the same choice.
+If a check fails, nothing changes and your current Keyling keeps running. The window says what
+failed and offers **Build on This Mac**, which builds the signed release from source after another
+Touch ID. You get the same choice when the download can't be reached.
 
 How each step works and what risk remains: [update trust chain](security/updates.md).

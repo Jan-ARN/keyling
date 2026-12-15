@@ -7,8 +7,16 @@ only ever hold a random stand-in.
 
 You run `gh pr view` as usual. The first time, Touch ID asks
 `use GitHub for 15 min · asked by Claude Code · gh pr view`. After that, gh works until the window
-closes (15 idle minutes, 8 hours at most, or when the screen locks). Merging, approving, workflow
-dispatch and releases ask again each time.
+closes: after 15 idle minutes, after 8 hours at most, or when the screen locks. Merging,
+approving, workflow dispatch and releases ask again each time.
+
+<p align="center">
+  <img src="assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked with 13:15 left, its unlock window, and a warning that the token expires in 5 days" width="100%">
+</p>
+
+PostHog keys and Discord webhooks use the same proxy. Some secrets use a longer window (one Touch
+ID per 8 h) or none at all; they are still sealed and never shown to the program. Windows,
+prompts and their limits: [SECURITY.md](../SECURITY.md#unlock-window-and-prompts).
 
 ## What happens behind it
 
@@ -20,14 +28,10 @@ which:
 3. asks for Touch ID if the secret is locked,
 4. sends the request on with the real token.
 
-The stand-in copied out of gh's environment is useless anywhere else. For gh, reads and everyday writes
-pass, and dangerous calls (repo settings, deploy keys, pushing code, public repos) are always
-refused. The full list: [GitHub policy](security/secrets-and-proxy.md#github-policy).
-
-## Other tokens
-
-PostHog keys and Discord webhooks use the same proxy. Some secrets use a longer window (one Touch
-ID per 8 h) or none at all (still sealed, still never shown to the program).
+A stand-in copied out of gh's environment is useless anywhere else. For gh, reads and everyday
+writes pass, and dangerous calls (repo settings, deploy keys, pushing code, public repos) are
+always refused. How each step works, and the full gh policy:
+[secrets and proxy](security/secrets-and-proxy.md).
 
 ## Commands
 

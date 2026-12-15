@@ -1,6 +1,7 @@
 # Secrets and the proxy
 
-How a sealed token is used without the program ever holding it.
+How a sealed token is used without the program ever holding it. The overview is in
+[Secrets and gh](../secrets-and-gh.md).
 
 ## Sealing
 

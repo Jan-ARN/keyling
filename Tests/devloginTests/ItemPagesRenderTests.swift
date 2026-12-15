@@ -76,7 +76,7 @@ final class ItemPagesRenderTests: XCTestCase {
             ("login-invalid", Self.shell { AccountDetail(original: Self.accounts[0], editedTo: invalid) }),
             ("login-new", AnyView(ContentView(selection: nil, creating: true))),
             ("secret-unlocked", AnyView(ContentView(selection: "secret:gh"))),
-            ("secret-locked", AnyView(ContentView(selection: "secret:myapi"))),
+            ("secret-locked", AnyView(ContentView(selection: "secret:shopapi"))),
             ("secret-tier-b", AnyView(ContentView(selection: "secret:posthog"))),
             ("secret-long", AnyView(ContentView(selection: "secret:legacy-tool"))),
             ("palette", AnyView(ContentView(selection: nil, palette: true))),

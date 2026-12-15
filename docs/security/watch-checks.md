@@ -1,6 +1,7 @@
 # Watch checks
 
-How Watch spots stealer and worm behaviour, and where it is blind.
+How Watch spots stealer and worm behaviour, and where it is blind. The overview is in
+[Watch](../watch.md).
 
 ## Checks
 
