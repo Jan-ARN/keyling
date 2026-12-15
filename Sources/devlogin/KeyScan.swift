@@ -148,7 +148,7 @@ enum KeyScan {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: dir) }
         let excludeFile = dir.appendingPathComponent("exclude.txt").path
-        try excludePatterns.joined(separator: "\n").write(toFile: excludeFile, atomically: true, encoding: .utf8)
+        try (excludePatterns + WatchDecoys.keyScanExcludes).joined(separator: "\n").write(toFile: excludeFile, atomically: true, encoding: .utf8)
         var includeFile: String?
         if let include {
             includeFile = dir.appendingPathComponent("include.txt").path

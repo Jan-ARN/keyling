@@ -163,7 +163,8 @@ enum ShellSandbox {
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json",
-                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName]
+                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
+                                        WatchDecoys.fileName]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }

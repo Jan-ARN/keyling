@@ -185,7 +185,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let watch = WatchCenter.shared
         menu.addItem(disabled("Watch · \(watch.summary)"))
-        for detector in WatchDetector.allCases where !watch.snapshot.settings.isOn(detector) {
+        for detector in WatchDetector.allCases where detector != .decoys && !watch.snapshot.settings.isOn(detector) {
             menu.addItem(disabled("Watch: \(detector.title) is off"))
         }
         menu.addItem(action("Open Watch…", #selector(openWatch)))

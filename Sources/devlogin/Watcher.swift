@@ -10,6 +10,7 @@ struct WatchPaths {
     var allowlist: String { folder + "/watch-allowlist.json" }
     var settings: String { folder + "/watch-settings.json" }
     var unlockNotices: String { folder + "/" + UnlockNotice.fileName }
+    var decoys: String { folder + "/" + WatchDecoys.fileName }
 
     static var support: WatchPaths { WatchPaths(folder: Support.folder.path) }
 }
@@ -139,6 +140,11 @@ final class Watcher {
     private var forkWatch: WatchForkWatch?
     private var lastBurst = Date.distantPast
     private var burstPending = false
+    private var decoys: [WatchDecoys.Planted] {
+        get { processScanner.decoys }
+        set { processScanner.decoys = newValue }
+    }
+    private var decoysPlanted = Date.distantPast
 
     init(paths: WatchPaths, processes: WatchProcessSource = SystemProcessSource(), windows: WatchWindowSource = SystemWindowSource(),
          files: WatchFileSource = SystemFileSource(), runner: WatchCommandRunner = SystemCommandRunner(),
@@ -171,6 +177,7 @@ final class Watcher {
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
+            every(1, leeway: 0.2) { [weak self] in self?.checkDecoys() }
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
             every(300, leeway: 30) { [weak self] in
                 self?.checkAutostart(silent: false)
@@ -200,6 +207,7 @@ final class Watcher {
         baseline = WatchFiles.load(WatchBaseline.self, from: paths.baseline) ?? WatchBaseline()
         settings = WatchFiles.load(WatchSettings.self, from: paths.settings) ?? WatchSettings()
         settingsSignature = WatchStat.signature([paths.settings])
+        decoys = WatchFiles.load([WatchDecoys.Planted].self, from: paths.decoys) ?? []
         if let saved = WatchFiles.load([WatchRule].self, from: paths.allowlist) {
             rules = saved
         } else {
@@ -210,15 +218,17 @@ final class Watcher {
 
     // MARK: Scans
 
+    static let processDetectors: [WatchDetector] = [.keychain, .scanners, .cookies, .installs, .decoys]
+
     /// Process table and windows, every 2 s (and in short bursts after a watched script forks).
     func scanProcesses() {
-        let watchesProcesses = [WatchDetector.passwordPrompts, .keychain, .scanners, .cookies, .installs].contains(where: settings.isOn)
+        let watchesProcesses = ([.passwordPrompts] + Self.processDetectors).contains(where: settings.isOn)
         guard watchesProcesses else { return }
         defer { flushBanners() }
         // The scan also refreshes the table the window check uses.
         let findings = processScanner.scan(enabled: settings.isOn)
         let now = Date()
-        for d in [WatchDetector.keychain, .scanners, .cookies, .installs] where settings.isOn(d) { lastChecked[d] = now }
+        for d in Self.processDetectors where settings.isOn(d) { lastChecked[d] = now }
         record(findings)
         if settings.isOn(.passwordPrompts) {
             lastChecked[.passwordPrompts] = now
@@ -248,7 +258,7 @@ final class Watcher {
             burstPending = false
             lastBurst = Date()
             let before = processScanner.runnerPids
-            let findings = [WatchDetector.keychain, .scanners, .cookies, .installs].contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
+            let findings = Self.processDetectors.contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
             // A new shell (Claude Code's `zsh -c …`) is watched from now on; look once more right away,
             // since its own child may already be running.
             if !processScanner.runnerPids.subtracting(before).isEmpty {
@@ -280,12 +290,50 @@ final class Watcher {
                 for name in f.subject.arguments.dropFirst(2) { typedTrust[name.lowercased()] = now }
             }
             guard !WatchAllowlist.allows(rules, f.subject) else { continue }
+            let frozen = f.freeze.flatMap { kill($0.pid, SIGSTOP) == 0 ? $0 : nil }
             record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                              process: f.process, suggestedRule: f.suggested, critical: f.critical ? true : nil))
+                              process: f.process, suggestedRule: f.suggested, frozen: frozen, critical: f.critical ? true : nil))
         }
     }
 
     private var devHookSignature: [String] = []
+
+    /// Every second while decoys are on: a read moved a decoy's access time.
+    private func checkDecoys() {
+        guard settings.isOn(.decoys), !decoys.isEmpty else { return }
+        let installed = WatchDecoys.takenOver(decoys, home: home)
+        if !installed.isEmpty {
+            WatchDecoys.remove(installed, home: home)
+            decoys.removeAll(where: installed.contains)
+            WatchFiles.save(decoys, to: paths.decoys)
+        }
+        let tripped = WatchDecoys.tripped(decoys, home: home)
+        guard !tripped.isEmpty else { return }
+        defer { for d in tripped { WatchDecoys.arm(home + "/" + d.path) } }
+        guard Date().timeIntervalSince(decoysPlanted) > WatchDecoys.settleSeconds else { return }
+        if let finding = processScanner.decoyReader(tripped) {
+            record([finding])
+        } else {
+            let names = tripped.map { "~/" + $0.path }
+            record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
+                              title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
+                              detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could pause it. Check what ran just now.",
+                              file: home + "/" + tripped[0].path, critical: true))
+        }
+        flushBanners()
+        push()
+    }
+
+    private func setDecoys(on: Bool) {
+        if on {
+            decoys += WatchDecoys.plant(home: home)
+            decoysPlanted = Date()
+        } else {
+            WatchDecoys.remove(decoys, home: home)
+            decoys = []
+        }
+        WatchFiles.save(decoys, to: paths.decoys)
+    }
 
     private func pollStartupFiles() {
         let now = WatchStat.signature(WatchAutostart.rcFiles(home: home))
@@ -588,6 +636,8 @@ final class Watcher {
         case .unlockUse: return "A new program is using an unlocked secret. If you don't know it, lock it from the menu bar."
         case .plaintextKeys: return "A key was saved in plain text. Open Keyling to see where."
         case .installs: return "Something was installed. If it wasn't you, open Keyling."
+        case .decoys: return e.frozen == nil ? "A program read one of Keyling's decoy secrets. Open Keyling to see which."
+            : "Keyling paused a program that read a decoy secret. Open Keyling to stop or resume it."
         }
     }
 
@@ -654,7 +704,10 @@ final class Watcher {
 
     func setDetector(_ d: WatchDetector, on: Bool) {
         queue.async { [self] in
-            if on { settings.off.remove(d) } else { settings.off.insert(d) }
+            if d == .decoys {
+                settings.decoysOn = on ? true : nil
+                setDecoys(on: on)
+            } else if on { settings.off.remove(d) } else { settings.off.insert(d) }
             WatchFiles.save(settings, to: paths.settings)
             settingsSignature = WatchStat.signature([paths.settings])
             if on && d == .autostart { checkAutostart(silent: false) }
@@ -671,11 +724,12 @@ final class Watcher {
         }
     }
 
-    /// Kills the process only if it is still the same one (pid and start time), so a reused pid is safe.
-    func stop(_ process: WatchProcess, completion: @escaping (Bool) -> Void) {
+    /// Sends the signal (SIGKILL ends, SIGCONT resumes) only if the process is still the same one
+    /// (pid and start time), so a reused pid is safe.
+    func send(_ signal: Int32, to process: WatchProcess, completion: @escaping (Bool) -> Void) {
         queue.async { [self] in
             let alive = processes.list().first { $0.pid == process.pid && $0.started == process.started }
-            let ok = alive != nil && kill(process.pid, SIGKILL) == 0
+            let ok = alive != nil && kill(process.pid, signal) == 0
             DispatchQueue.main.async { completion(ok) }
         }
     }

@@ -348,7 +348,10 @@ final class FakeProcesses: WatchProcessSource {
     func path(_ pid: Int32) -> String? { procs.first { $0.entry.pid == pid }?.path }
     func arguments(_ pid: Int32) -> [String]? { procs.first { $0.entry.pid == pid }?.args }
     func cwd(_ pid: Int32) -> String? { procs.first { $0.entry.pid == pid }?.cwd }
-    func signer(_ pid: Int32) -> WatchSigner { .apple }
+    var signers: [Int32: WatchSigner] = [:]
+    func signer(_ pid: Int32) -> WatchSigner { signers[pid] ?? .apple }
+    var openFiles: [Int32: [String]] = [:]
+    func openFiles(_ pid: Int32) -> [String] { openFiles[pid] ?? [] }
     func isKeyling(_ pid: Int32, path: String) -> Bool { path.hasSuffix("/Keyling.app/Contents/MacOS/keyling") }
     func isClaudeCode(_ pid: Int32) -> Bool { claudePids.contains(pid) }
     var browserPids: Set<Int32> = []
