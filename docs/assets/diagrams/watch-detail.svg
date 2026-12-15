@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1312" viewBox="0 0 1200 1312" role="img" aria-label="Watch in detail. How often it looks: processes and windows every 2 seconds, shell startup files every 10 seconds, autostart and dev-tool hooks every 5 minutes, safety switches every 10 minutes, keys in plain text daily. The nine checks, with dev-tool hooks shown apart from autostart. Then what happens to a finding: the allowlist, the event log, a notification, the red menu bar icon and Ask Claude.">
+<style>.S{font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif}.M{font-family:ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#07080a"/></linearGradient><linearGradient id="hole" gradientUnits="userSpaceOnUse" x1="-62" y1="-100" x2="-18.6" y2="142"><stop offset="0" stop-color="#c5dcff"/><stop offset="0.45" stop-color="#3d8bff"/><stop offset="1" stop-color="#5fb0ff"/></linearGradient><linearGradient id="btn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d8bff"/><stop offset="1" stop-color="#2f6fe0"/></linearGradient><radialGradient id="g0" gradientUnits="userSpaceOnUse" cx="600" cy="130" r="520"><stop offset="0" stop-color="#ff5c84" stop-opacity="0.18"/><stop offset="0.55" stop-color="#ff5c84" stop-opacity="0.045"/><stop offset="1" stop-color="#ff5c84" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1200" height="1312" rx="24"/></clipPath></defs>
+<g clip-path="url(#card)"><rect width="1200" height="1312" fill="url(#bg)"/><rect width="1200" height="1312" fill="url(#g0)"/>
+<text x="48" y="62" class="M" font-size="15" font-weight="600" fill="#6eaaff" letter-spacing="2.6">WATCH · IN DETAIL</text>
+<text x="48" y="102" class="S" font-size="31" font-weight="700" fill="#eceef1" letter-spacing="-0.4">How Watch looks, and what happens to a finding</text>
+<rect x="40" y="160" width="1120" height="186" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="64" y="184" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="75" y="196" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">HOW OFTEN</text>
+<path d="M150 232L1050 232" fill="none" stroke="#3d8bff" stroke-width="2" stroke-opacity="0.35" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="150" cy="232" r="7" fill="#121418" stroke="#5fb0ff" stroke-width="2.4"/>
+<text x="150" y="268" class="M" font-size="18" font-weight="700" fill="#6eaaff" text-anchor="middle">2 s</text>
+<text x="150" y="292" class="S" font-size="15" font-weight="400" fill="#eceef1" text-anchor="middle">processes, windows,</text>
+<text x="150" y="312" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">unlocks in use</text>
+<circle cx="375" cy="232" r="7" fill="#121418" stroke="#5fb0ff" stroke-width="2.4"/>
+<text x="375" y="268" class="M" font-size="18" font-weight="700" fill="#6eaaff" text-anchor="middle">10 s</text>
+<text x="375" y="292" class="S" font-size="15" font-weight="400" fill="#eceef1" text-anchor="middle">shell startup</text>
+<text x="375" y="312" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">files</text>
+<circle cx="600" cy="232" r="7" fill="#121418" stroke="#5fb0ff" stroke-width="2.4"/>
+<text x="600" y="268" class="M" font-size="18" font-weight="700" fill="#6eaaff" text-anchor="middle">5 min</text>
+<text x="600" y="292" class="S" font-size="15" font-weight="400" fill="#eceef1" text-anchor="middle">autostart, crontab,</text>
+<text x="600" y="312" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">dev-tool hooks</text>
+<circle cx="825" cy="232" r="7" fill="#121418" stroke="#5fb0ff" stroke-width="2.4"/>
+<text x="825" y="268" class="M" font-size="18" font-weight="700" fill="#6eaaff" text-anchor="middle">10 min</text>
+<text x="825" y="292" class="S" font-size="15" font-weight="400" fill="#eceef1" text-anchor="middle">safety switches</text>
+<text x="825" y="312" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">(and at launch)</text>
+<circle cx="1050" cy="232" r="7" fill="#121418" stroke="#5fb0ff" stroke-width="2.4"/>
+<text x="1050" y="268" class="M" font-size="18" font-weight="700" fill="#6eaaff" text-anchor="middle">daily</text>
+<text x="1050" y="292" class="S" font-size="15" font-weight="400" fill="#eceef1" text-anchor="middle">keys in plain text</text>
+<text x="1050" y="312" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">(offline trufflehog)</text>
+<text x="1136" y="196" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">LaunchAgents: right away · extra scans when a watched script forks</text>
+<rect x="48" y="372" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="59" y="384" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">THE CHECKS</text>
+<text x="1152" y="384" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">each can be switched off</text>
+<rect x="40" y="400" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="418" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(66.4 426.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3Z"/><path d="M12 10v4.2M12 16.8v.1"/></g>
+<text x="116" y="434" class="S" font-size="17" font-weight="700" fill="#eceef1">Fake password windows</text>
+<text x="116" y="460" class="S" font-size="15" font-weight="400" fill="#9299a5">A password field in a window from a script runner, osascript</text>
+<text x="116" y="481" class="S" font-size="15" font-weight="400" fill="#9299a5">or code Apple didn't sign. Also dscl -authonly.</text>
+<rect x="610" y="400" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="628" y="418" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(636.4 426.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="3.6"/><path d="M11.6 12H20.5M17.5 12v3.2M20.5 12v2.4"/></g>
+<text x="686" y="434" class="S" font-size="17" font-weight="700" fill="#eceef1">Keychain grabbing</text>
+<text x="686" y="460" class="S" font-size="15" font-weight="400" fill="#9299a5">security dumping, exporting or unlocking, or reading a</text>
+<text x="686" y="481" class="S" font-size="15" font-weight="400" fill="#9299a5">browser's Safe Storage key. What you type is only logged.</text>
+<rect x="40" y="520" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="538" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(66.4 546.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.8 2.4 2.8 14.6 0 17M12 3.5c-2.8 2.4-2.8 14.6 0 17"/></g>
+<text x="116" y="554" class="S" font-size="17" font-weight="700" fill="#eceef1">Browser cookie theft</text>
+<text x="116" y="580" class="S" font-size="15" font-weight="400" fill="#9299a5">A program naming a browser's cookie or password files,</text>
+<text x="116" y="601" class="S" font-size="15" font-weight="400" fill="#9299a5">unless it is that browser (by signature).</text>
+<rect x="610" y="520" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="628" y="538" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(636.4 546.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M7.2 6.5a7.5 7.5 0 1 0 9.6 0"/></g>
+<text x="686" y="554" class="S" font-size="17" font-weight="700" fill="#eceef1">New autostart entries</text>
+<text x="686" y="580" class="S" font-size="15" font-weight="400" fill="#9299a5">LaunchAgents and LaunchDaemons, shell startup files and</text>
+<text x="686" y="601" class="S" font-size="15" font-weight="400" fill="#9299a5">the crontab.</text>
+<rect x="40" y="640" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="658" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(66.4 666.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5v10a4.5 4.5 0 0 0 9 0v-2"/><path d="M15.5 13l2.5-2.5 2.5 2.5"/></g>
+<text x="116" y="674" class="S" font-size="17" font-weight="700" fill="#eceef1">Autostart: dev-tool hooks</text>
+<text x="116" y="700" class="S" font-size="15" font-weight="400" fill="#9299a5">Claude Code hooks, plugins and MCP servers, editor tasks, git</text>
+<text x="116" y="721" class="S" font-size="15" font-weight="400" fill="#9299a5">and ssh config, in each repo too.</text>
+<rect x="610" y="640" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="628" y="658" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(636.4 666.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10.5M7.8 10.5 12 14.7l4.2-4.2M5 19.5h14"/></g>
+<text x="686" y="674" class="S" font-size="17" font-weight="700" fill="#eceef1">Installers and Homebrew</text>
+<text x="686" y="700" class="S" font-size="15" font-weight="400" fill="#9299a5">A download piped into a shell, new taps, and Homebrew tools</text>
+<text x="686" y="721" class="S" font-size="15" font-weight="400" fill="#9299a5">that stop pointing into the Cellar.</text>
+<rect x="40" y="760" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="778" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(66.4 786.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="3"/></g>
+<text x="116" y="794" class="S" font-size="17" font-weight="700" fill="#eceef1">Safety switches</text>
+<text x="116" y="820" class="S" font-size="15" font-weight="400" fill="#9299a5">SIP, Gatekeeper or FileVault off, or Developer Mode on.</text>
+<rect x="610" y="760" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="628" y="778" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(636.4 786.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></g>
+<text x="686" y="794" class="S" font-size="17" font-weight="700" fill="#eceef1">Secret scanners</text>
+<text x="686" y="820" class="S" font-size="15" font-weight="400" fill="#9299a5">trufflehog, gitleaks and friends, which worms fetch to</text>
+<text x="686" y="841" class="S" font-size="15" font-weight="400" fill="#9299a5">search your home folder for tokens.</text>
+<rect x="40" y="880" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="898" width="42" height="42" rx="11.8" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(66.4 906.4) scale(1.050)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="17" rx="2.4"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/></g>
+<text x="116" y="914" class="S" font-size="17" font-weight="700" fill="#eceef1">Keys saved in plain text</text>
+<text x="116" y="940" class="S" font-size="15" font-weight="400" fill="#9299a5">Claude Code chats, shell history, Downloads and .env files.</text>
+<text x="116" y="961" class="S" font-size="15" font-weight="400" fill="#9299a5">Shows where, never the key.</text>
+<rect x="610" y="880" width="550" height="108" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="628" y="898" width="42" height="42" rx="11.8" fill="#ff9f0a" fill-opacity="0.15"/><g transform="translate(636.4 906.4) scale(1.050)" fill="none" stroke="#ff9f0a" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></g>
+<text x="686" y="914" class="S" font-size="17" font-weight="700" fill="#eceef1">New apps using an unlock</text>
+<text x="686" y="940" class="S" font-size="15" font-weight="400" fill="#9299a5">A note when another program uses a secret you unlocked.</text>
+<rect x="48" y="1020" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="59" y="1032" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">A FINDING</text>
+<rect x="40" y="1050" width="204.8" height="180" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="56" y="1066" width="38" height="38" rx="10.6" fill="#4ade80" fill-opacity="0.15"/><g transform="translate(63.6 1073.6) scale(0.950)" fill="none" stroke="#4ade80" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M5 19.5c1-3.6 3.8-5.5 7-5.5s6 1.9 7 5.5"/></g>
+<text x="104" y="1091" class="S" font-size="17" font-weight="700" fill="#eceef1">Allowlist</text>
+<text x="56" y="1130" class="S" font-size="15" font-weight="400" fill="#9299a5">“That was me” rules:</text>
+<text x="56" y="1150" class="S" font-size="15" font-weight="400" fill="#9299a5">exact program,</text>
+<text x="56" y="1170" class="S" font-size="15" font-weight="400" fill="#9299a5">arguments, keychain</text>
+<text x="56" y="1190" class="S" font-size="15" font-weight="400" fill="#9299a5">item or file hash.</text>
+<path d="M247.8 1085L259.2 1085" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M265.8 1085L256.8 1089.3L256.8 1080.7Z" fill="#9299a5" fill-opacity="1"/>
+<rect x="268.8" y="1050" width="204.8" height="180" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="284.8" y="1066" width="38" height="38" rx="10.6" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(292.4 1073.6) scale(0.950)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="14" height="17" rx="2.4"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4.5"/></g>
+<text x="332.8" y="1091" class="S" font-size="17" font-weight="700" fill="#eceef1">Event log</text>
+<text x="284.8" y="1130" class="S" font-size="15" font-weight="400" fill="#9299a5">Last 500, file 0600.</text>
+<text x="284.8" y="1150" class="S" font-size="15" font-weight="400" fill="#9299a5">Repeats within 10 min</text>
+<text x="284.8" y="1170" class="S" font-size="15" font-weight="400" fill="#9299a5">count as one. Tokens</text>
+<text x="284.8" y="1190" class="S" font-size="15" font-weight="400" fill="#9299a5">redacted.</text>
+<path d="M476.6 1085L488 1085" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.6 1085L485.6 1089.3L485.6 1080.7Z" fill="#9299a5" fill-opacity="1"/>
+<rect x="497.6" y="1050" width="204.8" height="180" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="513.6" y="1066" width="38" height="38" rx="10.6" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(521.2 1073.6) scale(0.950)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20.5h4"/></g>
+<text x="561.6" y="1091" class="S" font-size="17" font-weight="700" fill="#eceef1">Notification</text>
+<text x="513.6" y="1130" class="S" font-size="15" font-weight="400" fill="#9299a5">Says only what kind of</text>
+<text x="513.6" y="1150" class="S" font-size="15" font-weight="400" fill="#9299a5">thing happened. Pause</text>
+<text x="513.6" y="1170" class="S" font-size="15" font-weight="400" fill="#9299a5">1 h or until tomorrow.</text>
+<path d="M705.4 1085L716.8 1085" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M723.4 1085L714.4 1089.3L714.4 1080.7Z" fill="#9299a5" fill-opacity="1"/>
+<rect x="726.4" y="1050" width="204.8" height="180" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="742.4" y="1066" width="38" height="38" rx="10.6" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(750 1073.6) scale(0.950)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19"/><circle cx="17.5" cy="7.3" r=".7"/></g>
+<text x="790.4" y="1091" class="S" font-size="17" font-weight="700" fill="#eceef1">Menu bar</text>
+<text x="742.4" y="1130" class="S" font-size="15" font-weight="400" fill="#9299a5">The icon turns red</text>
+<text x="742.4" y="1150" class="S" font-size="15" font-weight="400" fill="#9299a5">until you open the</text>
+<text x="742.4" y="1170" class="S" font-size="15" font-weight="400" fill="#9299a5">Watch page.</text>
+<path d="M934.2 1085L945.6 1085" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M952.2 1085L943.2 1089.3L943.2 1080.7Z" fill="#9299a5" fill-opacity="1"/>
+<rect x="955.2" y="1050" width="204.8" height="180" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="971.2" y="1066" width="38" height="38" rx="10.6" fill="#ff9f0a" fill-opacity="0.15"/><g transform="translate(978.8 1073.6) scale(0.950)" fill="none" stroke="#ff9f0a" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8Z"/></g>
+<text x="1019.2" y="1091" class="S" font-size="17" font-weight="700" fill="#eceef1">Ask Claude</text>
+<text x="971.2" y="1130" class="S" font-size="15" font-weight="400" fill="#9299a5">Findings you pick, keys</text>
+<text x="971.2" y="1150" class="S" font-size="15" font-weight="400" fill="#9299a5">blanked. No tools, MCP</text>
+<text x="971.2" y="1170" class="S" font-size="15" font-weight="400" fill="#9299a5">or hooks; 60 s.</text>
+<text x="48" y="1268" class="S" font-size="15" font-weight="400" fill="#9299a5">Serious alerts (fake prompts, keychain and cookie grabs, worm loaders) show even while banners are paused.</text>
+<text x="48" y="1292" class="S" font-size="15" font-weight="400" fill="#9299a5">Blind spots: it polls, so a command that lives milliseconds can slip; it sees arguments, not file opens.</text>
+</g><rect x="0.75" y="0.75" width="1198.5" height="1310.5" rx="23.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>
+</svg>

@@ -3,6 +3,10 @@
 How Watch spots stealer and worm behaviour, and where it is blind. The overview is in
 [Watch](../watch.md).
 
+<p align="center">
+  <img src="../assets/diagrams/watch-detail.svg" alt="Where Watch looks and what it does with a finding. Running programs and their arguments, polled every 2 s, feed the keychain, cookie, installer and secret scanner checks. On-screen windows, checked with the Accessibility API, feed the fake password check. FSEvents on LaunchAgents and LaunchDaemons, shell startup files every 10 s and the crontab every 5 min feed the autostart check. Dev-tool hooks, Homebrew and the safety switches (SIP, Gatekeeper, FileVault, Developer Mode) are checked too. A finding goes to the Watch page, turns the menu bar icon red and posts a notification. That was me keeps it quiet next time; Ask Claude gets a second opinion with no tools." width="100%">
+</p>
+
 ## Checks
 
 - **Fake password windows.** Every 2 s Keyling lists on-screen windows. If the owner is a script
@@ -23,8 +27,8 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.
-- **Optional:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
-  using an open unlock.
+- **Also:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
+  using an open unlock. Every check is on by default and can be switched off.
 
 ## Privacy
 

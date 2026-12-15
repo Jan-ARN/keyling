@@ -3,6 +3,10 @@
 How a sealed token is used without the program ever holding it. The overview is in
 [Secrets and gh](../secrets-and-gh.md).
 
+<p align="center">
+  <img src="../assets/diagrams/proxy-detail.svg" alt="keyling exec opens a session and starts the pinned program with a random stand-in. For each connection to the local proxy, over a Unix socket or 127.0.0.1, the Keyling agent checks the caller's pid from the kernel's audit token, a live session with exactly one exec, the running code's cdhash against the pinned one, and the stand-in. It then parses the request, applies the policy (allow, Touch ID or deny), checks the unlock window, unseals the token with the Secure Enclave and sends the request over TLS to the host named in the sealed record." width="100%">
+</p>
+
 ## Sealing
 
 Each secret is encrypted with a Secure Enclave key. The record's policy (pinned program, its

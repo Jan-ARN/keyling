@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1050" viewBox="0 0 1200 1050" role="img" aria-label="Test logins in detail. Each login is one item in your login keychain; listing reads only its metadata. A fill checks the login is allowed for agents and for that platform. iOS: xcrun simctl pbcopy, cleared after 120 seconds. Android: adb signed by Google, one ready device, not on the lock screen. Firefox: a Mozilla-signed Firefox started by WebDriver, only on the login's servers, typed by Keyling.app. What code running as you can still read.">
+<style>.S{font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif}.M{font-family:ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#07080a"/></linearGradient><linearGradient id="hole" gradientUnits="userSpaceOnUse" x1="-62" y1="-100" x2="-18.6" y2="142"><stop offset="0" stop-color="#c5dcff"/><stop offset="0.45" stop-color="#3d8bff"/><stop offset="1" stop-color="#5fb0ff"/></linearGradient><linearGradient id="btn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d8bff"/><stop offset="1" stop-color="#2f6fe0"/></linearGradient><radialGradient id="g0" gradientUnits="userSpaceOnUse" cx="600" cy="120" r="520"><stop offset="0" stop-color="#3d8bff" stop-opacity="0.2"/><stop offset="0.55" stop-color="#3d8bff" stop-opacity="0.050"/><stop offset="1" stop-color="#3d8bff" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1200" height="1050" rx="24"/></clipPath></defs>
+<g clip-path="url(#card)"><rect width="1200" height="1050" fill="url(#bg)"/><rect width="1200" height="1050" fill="url(#g0)"/>
+<text x="48" y="62" class="M" font-size="15" font-weight="600" fill="#6eaaff" letter-spacing="2.6">TEST LOGINS · IN DETAIL</text>
+<text x="48" y="102" class="S" font-size="31" font-weight="700" fill="#eceef1" letter-spacing="-0.4">Where a fill goes, and what each step checks</text>
+<rect x="40" y="160" width="550" height="200" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="64" y="182" width="40" height="40" rx="11.2" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(72 190) scale(1.000)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></g>
+<text x="118" y="208" class="S" font-size="19" font-weight="700" fill="#eceef1">Stored</text>
+<circle cx="67" cy="250.9" r="3.2" fill="#5d636d"/>
+<text x="80" y="256" class="S" font-size="15" font-weight="400" fill="#eceef1">One item per login in your login keychain.</text>
+<circle cx="67" cy="279.9" r="3.2" fill="#5d636d"/>
+<text x="80" y="285" class="S" font-size="15" font-weight="400" fill="#eceef1">Email, env, role and servers sit in an attribute, so keyling list</text>
+<text x="80" y="306" class="S" font-size="15" font-weight="400" fill="#eceef1">never reads the password.</text>
+<circle cx="67" cy="329.9" r="3.2" fill="#5d636d"/>
+<text x="80" y="335" class="S" font-size="15" font-weight="400" fill="#eceef1">Lookups are pinned to the login keychain.</text>
+<rect x="610" y="160" width="550" height="200" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="634" y="182" width="40" height="40" rx="11.2" fill="#4ade80" fill-opacity="0.15"/><g transform="translate(642 190) scale(1.000)" fill="none" stroke="#4ade80" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 19 5.8v5.7c0 4.4-3 7.7-7 9.5-4-1.8-7-5.1-7-9.5V5.8Z"/><path d="M9 12.2l2.2 2.2 4-4.2"/></g>
+<text x="688" y="208" class="S" font-size="19" font-weight="700" fill="#eceef1">Before any fill</text>
+<circle cx="637" cy="250.9" r="3.2" fill="#5d636d"/>
+<text x="650" y="256" class="S" font-size="15" font-weight="400" fill="#eceef1">Is “Agents can fill” on? It starts off for prod and --no-agent.</text>
+<circle cx="637" cy="280.9" r="3.2" fill="#5d636d"/>
+<text x="650" y="286" class="S" font-size="15" font-weight="400" fill="#eceef1">Is it for this platform: web, mobile or both?</text>
+<circle cx="637" cy="310.9" r="3.2" fill="#5d636d"/>
+<text x="650" y="316" class="S" font-size="15" font-weight="400" fill="#eceef1">secrets.log gets one line per fill, never the value.</text>
+<rect x="48" y="392" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="59" y="404" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">WHERE IT TYPES</text>
+<rect x="40" y="420" width="360" height="456" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="60" y="442" width="44" height="44" rx="12.3" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(68.8 450.8) scale(1.100)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6"/><path d="M10.8 18h2.4"/></g>
+<text x="118" y="466" class="S" font-size="19" font-weight="700" fill="#eceef1">iOS Simulator</text>
+<rect x="60" y="500" width="320" height="34" rx="10" fill="#0e1013" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="72" y="523" class="M" font-size="15" font-weight="500" fill="#6eaaff">/usr/bin/xcrun simctl pbcopy</text>
+<g transform="translate(58 560) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="574" class="S" font-size="15" font-weight="400" fill="#eceef1">Fixed tool path, PATH=/usr/bin:/bin, so</text>
+<text x="86" y="595" class="S" font-size="15" font-weight="400" fill="#eceef1">nothing can swap the tool</text>
+<g transform="translate(58 620) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="634" class="S" font-size="15" font-weight="400" fill="#eceef1">The value goes on stdin, never into argv</text>
+<g transform="translate(58 659) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="673" class="S" font-size="15" font-weight="400" fill="#eceef1">Only a simulator UDID or booted</text>
+<g transform="translate(58 698) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="712" class="S" font-size="15" font-weight="400" fill="#eceef1">A password is cleared after 120 s,</text>
+<text x="86" y="733" class="S" font-size="15" font-weight="400" fill="#eceef1">here and on the Mac pasteboard, if it</text>
+<text x="86" y="754" class="S" font-size="15" font-weight="400" fill="#eceef1">still holds it</text>
+<g transform="translate(58 779) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="793" class="S" font-size="15" font-weight="400" fill="#eceef1">An email gets no timer; keyling clear</text>
+<text x="86" y="814" class="S" font-size="15" font-weight="400" fill="#eceef1">wipes now</text>
+<rect x="420" y="420" width="360" height="456" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="440" y="442" width="44" height="44" rx="12.3" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(448.8 450.8) scale(1.100)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17.5a7.5 7.5 0 0 1 15 0Z"/><path d="M8 10.5 6.3 7.8M16 10.5l1.7-2.7"/><circle cx="9.3" cy="14.3" r=".6"/><circle cx="14.7" cy="14.3" r=".6"/></g>
+<text x="498" y="466" class="S" font-size="19" font-weight="700" fill="#eceef1">Android</text>
+<rect x="440" y="500" width="320" height="34" rx="10" fill="#0e1013" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="452" y="523" class="M" font-size="15" font-weight="500" fill="#6eaaff">adb shell, value on stdin</text>
+<g transform="translate(438 560) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="466" y="574" class="S" font-size="15" font-weight="400" fill="#eceef1">adb from the Android SDK or</text>
+<text x="466" y="595" class="S" font-size="15" font-weight="400" fill="#eceef1">/opt/homebrew, never from PATH</text>
+<g transform="translate(438 620) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="466" y="634" class="S" font-size="15" font-weight="400" fill="#eceef1">Signed by Google (team EQHXZ8M8AV),</text>
+<text x="466" y="655" class="S" font-size="15" font-weight="400" fill="#eceef1">checked on every run</text>
+<g transform="translate(438 680) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="466" y="694" class="S" font-size="15" font-weight="400" fill="#eceef1">Exactly one ready device, picked before</text>
+<text x="466" y="715" class="S" font-size="15" font-weight="400" fill="#eceef1">the keychain is read</text>
+<g transform="translate(438 740) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="466" y="754" class="S" font-size="15" font-weight="400" fill="#eceef1">Refused on the lock screen or</text>
+<text x="466" y="775" class="S" font-size="15" font-weight="400" fill="#eceef1">notification shade</text>
+<g transform="translate(438 800) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="466" y="814" class="S" font-size="15" font-weight="400" fill="#eceef1">ASCII only, typed by a script on stdin</text>
+<rect x="800" y="420" width="360" height="456" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="820" y="442" width="44" height="44" rx="12.3" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(828.8 450.8) scale(1.100)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.8 2.4 2.8 14.6 0 17M12 3.5c-2.8 2.4-2.8 14.6 0 17"/></g>
+<text x="878" y="466" class="S" font-size="19" font-weight="700" fill="#eceef1">Firefox</text>
+<rect x="820" y="500" width="320" height="34" rx="10" fill="#0e1013" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="832" y="523" class="M" font-size="15" font-weight="500" fill="#6eaaff">Keyling.app types it</text>
+<g transform="translate(818 560) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="846" y="574" class="S" font-size="15" font-weight="400" fill="#eceef1">Only a Firefox started by WebDriver,</text>
+<text x="846" y="595" class="S" font-size="15" font-weight="400" fill="#eceef1">signed by Mozilla (43AQ936H96)</text>
+<g transform="translate(818 620) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="846" y="634" class="S" font-size="15" font-weight="400" fill="#eceef1">Keyling.app reads the keychain and</text>
+<text x="846" y="655" class="S" font-size="15" font-weight="400" fill="#eceef1">types; Accessibility is Keyling's</text>
+<g transform="translate(818 680) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="846" y="694" class="S" font-size="15" font-weight="400" fill="#eceef1">The page must be on one of the login's</text>
+<text x="846" y="715" class="S" font-size="15" font-weight="400" fill="#eceef1">servers: https, or http on localhost</text>
+<g transform="translate(818 740) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="846" y="754" class="S" font-size="15" font-weight="400" fill="#eceef1">evilexample.com is not example.com</text>
+<g transform="translate(818 779) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="846" y="793" class="S" font-size="15" font-weight="400" fill="#eceef1">The focused field must be the right</text>
+<text x="846" y="814" class="S" font-size="15" font-weight="400" fill="#eceef1">kind; the page is checked again every</text>
+<text x="846" y="835" class="S" font-size="15" font-weight="400" fill="#eceef1">8 characters</text>
+<rect x="40" y="900" width="1120" height="116" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/><rect x="40" y="900" width="1120" height="116" rx="18" fill="#ff5c84" fill-opacity="0.08"/>
+<rect x="64" y="920" width="40" height="40" rx="11.2" fill="#ff5c84" fill-opacity="0.15"/><g transform="translate(72 928) scale(1.000)" fill="none" stroke="#ff5c84" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3Z"/><path d="M12 10v4.2M12 16.8v.1"/></g>
+<text x="118" y="946" class="S" font-size="19" font-weight="700" fill="#eceef1">Still readable by code that runs as you</text>
+<circle cx="67" cy="984.9" r="3.2" fill="#ff5c84"/>
+<text x="80" y="990" class="S" font-size="15" font-weight="400" fill="#eceef1">the simulator pasteboard, until cleared</text>
+<circle cx="447" cy="984.9" r="3.2" fill="#ff5c84"/>
+<text x="460" y="990" class="S" font-size="15" font-weight="400" fill="#eceef1">the adb server on this Mac</text>
+<circle cx="827" cy="984.9" r="3.2" fill="#ff5c84"/>
+<text x="840" y="990" class="S" font-size="15" font-weight="400" fill="#eceef1">the page's own field, once typed</text>
+</g><rect x="0.75" y="0.75" width="1198.5" height="1048.5" rx="23.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>
+</svg>

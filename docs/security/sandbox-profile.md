@@ -3,6 +3,10 @@
 What `keyling-shell` allows and refuses for every Bash call Claude Code makes. The overview is in
 [Sandbox](../sandbox.md).
 
+<p align="center">
+  <img src="../assets/diagrams/sandbox-detail.svg" alt="Claude Code runs each Bash call through keyling-shell under sandbox-exec, and every child inherits the sandbox. Before the call, the delete-guard hook previews its deletes and asks you. On approval with Touch ID it writes a one-time pass, valid 2 minutes, for exactly that command and those paths. With a valid pass the call may delete those paths; without one it runs in the strict profile. The strict profile refuses deletes in the home folder, /Applications and /Volumes outside rebuildable folders and temp files, reads of secret files, writes to agent settings, hooks, shell startup files and Keyling, and ways out such as osascript, launchctl and sudo." width="100%">
+</p>
+
 ## Deletes
 
 - In the home folder, `/Applications` and `/Volumes` nothing may be unlinked or renamed, by any

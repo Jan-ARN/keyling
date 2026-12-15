@@ -9,7 +9,7 @@ your keys, or loosen its own rules. Every Bash command Claude Code runs goes thr
 `Operation not permitted` in a Bash call comes from the sandbox.
 
 <p align="center">
-  <img src="assets/how-sandbox.svg" alt="What the sandbox does: builds, tests, git and gh run as usual; deletes in your home folder and git discards ask you first; reading keys, changing agent settings and running osascript, launchctl or sudo are refused." width="100%">
+  <img src="assets/diagrams/sandbox-simple.svg" alt="What the sandbox does with Claude Code's Bash calls: builds, tests, git and gh run as usual. Deletes in your home folder and git discards ask you first. Reading keys and .env files, changing agent settings and hooks, and running osascript, launchctl or sudo are refused." width="100%">
 </p>
 
 ## Deletes ask you first
@@ -44,7 +44,8 @@ in Settings > Secret files, with Touch ID.
 ## Agents can't loosen the rules
 
 Claude Code's settings and hooks, Keyling itself, shell startup files, `~/.gitconfig`,
-LaunchAgents and `~/.ssh` are write-protected. `osascript`, `open`, `launchctl`, `crontab`,
+LaunchAgents and `~/.ssh` are write-protected in Bash. When Claude Code's Write or Edit tools
+try to change one of these files, the delete guard asks you first. `osascript`, `open`, `launchctl`, `crontab`,
 `sudo` and `tmux` are refused.
 
 ## Prompt check

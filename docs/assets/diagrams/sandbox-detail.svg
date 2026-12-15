@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1310" viewBox="0 0 1200 1310" role="img" aria-label="The sandbox profile in detail: which secret files cannot be read, what cannot be written, which programs cannot run and what cannot be deleted. Then the delete guard: a hook previews the delete, a popup asks you, Touch ID writes a one-time pass for exactly that command and those paths. Last, what runs outside the sandbox.">
+<style>.S{font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif}.M{font-family:ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#07080a"/></linearGradient><linearGradient id="hole" gradientUnits="userSpaceOnUse" x1="-62" y1="-100" x2="-18.6" y2="142"><stop offset="0" stop-color="#c5dcff"/><stop offset="0.45" stop-color="#3d8bff"/><stop offset="1" stop-color="#5fb0ff"/></linearGradient><linearGradient id="btn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d8bff"/><stop offset="1" stop-color="#2f6fe0"/></linearGradient><radialGradient id="g0" gradientUnits="userSpaceOnUse" cx="600" cy="140" r="520"><stop offset="0" stop-color="#3d8bff" stop-opacity="0.2"/><stop offset="0.55" stop-color="#3d8bff" stop-opacity="0.050"/><stop offset="1" stop-color="#3d8bff" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1200" height="1310" rx="24"/></clipPath></defs>
+<g clip-path="url(#card)"><rect width="1200" height="1310" fill="url(#bg)"/><rect width="1200" height="1310" fill="url(#g0)"/>
+<text x="48" y="62" class="M" font-size="15" font-weight="600" fill="#6eaaff" letter-spacing="2.6">SHELL SANDBOX · IN DETAIL</text>
+<text x="48" y="102" class="S" font-size="31" font-weight="700" fill="#eceef1" letter-spacing="-0.4">What the profile refuses, and how an approved delete gets through</text>
+<rect x="40" y="160" width="550" height="300" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="64" y="184" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="75" y="196" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T READ · SECRET FILES</text>
+<text x="64" y="236" class="S" font-size="15" font-weight="500" fill="#eceef1">SSH private keys</text>
+<text x="566" y="236" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">~/.ssh (config, known_hosts, .pub stay)</text>
+<path d="M64 247H566" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="64" y="270" class="S" font-size="15" font-weight="500" fill="#eceef1">Cloud and CLI logins</text>
+<text x="566" y="270" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">~/.aws, ~/.config/gh, ~/.netrc</text>
+<path d="M64 281H566" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="64" y="304" class="S" font-size="15" font-weight="500" fill="#eceef1">Docker, Kubernetes</text>
+<text x="566" y="304" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">~/.docker/config.json, ~/.kube/config</text>
+<path d="M64 315H566" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="64" y="338" class="S" font-size="15" font-weight="500" fill="#eceef1">More keys</text>
+<text x="566" y="338" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">GnuPG, 1Password CLI, atuin, claude-mem</text>
+<path d="M64 349H566" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="64" y="372" class="S" font-size="15" font-weight="500" fill="#eceef1">.env files</text>
+<text x="566" y="372" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">in code folders, not .example, .sample</text>
+<text x="64" y="418" class="S" font-size="15" font-weight="400" fill="#9299a5">Code folders: ~/workspace by default. Exceptions only in the app,</text>
+<text x="64" y="438" class="S" font-size="15" font-weight="400" fill="#9299a5">with Touch ID: for good, 1 h or 1 day.</text>
+<rect x="610" y="160" width="550" height="300" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="634" y="184" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="645" y="196" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T WRITE · NO WAY OUT</text>
+<text x="634" y="236" class="S" font-size="15" font-weight="500" fill="#eceef1">Claude Code</text>
+<text x="1136" y="236" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">settings, hooks, ~/.claude.json</text>
+<path d="M634 247H1136" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="634" y="270" class="S" font-size="15" font-weight="500" fill="#eceef1">Keyling</text>
+<text x="1136" y="270" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">the app, the CLI, its support folder</text>
+<path d="M634 281H1136" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="634" y="304" class="S" font-size="15" font-weight="500" fill="#eceef1">Your shell</text>
+<text x="1136" y="304" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">startup files, ~/.gitconfig, ~/.ssh</text>
+<path d="M634 315H1136" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="634" y="338" class="S" font-size="15" font-weight="500" fill="#eceef1">Runs later</text>
+<text x="1136" y="338" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">LaunchAgents, git hooks</text>
+<path d="M634 349H1136" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="634" y="372" class="S" font-size="15" font-weight="500" fill="#eceef1">Your PATH</text>
+<text x="1136" y="372" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="end">the bin folders on it</text>
+<text x="634" y="418" class="S" font-size="15" font-weight="400" fill="#9299a5">Overwriting a file is not a delete; repo files stay writable.</text>
+<rect x="40" y="480" width="550" height="262" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="64" y="504" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="75" y="516" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T RUN</text>
+<rect x="64" y="536" width="104.4" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="116.2" y="556.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">osascript</text>
+<rect x="176.4" y="536" width="58.6" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="205.7" y="556.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">open</text>
+<rect x="243" y="536" width="131.8" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="308.9" y="556.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">Apple events</text>
+<rect x="382.8" y="536" width="104.4" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="434.9" y="556.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">launchctl</text>
+<rect x="64" y="574" width="86" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="107" y="594.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">crontab</text>
+<rect x="158.1" y="574" width="40.3" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="178.2" y="594.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">at</text>
+<rect x="206.4" y="574" width="58.6" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="235.7" y="594.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">sudo</text>
+<rect x="273" y="574" width="76.9" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="311.4" y="594.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">screen</text>
+<rect x="357.9" y="574" width="58.6" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="387.2" y="594.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">tmux</text>
+<rect x="64" y="612" width="159.2" height="30" rx="15" fill="#ff5c84" fill-opacity="0.15"/>
+<text x="143.6" y="632.4" class="M" font-size="15" font-weight="600" fill="#ff5c84" text-anchor="middle">ssh to this Mac</text>
+<text x="64" y="702" class="S" font-size="15" font-weight="400" fill="#9299a5">Every child inherits the sandbox; nothing inside can start its own.</text>
+<rect x="610" y="480" width="550" height="262" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="634" y="504" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="645" y="516" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T DELETE · HOME, /APPLICATIONS, /VOLUMES</text>
+<text x="634" y="546" class="S" font-size="15" font-weight="400" fill="#eceef1">Nothing unlinked or renamed, by any program. Except:</text>
+<rect x="634" y="562" width="128.9" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="698.4" y="582.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">node_modules</text>
+<rect x="770.9" y="562" width="58.1" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="799.9" y="582.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">build</text>
+<rect x="837" y="562" width="119.3" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="896.6" y="582.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">DerivedData</text>
+<rect x="964.3" y="562" width="75" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="1001.8" y="582.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">caches</text>
+<rect x="634" y="598" width="103.2" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="685.6" y="618.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">temp files</text>
+<rect x="745.2" y="598" width="161" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="825.7" y="618.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">renamed lockfiles</text>
+<rect x="914.2" y="598" width="144.6" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="986.5" y="618.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">SQLite journals</text>
+<rect x="634" y="634" width="142.4" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
+<text x="705.2" y="654.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">git bookkeeping</text>
+<text x="634" y="688" class="S" font-size="15" font-weight="400" fill="#9299a5">Plain git checkout, pull, rebase or stash may unlink tracked files in</text>
+<text x="634" y="708" class="S" font-size="15" font-weight="400" fill="#9299a5">their repo; restore and reset --hard ask.</text>
+<rect x="48" y="778" width="3" height="14" rx="1.5" fill="#ff9f0a"/>
+<text x="59" y="790" class="M" font-size="14" font-weight="600" fill="#ff9f0a" letter-spacing="2.2">DELETE GUARD</text>
+<rect x="40" y="808" width="204.8" height="214" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="58" y="826" width="40" height="40" rx="11.2" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(66 834) scale(1.000)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.8 7l1 12.6h8.4l1-12.6"/></g>
+<text x="58" y="892" class="S" font-size="18" font-weight="700" fill="#eceef1">Agent runs rm</text>
+<text x="58" y="918" class="M" font-size="15" font-weight="500" fill="#eceef1">rm -r ~/old-app</text>
+<text x="58" y="942" class="S" font-size="15" font-weight="400" fill="#9299a5">Keyling's hook sees it</text>
+<text x="58" y="962" class="S" font-size="15" font-weight="400" fill="#9299a5">before it runs.</text>
+<path d="M247.8 903L259.2 903" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M265.8 903L256.8 907.3L256.8 898.7Z" fill="#ff9f0a" fill-opacity="1"/>
+<rect x="268.8" y="808" width="204.8" height="214" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="286.8" y="826" width="40" height="40" rx="11.2" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(294.8 834) scale(1.000)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></g>
+<text x="286.8" y="892" class="S" font-size="18" font-weight="700" fill="#eceef1">Preview</text>
+<text x="286.8" y="918" class="S" font-size="15" font-weight="400" fill="#9299a5">rm and friends become</text>
+<text x="286.8" y="938" class="S" font-size="15" font-weight="400" fill="#9299a5">stubs, in a sandbox,</text>
+<text x="286.8" y="958" class="S" font-size="15" font-weight="400" fill="#9299a5">for 15 s at most.</text>
+<path d="M476.6 903L488 903" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.6 903L485.6 907.3L485.6 898.7Z" fill="#ff9f0a" fill-opacity="1"/>
+<rect x="497.6" y="808" width="204.8" height="214" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="515.6" y="826" width="40" height="40" rx="11.2" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(523.6 834) scale(1.000)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19.5H3Z"/><path d="M12 10v4.2M12 16.8v.1"/></g>
+<text x="515.6" y="892" class="S" font-size="18" font-weight="700" fill="#eceef1">Popup</text>
+<text x="515.6" y="918" class="S" font-size="15" font-weight="400" fill="#9299a5">What goes, its size,</text>
+<text x="515.6" y="938" class="S" font-size="15" font-weight="400" fill="#9299a5">work only on this Mac.</text>
+<text x="515.6" y="958" class="S" font-size="15" font-weight="400" fill="#9299a5">No answer in 110 s</text>
+<text x="515.6" y="978" class="S" font-size="15" font-weight="400" fill="#9299a5">means no.</text>
+<path d="M705.4 903L716.8 903" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M723.4 903L714.4 907.3L714.4 898.7Z" fill="#ff9f0a" fill-opacity="1"/>
+<rect x="726.4" y="808" width="204.8" height="214" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/><rect x="726.4" y="808" width="204.8" height="214" rx="16" fill="#ff9f0a" fill-opacity="0.1"/>
+<rect x="744.4" y="826" width="40" height="40" rx="11.2" fill="#ff9f0a" fill-opacity="0.15"/><g transform="translate(752.4 834) scale(1.000)" fill="none" stroke="#ff9f0a" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<text x="744.4" y="892" class="S" font-size="18" font-weight="700" fill="#eceef1">Touch ID</text>
+<text x="744.4" y="918" class="S" font-size="15" font-weight="400" fill="#9299a5">You approve. Nothing</text>
+<text x="744.4" y="938" class="S" font-size="15" font-weight="400" fill="#9299a5">is deleted without it.</text>
+<path d="M934.2 903L945.6 903" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M952.2 903L943.2 907.3L943.2 898.7Z" fill="#ff9f0a" fill-opacity="1"/>
+<rect x="955.2" y="808" width="204.8" height="214" rx="16" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/><rect x="955.2" y="808" width="204.8" height="214" rx="16" fill="#4ade80" fill-opacity="0.1"/>
+<rect x="973.2" y="826" width="40" height="40" rx="11.2" fill="#4ade80" fill-opacity="0.15"/><g transform="translate(981.2 834) scale(1.000)" fill="none" stroke="#4ade80" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="3.6"/><path d="M11.6 12H20.5M17.5 12v3.2M20.5 12v2.4"/></g>
+<text x="973.2" y="892" class="S" font-size="18" font-weight="700" fill="#eceef1">One-time pass</text>
+<text x="973.2" y="918" class="S" font-size="15" font-weight="400" fill="#9299a5">That command, those</text>
+<text x="973.2" y="938" class="S" font-size="15" font-weight="400" fill="#9299a5">paths, for 120 s. Used</text>
+<text x="973.2" y="958" class="S" font-size="15" font-weight="400" fill="#9299a5">once.</text>
+<rect x="40" y="1038" width="1120" height="58" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<g transform="translate(60 1055) scale(1.000)" fill="none" stroke="#6eaaff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/></g>
+<text x="96" y="1073" class="S" font-size="15" font-weight="400" fill="#eceef1">keyling-shell takes the pass and opens only those paths. No pass or a bad one: the strict profile. A broken profile runs nothing.</text>
+<rect x="48" y="1126" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="59" y="1138" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">OUTSIDE THE SANDBOX</text>
+<rect x="40" y="1154" width="360" height="126" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="56" y="1170" width="36" height="36" rx="10.1" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/><g transform="translate(63.2 1177.2) scale(0.900)" fill="none" stroke="#9299a5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5v10a4.5 4.5 0 0 0 9 0v-2"/><path d="M15.5 13l2.5-2.5 2.5 2.5"/></g>
+<text x="104" y="1186" class="S" font-size="16" font-weight="700" fill="#eceef1">Your hooks</text>
+<text x="104" y="1210" class="S" font-size="15" font-weight="400" fill="#9299a5">Exact matches from your settings:</text>
+<text x="104" y="1230" class="S" font-size="15" font-weight="400" fill="#9299a5">zsh -f, a fixed PATH, no DYLD_* or</text>
+<text x="104" y="1250" class="S" font-size="15" font-weight="400" fill="#9299a5">NODE_OPTIONS.</text>
+<rect x="420" y="1154" width="360" height="126" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="436" y="1170" width="36" height="36" rx="10.1" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/><g transform="translate(443.2 1177.2) scale(0.900)" fill="none" stroke="#9299a5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="16" height="6.5" rx="1.8"/><rect x="4" y="13" width="16" height="6.5" rx="1.8"/><path d="M7.5 7.8h.1M7.5 16.2h.1"/></g>
+<text x="484" y="1186" class="S" font-size="16" font-weight="700" fill="#eceef1">MCP servers</text>
+<text x="484" y="1210" class="S" font-size="15" font-weight="400" fill="#9299a5">From ~/.claude.json or a plugin. A</text>
+<text x="484" y="1230" class="S" font-size="15" font-weight="400" fill="#9299a5">repo's .mcp.json servers stay inside.</text>
+<rect x="800" y="1154" width="360" height="126" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="816" y="1170" width="36" height="36" rx="10.1" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/><g transform="translate(823.2 1177.2) scale(0.900)" fill="none" stroke="#9299a5" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></g>
+<text x="864" y="1186" class="S" font-size="16" font-weight="700" fill="#eceef1">Read, Grep, Glob</text>
+<text x="864" y="1210" class="S" font-size="15" font-weight="400" fill="#9299a5">Claude Code's own tools. Close them</text>
+<text x="864" y="1230" class="S" font-size="15" font-weight="400" fill="#9299a5">with permissions.deny rules.</text>
+</g><rect x="0.75" y="0.75" width="1198.5" height="1308.5" rx="23.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>
+</svg>

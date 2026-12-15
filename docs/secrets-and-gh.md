@@ -3,12 +3,17 @@
 Your tokens stay in Keyling. The programs that use them, and any agent driving those programs,
 only ever hold a random stand-in.
 
+<p align="center">
+  <img src="assets/diagrams/proxy-simple.svg" alt="gh holds only a stand-in token. Keyling's proxy checks each request against the policy: gh pr view passes while gh is unlocked and gets the real token added, gh pr merge asks for Touch ID every time, gh repo delete is refused when Claude Code started it. The real token stays sealed by the Secure Enclave." width="100%">
+</p>
+
 ## How it feels
 
 You run `gh pr view` as usual. The first time, Touch ID asks
 `use GitHub for 15 min · asked by Claude Code · gh pr view`. After that, gh works until the window
 closes: after 15 idle minutes, after 8 hours at most, or when the screen locks. Merging,
-approving, workflow dispatch and releases ask again each time.
+approving and workflow dispatch ask again each time. Releases ask each time too when you run gh
+yourself; Claude Code may not touch them at all.
 
 <p align="center">
   <img src="assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked with 13:15 left, its unlock window, and a warning that the token expires in 5 days" width="100%">
@@ -28,9 +33,13 @@ which:
 3. asks for Touch ID if the secret is locked,
 4. sends the request on with the real token.
 
-A stand-in copied out of gh's environment is useless anywhere else. For gh, reads and everyday
-writes pass, and dangerous calls (repo settings, deploy keys, pushing code, public repos) are
-refused for agents. When you run gh yourself, they ask for Touch ID instead. How each step works, and the full gh policy:
+A stand-in copied out of gh's environment is useless anywhere else.
+
+For gh, reads and everyday writes pass. Dangerous calls (deleting a repo, repo settings, deploy
+and SSH keys, pushing code through the API, public repos) are refused when Claude Code started
+gh. When you run gh yourself, the same calls ask for Touch ID instead, and the prompt names what
+the call does, for example "delete the repository a/b". Calls whose effect the prompt can't name
+stay refused. How each step works, and the full gh policy:
 [secrets and proxy](security/secrets-and-proxy.md).
 
 ## Commands

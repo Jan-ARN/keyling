@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200" role="img" aria-label="One gh request in detail. Claude Code runs every Bash call in keyling-shell under sandbox-exec. keyling exec opens a session over agent.sock and starts the pinned gh with a stand-in. gh calls Keyling's local proxy, which checks the caller's pid, pinned cdhash and stand-in, applies the policy (allow, Touch ID or refuse), checks the unlock window, unseals the token with the Secure Enclave and sends the request upstream. A call Claude Code started is refused where your own call asks for Touch ID.">
+<style>.S{font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif}.M{font-family:ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#07080a"/></linearGradient><linearGradient id="hole" gradientUnits="userSpaceOnUse" x1="-62" y1="-100" x2="-18.6" y2="142"><stop offset="0" stop-color="#c5dcff"/><stop offset="0.45" stop-color="#3d8bff"/><stop offset="1" stop-color="#5fb0ff"/></linearGradient><linearGradient id="btn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d8bff"/><stop offset="1" stop-color="#2f6fe0"/></linearGradient><radialGradient id="g0" gradientUnits="userSpaceOnUse" cx="640" cy="560" r="420"><stop offset="0" stop-color="#3d8bff" stop-opacity="0.3"/><stop offset="0.55" stop-color="#3d8bff" stop-opacity="0.075"/><stop offset="1" stop-color="#3d8bff" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1200" height="1200" rx="24"/></clipPath></defs>
+<g clip-path="url(#card)"><rect width="1200" height="1200" fill="url(#bg)"/><rect width="1200" height="1200" fill="url(#g0)"/>
+<g stroke="#3d8bff" stroke-width="2.2" stroke-linecap="round" fill="none" opacity="0.3"><path d="M433 864L425 858M433 898L425 893M468 897L459 894M468 932L459 928M503 897L493 894M503 931L493 929M537 896L528 895M537 931L528 929M572 896L562 895M572 930L562 930M606 896L597 896M606 930L597 930M641 896L631 896M641 930L631 930M675 896L666 896M675 930L666 930M710 895L700 896M710 930L700 930M744 895L735 896M744 929L735 931M779 894L769 897M779 929L769 931M813 894L804 897M813 928L804 932M847 858L839 864M847 893L839 898" stroke-opacity="0.0"/><path d="M425 174L433 168M425 209L433 202M426 244L432 236M426 279L432 270M426 314L432 304M428 590L430 580M428 625L430 614M430 659L428 649M431 694L427 683M432 728L426 718M432 762L426 753M433 796L425 788M433 830L425 823M459 174L468 168M459 209L468 202M460 244L467 236M467 727L460 719M467 761L460 754M468 795L459 789M468 829L459 824M468 863L459 859M494 173L502 169M493 208L503 203M494 243L502 237M503 761L493 754M503 794L493 790M503 828L493 825M503 863L493 859M528 173L537 169M528 208L537 203M538 760L527 755M538 794L527 790M538 828L527 825M537 862L528 860M562 172L572 170M562 207L572 204M572 792L562 792M572 827L562 826M572 861L562 861M596 172L607 170M607 792L596 792M607 826L596 826M606 861L597 861M631 171L641 171M641 792L631 792M641 826L631 826M641 861L631 861M665 170L676 172M676 792L665 792M676 826L665 826M675 861L666 861M700 170L710 172M700 204L710 207M710 792L700 792M710 826L700 827M710 861L700 861M735 169L744 173M735 203L744 208M745 755L734 760M745 790L734 794M745 825L734 828M744 860L735 862M770 169L778 173M769 203L779 208M770 237L778 243M779 754L769 761M779 790L769 794M779 825L769 828M779 859L769 863M804 168L813 174M804 202L813 209M805 236L812 244M812 719L805 727M812 754L805 761M813 789L804 795M813 824L804 829M813 859L804 863M839 168L847 174M839 202L847 209M840 236L846 244M840 270L846 279M840 304L846 314M842 580L844 590M842 614L844 625M844 649L842 659M845 683L841 694M846 718L840 728M846 753L840 762M847 788L839 796M847 823L839 830" stroke-opacity="0.1"/><path d="M427 349L431 338M428 384L430 372M429 418L429 407M430 453L428 441M430 487L428 476M431 521L427 511M432 555L426 546M460 279L467 270M460 314L467 304M461 349L466 338M466 521L461 511M467 555L460 546M463 591L464 579M463 625L464 614M464 660L463 648M466 694L461 683M494 278L502 271M494 314L502 304M500 660L496 648M501 694L495 683M502 727L494 719M527 243L538 237M527 278L538 271M538 726L527 720M561 242L573 238M573 724L561 722M573 758L561 757M596 206L607 205M595 241L608 239M608 723L595 723M607 758L596 758M630 206L642 206M630 240L642 240M642 723L630 723M642 758L630 758M665 205L676 206M664 239L677 241M677 723L664 723M676 758L665 758M699 238L711 242M711 722L699 724M711 757L699 758M734 237L745 243M734 271L745 278M745 720L734 726M770 271L778 278M770 304L778 314M776 648L772 660M777 683L771 694M778 719L770 727M805 270L812 279M805 304L812 314M806 338L811 349M811 511L806 521M812 546L805 555M808 579L809 591M808 614L809 625M809 648L808 660M811 683L806 694M841 338L845 349M842 372L844 384M843 407L843 418M844 441L842 453M844 476L842 487M845 511L841 521M846 546L840 555" stroke-opacity="0.2"/><path d="M462 384L465 372M463 419L464 406M464 453L463 441M465 487L462 476M495 349L501 338M502 522L494 510M497 557L499 544M497 591L499 579M497 626L499 613M527 313L538 305M535 661L530 647M537 693L528 684M561 277L573 272M574 691L560 686M595 276L608 273M609 688L594 688M629 274L643 274M643 688L629 688M664 273L677 276M678 688L663 688M699 272L711 277M712 686L698 691M734 305L745 313M742 647L737 661M744 684L735 693M771 338L777 349M778 510L770 522M773 544L775 557M773 579L775 591M773 613L775 626M807 372L810 384M808 406L809 419M809 441L808 453M810 476L807 487" stroke-opacity="0.3"/><path d="M496 385L500 371M497 420L499 405M499 454L497 440M501 488L495 475M528 349L537 338M537 522L528 510M532 558L533 543M532 592L533 578M532 627L533 612M561 313L573 305M573 659L561 649M594 311L609 307M663 307L678 311M699 305L711 313M711 649L699 659M735 338L744 349M744 510L735 522M739 543L740 558M739 578L740 592M739 612L740 627M772 371L776 385M773 405L775 420M775 440L773 454M777 475L771 488" stroke-opacity="0.4"/><path d="M529 385L536 371M536 489L529 474M561 349L573 338M566 593L568 577M566 628L568 611M610 654L593 654M628 309L644 309M644 654L628 654M679 654L662 654M699 338L711 349M704 577L706 593M704 611L706 628M736 371L743 385M743 474L736 489" stroke-opacity="0.5"/><path d="M531 421L534 404M534 455L531 439M573 521L561 511M566 559L568 542M593 347L610 340M662 340L679 347M711 511L699 521M704 542L706 559M738 404L741 421M741 439L738 455" stroke-opacity="0.6"/><path d="M562 386L572 370M573 489L561 474M627 344L645 344M700 370L710 386M711 474L699 489" stroke-opacity="0.7"/><path d="M601 526L602 506M670 506L671 526" stroke-opacity="0.8"/></g>
+<text x="48" y="62" class="M" font-size="15" font-weight="600" fill="#6eaaff" letter-spacing="2.6">SECRETS PROXY · IN DETAIL</text>
+<text x="48" y="102" class="S" font-size="31" font-weight="700" fill="#eceef1" letter-spacing="-0.4">One gh request, from the agent to GitHub</text>
+<rect x="40" y="160" width="330" height="1000" rx="20" fill="#121418" fill-opacity="0.55" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<rect x="64" y="184" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="75" y="196" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">AGENT SIDE</text>
+<rect x="62" y="214" width="286" height="56" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<text x="205" y="249" class="S" font-size="19" font-weight="700" fill="#eceef1" text-anchor="middle">Claude Code</text>
+<path d="M205 270L205 310.3" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M205 318L200 307.5L210 307.5Z" fill="#9299a5" fill-opacity="1"/>
+<text x="219" y="300" class="S" font-size="15" font-weight="400" fill="#9299a5">every Bash call</text>
+<rect x="62" y="322" width="286" height="814" rx="16" fill="#3d8bff" fill-opacity="0.04" stroke="#5fb0ff" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="7 6"/>
+<text x="82" y="354" class="M" font-size="18" font-weight="700" fill="#eceef1">keyling-shell</text>
+<text x="82" y="378" class="S" font-size="15" font-weight="400" fill="#9299a5">sandbox-exec, no way out</text>
+<rect x="80" y="402" width="250" height="128" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<text x="98" y="434" class="M" font-size="17" font-weight="700" fill="#eceef1">keyling exec gh</text>
+<text x="98" y="460" class="S" font-size="15" font-weight="400" fill="#9299a5">Opens a session over</text>
+<text x="98" y="481" class="S" font-size="15" font-weight="400" fill="#9299a5">agent.sock. Both ends check</text>
+<text x="98" y="502" class="S" font-size="15" font-weight="400" fill="#9299a5">the other's signature.</text>
+<path d="M205 530L205 574.3" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M205 582L200 571.5L210 571.5Z" fill="#9299a5" fill-opacity="1"/>
+<text x="217" y="562" class="S" font-size="15" font-weight="400" fill="#9299a5">execs once</text>
+<rect x="80" y="586" width="250" height="176" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<text x="98" y="620" class="M" font-size="20" font-weight="700" fill="#eceef1">gh</text>
+<text x="132" y="620" class="S" font-size="15" font-weight="400" fill="#9299a5">the pinned program</text>
+<rect x="98" y="640" width="126.1" height="34" rx="17" fill="#6eaaff" fill-opacity="0.15"/>
+<g transform="translate(109 648) scale(0.750)" fill="none" stroke="#6eaaff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="12" r="3.6"/><path d="M11.6 12H20.5M17.5 12v3.2M20.5 12v2.4"/></g>
+<text x="172" y="662.8" class="M" font-size="16" font-weight="600" fill="#6eaaff" text-anchor="middle">stand-in</text>
+<text x="98" y="700" class="S" font-size="15" font-weight="400" fill="#9299a5">A random 32-byte stand-in.</text>
+<text x="98" y="721" class="S" font-size="15" font-weight="400" fill="#9299a5">The real token never enters</text>
+<text x="98" y="742" class="S" font-size="15" font-weight="400" fill="#9299a5">gh.</text>
+<rect x="80" y="794" width="3" height="14" rx="1.5" fill="#ff5c84"/>
+<text x="91" y="806" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">ALSO REFUSED HERE</text>
+<text x="80" y="834" class="S" font-size="15" font-weight="400" fill="#9299a5">Reading ~/.ssh, ~/.config/gh and</text>
+<text x="80" y="855" class="S" font-size="15" font-weight="400" fill="#9299a5">.env files, and writing Claude</text>
+<text x="80" y="876" class="S" font-size="15" font-weight="400" fill="#9299a5">Code's settings or Keyling.</text>
+<text x="80" y="924" class="S" font-size="15" font-weight="400" fill="#eceef1">So the agent can neither read the</text>
+<text x="80" y="945" class="S" font-size="15" font-weight="400" fill="#eceef1">token nor loosen the rules.</text>
+<rect x="400" y="160" width="470" height="1000" rx="20" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/><rect x="400" y="160" width="470" height="1000" rx="20" fill="#3d8bff" fill-opacity="0.05"/>
+<text x="424" y="196" class="M" font-size="14" font-weight="600" fill="#6eaaff" letter-spacing="2.2">KEYLING AGENT · TRUSTED</text>
+<rect x="422" y="214" width="426" height="80" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="244" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="249.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">1</text>
+<text x="478" y="250" class="S" font-size="19" font-weight="700" fill="#eceef1">Local proxy</text>
+<text x="478" y="276" class="M" font-size="15" font-weight="500" fill="#9299a5">gh.sock, or 127.0.0.1:port</text>
+<path d="M330 674L386 674L386 254L412.3 254" fill="none" stroke="#9299a5" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M420 254L409.5 259L409.5 249Z" fill="#9299a5" fill-opacity="1"/>
+<path d="M635 294L635 305.4" fill="none" stroke="#5fb0ff" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M635 312L630.7 303L639.3 303Z" fill="#5fb0ff" fill-opacity="1"/>
+<rect x="422" y="314" width="426" height="196" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="344" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="349.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">2</text>
+<text x="478" y="350" class="S" font-size="19" font-weight="700" fill="#eceef1">Caller check, on every connection</text>
+<g transform="translate(446 377) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="474" y="392" class="S" font-size="15" font-weight="400" fill="#eceef1">pid and pidversion from the kernel's audit token</text>
+<g transform="translate(446 409) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="474" y="424" class="S" font-size="15" font-weight="400" fill="#eceef1">a live session with exactly one exec</text>
+<g transform="translate(446 441) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="474" y="456" class="S" font-size="15" font-weight="400" fill="#eceef1">cdhash = the pinned program, not debugged</text>
+<g transform="translate(446 473) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="474" y="488" class="S" font-size="15" font-weight="400" fill="#eceef1">the stand-in, compared in constant time</text>
+<path d="M635 510L635 519.4" fill="none" stroke="#5fb0ff" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M635 526L630.7 517L639.3 517Z" fill="#5fb0ff" fill-opacity="1"/>
+<rect x="422" y="528" width="426" height="128" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="558" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="563.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">3</text>
+<text x="478" y="564" class="S" font-size="19" font-weight="700" fill="#eceef1">Policy</text>
+<text x="478" y="592" class="S" font-size="15" font-weight="400" fill="#9299a5">Parsed strictly, then checked against the</text>
+<text x="478" y="613" class="S" font-size="15" font-weight="400" fill="#9299a5">secret's allowlist. Who started gh: Claude Code</text>
+<text x="478" y="634" class="S" font-size="15" font-weight="400" fill="#9299a5">(by code signature) or you.</text>
+<path d="M480 656L480 688" fill="none" stroke="#4ade80" stroke-width="2" stroke-opacity="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="422" y="690" width="116" height="40" rx="20" fill="#4ade80" fill-opacity="0.15"/>
+<circle cx="443" cy="710" r="12" fill="#121418"/><circle cx="443" cy="710" r="12" fill="#4ade80" fill-opacity="0.18"/><g transform="translate(434.3 701.3) scale(0.725)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="462" y="716" class="S" font-size="16" font-weight="700" fill="#4ade80">allow</text>
+<path d="M635 656L635 688" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="554" y="690" width="162" height="40" rx="20" fill="#ff9f0a" fill-opacity="0.15"/>
+<circle cx="575" cy="710" r="12" fill="#121418"/><circle cx="575" cy="710" r="12" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(566.3 701.3) scale(0.725)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<text x="594" y="716" class="S" font-size="16" font-weight="700" fill="#ff9f0a">Touch ID</text>
+<path d="M790 656L790 688" fill="none" stroke="#ff5c84" stroke-width="2" stroke-opacity="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="732" y="690" width="116" height="40" rx="20" fill="#ff5c84" fill-opacity="0.15"/>
+<circle cx="753" cy="710" r="12" fill="#121418"/><circle cx="753" cy="710" r="12" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(744.3 701.3) scale(0.725)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<text x="772" y="716" class="S" font-size="16" font-weight="700" fill="#ff5c84">refuse</text>
+<text x="790" y="756" class="M" font-size="16" font-weight="600" fill="#ff5c84" text-anchor="middle">403</text>
+<text x="790" y="778" class="S" font-size="15" font-weight="400" fill="#9299a5" text-anchor="middle">nothing sent</text>
+<path d="M480 730L480 795.4" fill="none" stroke="#4ade80" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M480 802L475.7 793L484.3 793Z" fill="#4ade80" fill-opacity="1"/>
+<path d="M635 730L635 795.4" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M635 802L630.7 793L639.3 793Z" fill="#ff9f0a" fill-opacity="1"/>
+<text x="645" y="754" class="S" font-size="15" font-weight="400" fill="#9299a5">for this one call</text>
+<rect x="422" y="804" width="426" height="100" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="834" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="839.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">4</text>
+<text x="478" y="840" class="S" font-size="19" font-weight="700" fill="#eceef1">Unlock window</text>
+<text x="478" y="866" class="S" font-size="15" font-weight="400" fill="#9299a5">Locked? Touch ID opens it: 15 idle min, 8 h at</text>
+<text x="478" y="886" class="S" font-size="15" font-weight="400" fill="#9299a5">most, ends on screen lock.</text>
+<path d="M635 904L635 913.4" fill="none" stroke="#5fb0ff" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M635 920L630.7 911L639.3 911Z" fill="#5fb0ff" fill-opacity="1"/>
+<rect x="422" y="922" width="426" height="100" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="952" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="957.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">5</text>
+<text x="478" y="958" class="S" font-size="19" font-weight="700" fill="#eceef1">Unseal the token</text>
+<text x="478" y="984" class="S" font-size="15" font-weight="400" fill="#9299a5">Secure Enclave key; the policy is bound in as</text>
+<text x="478" y="1004" class="S" font-size="15" font-weight="400" fill="#9299a5">AES-GCM associated data.</text>
+<path d="M635 1022L635 1031.4" fill="none" stroke="#5fb0ff" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M635 1038L630.7 1029L639.3 1029Z" fill="#5fb0ff" fill-opacity="1"/>
+<rect x="422" y="1040" width="426" height="100" rx="14" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<circle cx="452" cy="1070" r="14" fill="#3d8bff" fill-opacity="0.18"/>
+<text x="452" y="1075.5" class="S" font-size="15" font-weight="700" fill="#6eaaff" text-anchor="middle">6</text>
+<text x="478" y="1076" class="S" font-size="19" font-weight="700" fill="#eceef1">Send it upstream</text>
+<text x="478" y="1102" class="S" font-size="15" font-weight="400" fill="#9299a5">TLS, to the host in the sealed record. No</text>
+<text x="478" y="1122" class="S" font-size="15" font-weight="400" fill="#9299a5">redirects; Set-Cookie stripped.</text>
+<rect x="900" y="160" width="260" height="590" rx="20" fill="#121418" fill-opacity="0.55" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<rect x="924" y="184" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="935" y="196" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">AGENT OR YOU</text>
+<text x="922" y="222" class="S" font-size="15" font-weight="400" fill="#eceef1">The same call, by who</text>
+<text x="922" y="243" class="S" font-size="15" font-weight="400" fill="#eceef1">started gh.</text>
+<text x="1082" y="272" class="S" font-size="15" font-weight="600" fill="#9299a5" text-anchor="middle">agent</text>
+<text x="1130" y="272" class="S" font-size="15" font-weight="600" fill="#9299a5" text-anchor="middle">you</text>
+<text x="918" y="311" class="M" font-size="15" font-weight="500" fill="#eceef1">gh pr view</text>
+<circle cx="1082" cy="306" r="13" fill="#121418"/><circle cx="1082" cy="306" r="13" fill="#4ade80" fill-opacity="0.18"/><g transform="translate(1072.6 296.6) scale(0.785)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<circle cx="1130" cy="306" r="13" fill="#121418"/><circle cx="1130" cy="306" r="13" fill="#4ade80" fill-opacity="0.18"/><g transform="translate(1120.6 296.6) scale(0.785)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<path d="M922 328H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="355" class="M" font-size="15" font-weight="500" fill="#eceef1">gh pr merge</text>
+<circle cx="1082" cy="350" r="13" fill="#121418"/><circle cx="1082" cy="350" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1072.6 340.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<circle cx="1130" cy="350" r="13" fill="#121418"/><circle cx="1130" cy="350" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1120.6 340.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<path d="M922 372H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="399" class="M" font-size="15" font-weight="500" fill="#eceef1">release</text>
+<circle cx="1082" cy="394" r="13" fill="#121418"/><circle cx="1082" cy="394" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1072.6 384.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<circle cx="1130" cy="394" r="13" fill="#121418"/><circle cx="1130" cy="394" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1120.6 384.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<path d="M922 416H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="443" class="M" font-size="15" font-weight="500" fill="#eceef1">repo delete</text>
+<circle cx="1082" cy="438" r="13" fill="#121418"/><circle cx="1082" cy="438" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1072.6 428.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<circle cx="1130" cy="438" r="13" fill="#121418"/><circle cx="1130" cy="438" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1120.6 428.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<path d="M922 460H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="487" class="M" font-size="15" font-weight="500" fill="#eceef1">public repo</text>
+<circle cx="1082" cy="482" r="13" fill="#121418"/><circle cx="1082" cy="482" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1072.6 472.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<circle cx="1130" cy="482" r="13" fill="#121418"/><circle cx="1130" cy="482" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1120.6 472.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<path d="M922 504H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="531" class="M" font-size="15" font-weight="500" fill="#eceef1">deploy key</text>
+<circle cx="1082" cy="526" r="13" fill="#121418"/><circle cx="1082" cy="526" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1072.6 516.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<circle cx="1130" cy="526" r="13" fill="#121418"/><circle cx="1130" cy="526" r="13" fill="#ff9f0a" fill-opacity="0.18"/><g transform="translate(1120.6 516.6) scale(0.785)" fill="none" stroke="#ff9f0a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19.5V11a3 3 0 0 1 6 0v6.5"/><path d="M6 20V11a6 6 0 0 1 12 0v4.5"/><path d="M3 16.5V11a9 9 0 0 1 18 0v1.5"/><path d="M12 11v9"/></g>
+<path d="M922 548H1144" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+<text x="918" y="575" class="M" font-size="15" font-weight="500" fill="#eceef1">hidden mutation</text>
+<circle cx="1082" cy="570" r="13" fill="#121418"/><circle cx="1082" cy="570" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1072.6 560.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<circle cx="1130" cy="570" r="13" fill="#121418"/><circle cx="1130" cy="570" r="13" fill="#ff5c84" fill-opacity="0.18"/><g transform="translate(1120.6 560.6) scale(0.785)" fill="none" stroke="#ff5c84" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></g>
+<text x="922" y="630" class="S" font-size="15" font-weight="400" fill="#9299a5">“You” is anything Claude</text>
+<text x="922" y="651" class="S" font-size="15" font-weight="400" fill="#9299a5">Code did not start. The</text>
+<text x="922" y="672" class="S" font-size="15" font-weight="400" fill="#9299a5">prompt names the call:</text>
+<text x="922" y="693" class="S" font-size="15" font-weight="400" fill="#9299a5">“delete the repository a/b”.</text>
+<rect x="900" y="790" width="260" height="160" rx="20" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="924" y="814" width="3" height="14" rx="1.5" fill="#3d8bff"/>
+<text x="935" y="826" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">LOGGED</text>
+<text x="924" y="858" class="S" font-size="15" font-weight="400" fill="#9299a5">proxy.log (0600): one line per</text>
+<text x="924" y="879" class="S" font-size="15" font-weight="400" fill="#9299a5">request, no headers, query</text>
+<text x="924" y="900" class="S" font-size="15" font-weight="400" fill="#9299a5">values or bodies.</text>
+<rect x="900" y="1030" width="260" height="130" rx="20" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+<rect x="924" y="1054" width="3" height="14" rx="1.5" fill="#4ade80"/>
+<text x="935" y="1066" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">UPSTREAM</text>
+<rect x="922" y="1082" width="73.1" height="30" rx="15" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="958.6" y="1102.4" class="S" font-size="15" font-weight="600" fill="#eceef1" text-anchor="middle">GitHub</text>
+<rect x="1003.1" y="1082" width="86" height="30" rx="15" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="1046.1" y="1102.4" class="S" font-size="15" font-weight="600" fill="#eceef1" text-anchor="middle">PostHog</text>
+<rect x="922" y="1118" width="79.9" height="30" rx="15" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="961.9" y="1138.4" class="S" font-size="15" font-weight="600" fill="#eceef1" text-anchor="middle">Discord</text>
+<rect x="1009.9" y="1118" width="95.6" height="30" rx="15" fill="#1d2128" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+<text x="1057.7" y="1138.4" class="S" font-size="15" font-weight="600" fill="#eceef1" text-anchor="middle">your APIs</text>
+<path d="M848 1090L890.3 1090" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M898 1090L887.5 1095L887.5 1085Z" fill="#4ade80" fill-opacity="1"/>
+</g><rect x="0.75" y="0.75" width="1198.5" height="1198.5" rx="23.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1.5"/>
+</svg>

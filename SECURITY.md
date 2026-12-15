@@ -36,12 +36,13 @@ reproduce it and which version (`keyling version`) you ran.
    which is compiled into the app. [Update trust chain](docs/security/updates.md)
 
 Agents cannot change their own settings, hooks, shell startup files, LaunchAgents or Keyling
-itself.
+itself from Bash. When Claude Code's Write or Edit tools try, the delete guard asks you first.
 
 ## What gh may do
 
 Reads pass. Common writes pass: issues, comments, labels, pull requests, reviews, reruns. Merging,
-approving, workflow dispatch and releases ask for Touch ID each time. Repo settings, deploy keys,
+approving, workflow dispatch and releases ask for Touch ID each time; Claude Code may not touch
+releases at all. Repo settings, deploy keys,
 contents and refs, public repos, secrets, runners and webhooks are refused for agents. When you
 run gh yourself, the same calls ask for Touch ID and name what they do ("delete the repository
 a/b"). The full list:
@@ -65,7 +66,8 @@ a/b"). The full list:
 
 ## Where your data lives
 
-- **Secrets and logins** stay in your login keychain, sealed to this Mac's Secure Enclave.
+- **Secrets** stay in your login keychain, sealed to this Mac's Secure Enclave.
+- **Logins** are items in your login keychain. They are not sealed to the Secure Enclave.
 - **Settings, allowlists and logs** live in `~/Library/Application Support/DevLogin` and
   `~/Library/Logs/DevLogin` (Keyling's old name). The support folder is 0700 and the logs 0600.
   Logs never hold a token, header or body.
@@ -82,7 +84,8 @@ a/b"). The full list:
   same-user debuggers out of Keyling's memory; root or a kernel exploit gets past that.
 - **Code you run yourself.** Repo files stay writable, so code an agent writes (a git hook, a
   `package.json` script, a Makefile) can run outside the sandbox later when you run it.
-- **Claude Code's own Read, Grep and Glob tools, and MCP servers from `~/.claude.json` or a plugin.** They run outside the sandbox; a repo's `.mcp.json` servers stay inside.
+- **Claude Code's own Read, Grep and Glob tools, and MCP servers from `~/.claude.json` or a
+  plugin.** They run outside the sandbox; a repo's `.mcp.json` servers stay inside.
   Close them with `permissions.deny` rules in Claude Code's settings.
 - **The network.** A file an allowed tool reads can still be sent anywhere.
 - **Fills that leak to same-user code.** A fill keeps a password out of the agent's transcript.
@@ -100,6 +103,5 @@ a/b"). The full list:
   things but leaks nothing. Rate limits (prompt backoff, alert counts) can be reset this way.
 - **The window before a release is signed.** Between CI uploading a build and the maintainer
   signing it, someone with the maintainer's GitHub account or a compromised CI runner could swap
-  it. Building locally from
-  the signed tag avoids that window.
+  it. Building locally from the signed tag avoids that window.
 - **A build script in a release** runs with your rights, like any `./build.sh install`.
