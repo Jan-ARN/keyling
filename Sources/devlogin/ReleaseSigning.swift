@@ -1,6 +1,6 @@
 import Foundation
 
-/// Jan's release key, compiled in. The repo's `release-signers` file holds the same line (a test
+/// The user's release key, compiled in. The repo's `release-signers` file holds the same line (a test
 /// keeps them equal), but the running app trusts only this copy: a commit that swaps the file
 /// changes nothing until a build that already trusts the new key installs it.
 enum ReleaseSigners {

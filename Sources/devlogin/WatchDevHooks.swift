@@ -221,11 +221,11 @@ enum WatchDevHooks {
     // MARK: Collect
 
     /// Path → the lines that matter, joined. A file with nothing that runs anything is left out,
-    /// so adding its first hook reads as "added". `codeRoot` is the folder holding the repos.
-    static func collect(files: WatchFileSource, home: String, codeRoot: String?) -> (current: [String: Data], scope: (String) -> Bool) {
+    /// so adding its first hook reads as "added". `codeRoots` are the folders holding the repos.
+    static func collect(files: WatchFileSource, home: String, codeRoots: [String]) -> (current: [String: Data], scope: (String) -> Bool) {
         // Each path with the repo file a worktree's copy is compared against.
         var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)).map { ($0, nil) }
-        if let codeRoot {
+        for codeRoot in codeRoots {
             for repo in files.list(codeRoot) ?? [] {
                 paths += repoFiles.map { (repo + "/" + $0, nil) }
                 // Claude Code keeps its worktrees inside the repo; each is a checkout of its own.
@@ -258,7 +258,8 @@ enum WatchDevHooks {
         let homeSet = Set(homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home)
                           + WatchBrew.prefixes(files: files).map { $0 + "/Library/Taps" })
         let scope: (String) -> Bool = { path in
-            homeSet.contains(path) || (codeRoot.map { root in path.hasPrefix(root + "/") && repoFiles.contains { path.hasSuffix("/" + $0) } } ?? false)
+            homeSet.contains(path)
+                || codeRoots.contains { root in path.hasPrefix(root + "/") && repoFiles.contains { path.hasSuffix("/" + $0) } }
         }
         return (current, scope)
     }

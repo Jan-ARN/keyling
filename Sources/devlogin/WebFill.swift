@@ -84,7 +84,7 @@ enum WebFill {
     }
 
     /// The agent inherits the sandbox of the command that started it (an agent's gh call, say),
-    /// and then `open` is refused to it too. Jan's own terminal has no sandbox.
+    /// and then `open` is refused to it too. The user's own terminal has no sandbox.
     static func sandboxedAgent(id: String, field: String, pid: Int32?) -> String {
         let device = pid.map { " --device \($0)" } ?? ""
         let command = field == probeField ? "keyling doctor --target web\(device)" : "keyling fill \(id) \(field) --target web\(device)"

@@ -57,7 +57,7 @@ final class DiskSpaceTests: XCTestCase {
 
     /// The folders a cleanup must never take, whatever the scan said. 2026-12-02: an empty path
     /// made `rm -rf` take ~/workspace.
-    func testGateRefusesTheTopLevelPaths() {
+    func testGateRefusesTopLevelPaths() {
         for path in ["", "/", home!, home + "/workspace", home + "/Library", main!, home + "/workspace/"] {
             for removal in [DiskSpace.Removal.delete, .trash, .worktree(main: main, admin: main + "/.git/worktrees/x"),
                             .simulator(udid: "2C112FFC-FEB7-4805-BD0C-774D986482E6")] {
@@ -196,6 +196,6 @@ final class DiskSpaceTests: XCTestCase {
 
     func testFindsMainRepos() {
         XCTAssertEqual(DiskSpace.mainRepos(home: home), [main])
-        XCTAssertEqual(DiskSpace.projectName("-Users-me-workspace-my-app"), "my-app")
+        XCTAssertEqual(CodeFolders.projectName("-Users-me-workspace-my-app", folders: ["workspace"]), "my-app")
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Browser cookie and saved-password files named in a process's arguments: what stealers copy
-/// (`cp …/Default/Cookies /tmp/x`, `sqlite3 …/cookies.sqlite`) to log in as Jan elsewhere.
+/// (`cp …/Default/Cookies /tmp/x`, `sqlite3 …/cookies.sqlite`) to log in as the user elsewhere.
 /// The Safe Storage keychain items that decrypt Chromium cookies are the keychain check's job.
 enum WatchBrowserFiles {
     struct Hit: Equatable {

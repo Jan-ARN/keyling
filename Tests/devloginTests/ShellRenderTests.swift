@@ -31,8 +31,7 @@ final class ShellRenderTests: XCTestCase {
     }
 
     static var homeModels: HomeModels {
-        HomeModels(ios: ToolsRenderTests.ios("uploaded"), android: ToolsRenderTests.android("idle"), bump: ToolsRenderTests.bump("normal"),
-                   disk: DiskSpaceRenderTests.sample)
+        HomeModels(disk: DiskSpaceRenderTests.sample)
     }
 
     /// The fixture secrets with exactly these ids unlocked.
@@ -57,8 +56,6 @@ final class ShellRenderTests: XCTestCase {
 
     func testShell() throws {
         let dir = try folder()
-        AndroidReleaseModel.shared.preview(checkouts: ReleaseFixtures.checkouts, history: ReleaseFixtures.history,
-                                           present: ReleaseFixtures.present)
         HomeModels.override = Self.homeModels
         let states: [(String, [String], Bool)] = [
             ("open0", [], false),
@@ -76,7 +73,7 @@ final class ShellRenderTests: XCTestCase {
                 pages += [
                     ("logins", ContentView(selection: "dev-owner")),
                     ("secrets", ContentView(selection: "secret:gh")),
-                    ("tools", ContentView(selection: Tool.iosRelease.tag)),
+                    ("tools", ContentView(selection: Tool.diskSpace.tag)),
                     ("watch", ContentView(selection: ContentView.security)),
                     ("palette", ContentView(selection: nil, palette: true)),
                 ]

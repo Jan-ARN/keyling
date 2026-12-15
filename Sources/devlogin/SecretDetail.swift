@@ -56,7 +56,7 @@ struct SecretDetail: View {
                 onDeleted()
             }
         } message: {
-            Text("Programs using it stop working until you add the token again (keep a copy in 1Password).")
+            Text("Programs using it stop working until you add the token again (keep a copy in your password manager).")
         }
     }
 

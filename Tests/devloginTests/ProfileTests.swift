@@ -139,7 +139,7 @@ final class SecretListTests: XCTestCase {
         p.valueNames = ["agentDone", "prOpened"]
         let line = SecretCLI.listLine(.init(id: "discord", policy: p, unlocked: false))
         XCTAssertEqual(line, "discord  discord → discord.com  2 webhooks: agentDone, prOpened  program /opt/node  tier C, no prompt")
-        var i = SecretPolicy(id: "myapi-dev", requestedPath: "/x/myapi-real", binary: "/x/myapi-real", binarySHA256: "", envVar: "MYAPI_API_KEY", windowSeconds: 28800)
+        var i = SecretPolicy(id: "myapi-dev", requestedPath: "/x/myapi-real", binary: "/x/myapi-real", binarySHA256: "", envVar: "MYAPI_KEY", windowSeconds: 28800)
         i.mode = "proxy"
         i.profile = "myapi"
         i.tier = "B"

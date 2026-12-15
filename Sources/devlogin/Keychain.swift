@@ -54,7 +54,7 @@ enum Keychain {
     /// Copies this build owns of logins an older build saved. Preferred over the original.
     static let ownedService = "keyling-login"
     /// Marker items (no secret in them) for originals that were removed in Keyling but that
-    /// macOS wouldn't let this build delete: they stay hidden until Jan deletes them by hand.
+    /// macOS wouldn't let this build delete: they stay hidden until the user deletes them by hand.
     static let hiddenService = "keyling-login-hidden"
 
     private static func query(_ id: String? = nil, service: String = service) -> [String: Any] {
@@ -139,7 +139,7 @@ enum Keychain {
         return true
     }
 
-    /// Any process running as Jan can add an item under `ownedService`. With a team, a copy counts
+    /// Any process running as the user can add an item under `ownedService`. With a team, a copy counts
     /// only when its partition list names that team, so a planted item can't stand in for a login
     /// (or catch a new password in update). Prompt-free. Without a team there is nothing to check.
     private static func isTrustedCopy(_ id: String) -> Bool {
@@ -150,7 +150,7 @@ enum Keychain {
 
     // MARK: Items made by an older signature
 
-    /// After a read of the original succeeded (Jan has just approved this build), saves a copy
+    /// After a read of the original succeeded (the user has just approved this build), saves a copy
     /// this build owns, so the next read is silent. Only adds: the original stays untouched.
     private static func adoptIfForeign(_ id: String, password: String) {
         guard isForeign(id) else { return }
@@ -235,7 +235,7 @@ enum Keychain {
             try addItem(account, password: password, service: ownedService)
             return
         }
-        // Jan deleted the hidden original by hand; its marker has nothing left to hide.
+        // The user deleted the hidden original by hand; its marker has nothing left to hide.
         try? unhide(account.id)
     }
 

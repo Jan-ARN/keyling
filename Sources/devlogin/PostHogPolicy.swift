@@ -1,24 +1,22 @@
 import Foundation
 
-/// What my-bot may ask PostHog with Jan's personal API key: support tickets of the first
-/// project it names, and HogQL queries in the projects it names. Everything
-/// else is refused, so the key can't read recordings, persons or feature flags, or change anything.
+/// What a program may ask PostHog with a personal API key: HogQL queries in the projects named
+/// when the key was added, and support tickets of the first of them. Everything else is refused, so the key can't read
+/// recordings, persons or feature flags, or change anything.
 enum PostHogPolicy {
     static let bodyCap = 256 * 1024
-    /// the first PostHog project. A second project may be queried too (1002),
-    /// which Jan adds with `--projects 1001,1002`.
-    static let defaultProjects = [1001]
     static let hosts: Set = ["eu.posthog.com", "us.posthog.com"]
 
     static func decide(_ r: ProxyRequest, _ context: PolicyContext) -> PolicyDecision {
-        let projects = (context.policy?.projects ?? defaultProjects).map(String.init)
+        let projects = (context.policy?.projects ?? []).map(String.init)
         var segs = RoutePattern.split(r.path.lowercased())
         if segs.last == "" { segs.removeLast() }
-        let denied = PolicyDecision.deny(rule: "not-allowed", message: "blocked by Keyling: \(r.method) \(r.path) is not something PostHog is used for here")
+        let denied = PolicyDecision.deny(rule: "not-allowed", message: "blocked by Keyling: \(r.method) \(r.path) is not allowed for this key")
         guard segs.count >= 4, segs[0] == "api", segs[1] == "projects", projects.contains(segs[2]) else {
             return .deny(rule: "project", message: "blocked by Keyling: only project \(projects.joined(separator: ", ")) and only tickets and queries")
         }
-        if ["GET", "HEAD"].contains(r.method), segs[2] == projects.first, segs.count >= 5, segs[3] == "conversations", segs[4] == "tickets" {
+        if ["GET", "HEAD"].contains(r.method), segs.count >= 5, segs[2] == projects.first, segs[3] == "conversations",
+           segs[4] == "tickets" {
             return .allow(rule: "tickets-read")
         }
         if r.method == "POST", segs.count == 4, segs[3] == "query" { return hogql(r.body) }
@@ -50,8 +48,9 @@ enum PostHogPolicy {
         let host = (options.upstream ?? "eu.posthog.com").lowercased()
         guard hosts.contains(host) else { throw CLIError("--upstream must be one of \(hosts.sorted().joined(separator: ", "))") }
         policy.upstream = host
-        let projects = options.projects ?? defaultProjects
-        guard !projects.isEmpty, projects.count <= 5 else { throw CLIError("--projects takes one to five project numbers") }
+        guard let projects = options.projects, !projects.isEmpty, projects.count <= 5 else {
+            throw CLIError("--projects takes one to five project numbers")
+        }
         policy.projects = projects
         guard options.environment == nil, options.port == nil, options.originPort == nil else {
             throw CLIError("posthog takes --upstream, --projects and --tier only")
@@ -80,5 +79,6 @@ extension ProxyProfile {
         defaultEnvVar: "KEYLING_POSTHOG",
         subject: "PostHog",
         configure: PostHogPolicy.configure,
-        normalizeValue: PostHogPolicy.normalizeValue)
+        normalizeValue: PostHogPolicy.normalizeValue,
+        usage: "--projects <n>[,<n>…] [--upstream eu.posthog.com|us.posthog.com]   key phx_… on stdin")
 }

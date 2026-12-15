@@ -30,21 +30,21 @@ struct NewSecretView: View {
                 Chip(text: "Secure Enclave", symbol: "cpu")
             }
             FormSection("Token", symbol: "key.fill",
-                        footer: "Paste it once. It is sealed with this Mac's Secure Enclave and can't be shown again, so keep a copy in 1Password.") {
+                        footer: "Paste it once. It is sealed with this Mac's Secure Enclave and can't be shown again, so keep a copy in your password manager.") {
                 FormRow("Token") { SecureField("Token", text: $token, prompt: hint("Paste the token")) }
             }
             FormSection("Who gets it", symbol: "person.badge.key",
                         footer: viaProxy ? "gh never sees the token: it talks to Keyling's proxy, which adds it per request." : nil) {
-                FormRow("Name") { TextField("Name", text: $id, prompt: hint("e.g. myapi")).font(.body.monospaced()) }
+                FormRow("Name") { TextField("Name", text: $id, prompt: hint("e.g. my-api")).font(.body.monospaced()) }
                 RowDivider()
                 FormRow("Program") {
                     HStack {
-                        TextField("Program", text: $program, prompt: hint("e.g. /opt/homebrew/bin/myapi")).font(.body.monospaced())
+                        TextField("Program", text: $program, prompt: hint("e.g. /opt/homebrew/bin/my-cli")).font(.body.monospaced())
                         Button("Choose…", action: choose)
                     }
                 }
                 RowDivider()
-                FormRow("Variable") { TextField("Variable", text: $envVar, prompt: hint("e.g. MYAPI_API_KEY")).font(.body.monospaced()) }
+                FormRow("Variable") { TextField("Variable", text: $envVar, prompt: hint("e.g. MY_API_KEY")).font(.body.monospaced()) }
             }
             FormSection("Unlock window", symbol: "timer",
                         footer: "How long one fingerprint lasts while it is in use. Screen lock, sleep and Lock end it early.") {

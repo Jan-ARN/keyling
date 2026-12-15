@@ -1,6 +1,6 @@
 import Foundation
 
-/// git on Jan's repos from outside Claude's sandbox. The agent can write a repo's `.git/config`,
+/// git on the user's repos from outside Claude's sandbox. The agent can write a repo's `.git/config`,
 /// and git runs programs named there (fsmonitor, clean filters, hooks), so reads run in the
 /// preview's no-write sandbox with those switched off, and the one write (prune) without them.
 enum SafeGit {

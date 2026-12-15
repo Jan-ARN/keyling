@@ -72,12 +72,12 @@ final class WatchDevHookNoiseTests: XCTestCase {
         let hooks = #"{"hooks": {"SessionStart": [{"hooks": [{"command": "./scripts/env.sh"}]}]}}"#
         var fs = Files(files: [repo + "/.claude/settings.json": hooks, tree + "/.claude/settings.json": hooks],
                        dirs: [root: [repo], repo + "/.claude/worktrees": [tree]])
-        let same = WatchDevHooks.collect(files: fs, home: home, codeRoot: root)
+        let same = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root])
         XCTAssertNotNil(same.current[repo + "/.claude/settings.json"])
         XCTAssertNil(same.current[tree + "/.claude/settings.json"], "same hooks as the repo")
 
         fs.files[tree + "/.claude/settings.json"] = #"{"hooks": {"SessionStart": [{"hooks": [{"command": "./scripts/env.sh"}, {"command": "node .claude/setup.mjs"}]}]}}"#
-        let differs = WatchDevHooks.collect(files: fs, home: home, codeRoot: root)
+        let differs = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root])
         XCTAssertEqual(differs.current[tree + "/.claude/settings.json"].map { String(decoding: $0, as: UTF8.self) },
                        "hook SessionStart: node .claude/setup.mjs")
         XCTAssertTrue(WatchDevHooks.isWorktree(tree + "/.claude/settings.json"))

@@ -59,13 +59,19 @@ SWAPS=NO
 if [[ $MODE == update || $MODE == prebuilt ]]; then SWAPS=YES; fi
 
 # Signing with a stable identity keeps keychain "Always Allow" grants valid across rebuilds.
-# Pinned by SHA-1, because a name could match another certificate in the keychain.
-# The key lives in the signing keychain, which must be unlocked.
-IDENTITY="${DEVLOGIN_SIGN_IDENTITY:-0000000000000000000000000000000000000000}"
-SIGNING_KEYCHAIN="${DEVLOGIN_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
-# Kept on purpose after the rename to Keyling: keychain ACLs, the designated requirement,
-# Accessibility, notifications and the login item are bound to this identifier.
-BUNDLE_ID=io.github.jan-arn.keyling
+# Pinned by SHA-1 (security find-identity -v -p codesigning), because a name could match another
+# certificate. KEYLING_SIGN_KEYCHAIN names a keychain of its own for the key (default
+# ~/Library/Keychains/signing.keychain-db, if it exists); Keyling locks it again after signing.
+IDENTITY="${KEYLING_SIGN_IDENTITY:-}"
+SIGNING_KEYCHAIN="${KEYLING_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
+if [[ $MODE != bundle && ! $IDENTITY =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    printf 'Set KEYLING_SIGN_IDENTITY to the SHA-1 of your Apple Development signing identity.
+' >&2
+    exit 64
+fi
+# Keychain ACLs, the designated requirement, Accessibility, notifications and the login item are
+# bound to this identifier, so it comes from the one Info.plist.
+BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw -o - Info.plist) || { printf "Info.plist has no bundle id\n" >&2; exit 1; }
 # Agents can write .git/config; git must not run programs named there.
 GIT=(git -c core.fsmonitor=false -c core.hooksPath=/dev/null)
 # Matches both the old (DevLogin.app/…/devlogin) and the new (Keyling.app/…/keyling) install.
@@ -76,7 +82,7 @@ SCRATCH=
 # Relock the signing keychain however the script ends: while it is unlocked, any process
 # running as the same user could sign its own binary with that certificate.
 cleanup() {
-    if [[ $MODE != bundle ]]; then security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true; fi
+    if [[ $MODE != bundle && -e $SIGNING_KEYCHAIN ]]; then security lock-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true; fi
     if [[ -n $SCRATCH ]]; then rm -rf "$SCRATCH"; fi
 }
 trap cleanup EXIT
@@ -239,7 +245,7 @@ if [[ $MODE == prebuilt ]]; then
     xattr -cr "$APP"
     replace_step "✓ Download checked"
 else
-    # A CI bundle leaves the source empty (the app then assumes ~/workspace/dev-login); install-prebuilt sets it.
+    # A CI bundle leaves the source empty (the app then assumes <first code folder>/keyling); install-prebuilt sets it.
     SOURCE_STAMP=${SOURCE:-$(pwd -P)}
     if [[ $MODE == bundle ]]; then SOURCE_STAMP=; fi
     PRODUCTS=.build/release

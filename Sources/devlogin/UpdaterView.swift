@@ -9,7 +9,7 @@ struct UpdateView: View {
     private static let icon = (try? IconRenderer.png(size: 128)).flatMap(NSImage.init(data:)) ?? NSApp.applicationIconImage ?? NSImage()
 
     @ObservedObject var center: UpdateCenter
-    /// Jan picked "Build latest main" instead of the release.
+    /// The user picked "Build latest main" instead of the release.
     @State private var showingMain = false
     @State private var detailsOpen: Bool
 

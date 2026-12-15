@@ -12,6 +12,9 @@ right away. `keyling version` shows what is installed.
 
 Only the app can start an update. An agent cannot, from the CLI or any other way.
 
+Keyling lists releases over SSH (`git@github.com:`), so checking for updates needs an SSH key
+that GitHub accepts.
+
 ## What is checked before anything installs
 
 - **The release is signed by the maintainer's key.** That public key is built into your copy of

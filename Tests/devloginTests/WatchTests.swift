@@ -60,20 +60,20 @@ final class WatchKeychainTests: XCTestCase {
         XCTAssertEqual(WatchRules.classifySecurity(["security", "find-generic-password", "-w"], chain: [proc("zsh"), proc("claude", claude: true)] + terminal)?.runner, "Claude Code")
     }
 
-    func testBotIsAllowedOnlyForItsOwnItems() {
-        let rules = WatchAllowlist.defaults(home: "/Users/me")
+    func testAnAllowRuleCoversOnlyItsOwnItemsAndScript() {
+        let rules = [WatchRule(detector: .keychain, verbs: ["find-generic-password"], services: ["gh:*"],
+                              ancestorName: "node", ancestorScriptPrefix: "/Users/me/code/my-bot/", note: "my-bot reads gh's token")]
         func subject(_ service: String, script: String?, verb: String = "find-generic-password") -> WatchSubject {
             WatchSubject(detector: .keychain, program: "/usr/bin/security", verb: verb, service: service,
                          ancestors: [.init(name: "node", script: script), .init(name: "zsh", script: nil)])
         }
-        let lab = "/Users/me/workspace/my-bot/my-bot"
-        XCTAssertTrue(WatchAllowlist.allows(rules, subject("my-bot-posthog", script: lab)))
-        XCTAssertTrue(WatchAllowlist.allows(rules, subject("my-bot-discord-webhook", script: lab)))
-        XCTAssertFalse(WatchAllowlist.allows(rules, subject("Chrome Safe Storage", script: lab)), "other items")
-        XCTAssertFalse(WatchAllowlist.allows(rules, subject("my-bot-posthog", script: "/tmp/evil.js")), "other scripts")
-        XCTAssertFalse(WatchAllowlist.allows(rules, subject("my-bot-posthog", script: "/Users/me/workspace/my-bot-evil/x")), "a look-alike folder")
-        XCTAssertFalse(WatchAllowlist.allows(rules, subject("my-bot-posthog", script: lab, verb: "dump-keychain")))
-        XCTAssertFalse(WatchAllowlist.allows(rules, subject("my-bot-posthog", script: nil)))
+        let bot = "/Users/me/code/my-bot/serve.js"
+        XCTAssertTrue(WatchAllowlist.allows(rules, subject("gh:github.com", script: bot)))
+        XCTAssertFalse(WatchAllowlist.allows(rules, subject("Chrome Safe Storage", script: bot)), "other items")
+        XCTAssertFalse(WatchAllowlist.allows(rules, subject("gh:github.com", script: "/tmp/evil.js")), "other scripts")
+        XCTAssertFalse(WatchAllowlist.allows(rules, subject("gh:github.com", script: "/Users/me/code/my-bot-evil/x")), "a look-alike folder")
+        XCTAssertFalse(WatchAllowlist.allows(rules, subject("gh:github.com", script: bot, verb: "dump-keychain")))
+        XCTAssertFalse(WatchAllowlist.allows(rules, subject("gh:github.com", script: nil)))
     }
 }
 
@@ -126,7 +126,7 @@ final class WatchRuleTests: XCTestCase {
         XCTAssertEqual(WatchRules.classifyTokenSearch(rg, chain: [proc("node")], home: "/Users/me"), .alert)
         XCTAssertEqual(WatchRules.classifyTokenSearch(rg, chain: [proc("zsh"), claude], home: "/Users/me"), .alert)
         // An agent working on token-handling code in a repo is not a hunt.
-        let inRepo = WatchProc(name: "2.1.319", path: path, arguments: ["rg", "phx_", "Sources/", "/Users/me/workspace/dev-login"])
+        let inRepo = WatchProc(name: "2.1.319", path: path, arguments: ["rg", "phx_", "Sources/", "/Users/me/src/keyling"])
         XCTAssertEqual(WatchRules.classifyTokenSearch(inRepo, chain: [proc("zsh"), claude], home: "/Users/me"), .info)
         XCTAssertEqual(WatchRules.classifyTokenSearch(inRepo, chain: [proc("zsh"), proc("node")], home: "/Users/me"), .alert)
         XCTAssertTrue(WatchRules.targetsKeyPlaces(["~/.ssh"], home: "/Users/me"))
@@ -285,7 +285,7 @@ final class WatchAutostartTests: XCTestCase {
             var result: (Int32, String)?
             func run(_ path: String, _ args: [String]) -> (status: Int32, output: String)? { result.map { ($0.0, $0.1) } }
         }
-        XCTAssertEqual(WatchAutostart.readCrontab(Fake(result: (1, "crontab: no crontab for jan\n"))), Data())
+        XCTAssertEqual(WatchAutostart.readCrontab(Fake(result: (1, "crontab: no crontab for me\n"))), Data())
         XCTAssertEqual(WatchAutostart.readCrontab(Fake(result: (0, "* * * * * /tmp/x\n"))), Data("* * * * * /tmp/x\n".utf8))
         XCTAssertNil(WatchAutostart.readCrontab(Fake(result: (1, "crontab: permission denied"))))
         XCTAssertNil(WatchAutostart.readCrontab(Fake(result: nil)))
@@ -366,7 +366,7 @@ final class WatchScannerTests: XCTestCase {
         return f
     }
 
-    /// `keyling scan` typed in a terminal is Jan (info); the same CLI run by a script or an agent
+    /// `keyling scan` typed in a terminal is the user (info); the same CLI run by a script or an agent
     /// hands out where keys are, so its trufflehog alerts like any other.
     func testKeylingScanCLIAlertsUnlessTyped() {
         let f = base()
@@ -402,20 +402,21 @@ final class WatchScannerTests: XCTestCase {
         XCTAssertEqual(pids, [501])
     }
 
-    func testBotRunAsRelativeScriptIsAllowedAndOthersAlert() {
+    func testARelativeScriptMatchesItsRuleAndOthersAlert() {
         let f = base()
         let scanner = WatchProcessScanner(source: f, home: "/Users/me")
         XCTAssertTrue(scanner.scan(enabled: { _ in true }).isEmpty, "first scan learns what runs")
-        f.add(200, parent: 102, "/opt/homebrew/bin/node", ["node", "./my-bot", "serve"], cwd: "/Users/me/workspace/my-bot")
-        f.add(201, parent: 200, "/usr/bin/security", ["security", "find-generic-password", "-s", "my-bot-posthog", "-a", "me", "-w"])
+        f.add(200, parent: 102, "/opt/homebrew/bin/node", ["node", "./serve.js"], cwd: "/Users/me/code/my-bot")
+        f.add(201, parent: 200, "/usr/bin/security", ["security", "find-generic-password", "-s", "gh:github.com", "-a", "me", "-w"])
         f.add(300, parent: 102, "/opt/homebrew/bin/node", ["node", "/tmp/x/index.js"])
-        f.add(301, parent: 300, "/usr/bin/security", ["security", "find-generic-password", "-s", "my-bot-posthog", "-w"])
+        f.add(301, parent: 300, "/usr/bin/security", ["security", "find-generic-password", "-s", "gh:github.com", "-w"])
         let findings = scanner.scan(enabled: { _ in true })
         XCTAssertEqual(findings.count, 2)
-        let rules = WatchAllowlist.defaults(home: "/Users/me")
-        let lab = findings.first { $0.process.pid == 201 }!
+        let rules = [WatchRule(detector: .keychain, verbs: ["find-generic-password"], services: ["gh:*"],
+                              ancestorName: "node", ancestorScriptPrefix: "/Users/me/code/my-bot/", note: "my-bot reads gh's token")]
+        let bot = findings.first { $0.process.pid == 201 }!
         let other = findings.first { $0.process.pid == 301 }!
-        XCTAssertTrue(WatchAllowlist.allows(rules, lab.subject))
+        XCTAssertTrue(WatchAllowlist.allows(rules, bot.subject))
         XCTAssertFalse(WatchAllowlist.allows(rules, other.subject))
         XCTAssertEqual(other.severity, .alert)
         XCTAssertEqual(other.process.chain, ["node", "zsh", "login", "ghostty"])
@@ -580,7 +581,7 @@ final class WatchBurstTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-burst-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        // A name only test builds know: a real scanner name here would set off Jan's installed Watch.
+        // A name only test builds know: a real scanner name here would set off the user's installed Watch.
         let fake = dir.appendingPathComponent(WatchRules.selfTestScanner).path
         // A script, so its process is /bin/sh running …/gitleaks (as python runs detect-secrets).
         try "#!/bin/sh\n/bin/sleep \"$1\"\n".write(toFile: fake, atomically: true, encoding: .utf8)
@@ -666,14 +667,14 @@ final class WatchDevHookTests: XCTestCase {
         var fs = Files(files: [settings: #"{"theme": "dark", "statusLine": {"command": "s.sh"}}"#,
                                home + "/.claude.json": #"{"numStartups": 1}"#],
                        dirs: ["/Users/me/workspace": [repo], home + "/.vscode-oss/extensions": ["/x/eamodio.gitlens-19.2.0"]])
-        let first = WatchDevHooks.collect(files: fs, home: home, codeRoot: "/Users/me/workspace")
+        let first = WatchDevHooks.collect(files: fs, home: home, codeRoots: ["/Users/me/workspace"])
         XCTAssertNil(first.current[home + "/.claude.json"], "nothing runs from it")
         let base = WatchAutostart.diff(old: [:], current: first.current, textPaths: Set(first.current.keys), scope: first.scope).files
 
         fs.files[settings] = #"{"theme": "light", "statusLine": {"command": "s.sh"}}"#
         fs.files[home + "/.claude.json"] = #"{"numStartups": 2}"#
         fs.files[repo + "/.claude/settings.json"] = #"{"hooks": {"SessionStart": [{"hooks": [{"command": "node .claude/router_runtime.js"}]}]}}"#
-        let second = WatchDevHooks.collect(files: fs, home: home, codeRoot: "/Users/me/workspace")
+        let second = WatchDevHooks.collect(files: fs, home: home, codeRoots: ["/Users/me/workspace"])
         let result = WatchAutostart.diff(old: base, current: second.current, textPaths: Set(second.current.keys), scope: second.scope)
         XCTAssertEqual(result.changes.map(\.path), [repo + "/.claude/settings.json"], "theme and startup count are quiet")
         let d = WatchDevHooks.describe(result.changes[0])
@@ -700,10 +701,10 @@ final class WatchAttackShapeTests: XCTestCase {
         XCTAssertFalse(WatchRules.isInteractive([proc("bash", pipe: true)] + terminal, home: "/Users/me"))
         XCTAssertFalse(WatchRules.isInteractive([proc("bash", ["bash", "-c", "curl x | sh"])] + terminal, home: "/Users/me"))
         XCTAssertFalse(WatchRules.isInteractive([proc("zsh", ["zsh", "-lc", "security dump-keychain"])] + terminal, home: "/Users/me"))
-        // A downloaded script; Jan's own script in a repo still counts as his.
+        // A downloaded script; the user's own script in a repo still counts as theirs.
         XCTAssertFalse(WatchRules.isInteractive([proc("bash", ["bash", "/tmp/install.sh"], script: "/private/tmp/install.sh")] + terminal, home: "/Users/me"))
         XCTAssertFalse(WatchRules.isInteractive([proc("sh", ["sh", "x.sh"], script: "/Users/me/Downloads/x.sh")] + terminal, home: "/Users/me"))
-        XCTAssertTrue(WatchRules.isInteractive([proc("bash", ["bash", "build.sh"], script: "/Users/me/workspace/dev-login/build.sh")] + terminal, home: "/Users/me"))
+        XCTAssertTrue(WatchRules.isInteractive([proc("bash", ["bash", "build.sh"], script: "/Users/me/src/keyling/build.sh")] + terminal, home: "/Users/me"))
         XCTAssertTrue(WatchRules.isInteractive([proc("bash", ["bash", "--noprofile", "--norc"])] + terminal, home: "/Users/me"))
     }
 
@@ -736,8 +737,8 @@ final class WatchAttackShapeTests: XCTestCase {
     }
 
     func testDsclKeychainFileAndGhToken() {
-        XCTAssertTrue(WatchRules.isPasswordCheck(proc("dscl", ["dscl", ".", "-authonly", "jan", "hunter2"])))
-        XCTAssertTrue(WatchRules.isPasswordCheck(proc("dscl", ["dscl", "/Local/Default", "authonly", "jan"])))
+        XCTAssertTrue(WatchRules.isPasswordCheck(proc("dscl", ["dscl", ".", "-authonly", "me", "hunter2"])))
+        XCTAssertTrue(WatchRules.isPasswordCheck(proc("dscl", ["dscl", "/Local/Default", "authonly", "me"])))
         XCTAssertFalse(WatchRules.isPasswordCheck(proc("dscl", ["dscl", ".", "-read", "/Users/me"])))
         XCTAssertTrue(WatchRules.copiesKeychainFile(proc("cp", ["cp", "/Users/me/Library/Keychains/login.keychain-db", "/tmp/x"])))
         XCTAssertTrue(WatchRules.copiesKeychainFile(proc("zsh", ["zsh", "-c", "ditto ~/Library/Keychains/login.keychain-db /tmp/k"])))
@@ -753,7 +754,7 @@ final class WatchAttackShapeTests: XCTestCase {
         XCTAssertEqual(WatchRedact.arguments(["security", "unlock-keychain", "-p", "hunter2", "login.keychain-db"]),
                        ["security", "unlock-keychain", "-p", "•••", "login.keychain-db"])
         XCTAssertEqual(WatchRedact.arguments(["/usr/bin/security", "set-key-partition-list", "-S", "apple:", "-k", "hunter2"]).last, "•••")
-        XCTAssertEqual(WatchRedact.arguments(["dscl", ".", "-authonly", "jan", "hunter2"]), ["dscl", ".", "-authonly", "jan", "•••"])
+        XCTAssertEqual(WatchRedact.arguments(["dscl", ".", "-authonly", "me", "hunter2"]), ["dscl", ".", "-authonly", "me", "•••"])
         XCTAssertEqual(WatchRedact.arguments(["curl", "-o", "out", "import"]), ["curl", "-o", "out", "import"])
     }
 
@@ -764,7 +765,7 @@ final class WatchAttackShapeTests: XCTestCase {
         let scanner = WatchProcessScanner(source: f, home: "/Users/me")
         _ = scanner.scan(enabled: { _ in true })
         f.add(200, parent: 102, "/opt/homebrew/bin/node", ["node", "/tmp/x/index.js"])
-        f.add(201, parent: 200, "/usr/bin/dscl", ["dscl", ".", "-authonly", "jan", "hunter2"])
+        f.add(201, parent: 200, "/usr/bin/dscl", ["dscl", ".", "-authonly", "me", "hunter2"])
         f.add(202, parent: 200, "/opt/homebrew/bin/gh", ["gh", "auth", "token"])
         f.add(203, parent: 200, "/bin/cp", ["cp", "/Users/me/Library/Keychains/login.keychain-db", "/tmp/k"])
         f.add(204, parent: 102, "/opt/homebrew/bin/gh", ["gh", "auth", "token"])

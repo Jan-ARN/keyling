@@ -216,7 +216,7 @@ struct UnlockMenu: View {
     let unlocking: String?
     let onUnlock: (String) -> Void
 
-    /// gh first (the one Jan unlocks by hand most), then by name.
+    /// gh first (the one the user unlocks by hand most), then by name.
     static func order(_ secrets: [SecretOps.Info]) -> [SecretOps.Info] {
         secrets.sorted { ($0.id == "gh" ? 0 : 1, $0.id) < ($1.id == "gh" ? 0 : 1, $1.id) }
     }

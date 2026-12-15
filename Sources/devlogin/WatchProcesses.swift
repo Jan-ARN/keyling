@@ -345,7 +345,7 @@ final class WatchProcessScanner {
                 let chain = self.chain(of: k.entry, byPid: byPid)
                 let proc = record(k, chain: chain)
                 let temporary = WatchRules.isTemporaryPlace(k.path, home: home)
-                // `keyling scan` typed in a terminal is Jan; the same command from a script or an agent is not.
+                // `keyling scan` typed in a terminal is the user; the same command from a script or an agent is not.
                 let typed = chain.first?.isKeyling == true && WatchRules.isInteractive(Array(chain.dropFirst()))
                 out.append(Finding(detector: .scanners, severity: typed ? .info : .alert,
                                    title: "\(scanner) is searching for secrets",

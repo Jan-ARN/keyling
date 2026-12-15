@@ -55,7 +55,7 @@ enum DebugSeams {
 /// Where Keyling keeps its sockets, logs and gh config. DEBUG builds use their own folder, so
 /// developing Keyling never closes or reuses the installed app's unlock window.
 enum Support {
-    /// Kept on purpose after the rename to Keyling: the folder still says DevLogin because Jan's lazy-unlock flag, cooldown, logs,
+    /// Kept on purpose after the rename to Keyling: the folder still says DevLogin because the user's lazy-unlock flag, cooldown, logs,
     /// gh config and the sockets (agent.sock, gh.sock) live there.
     static let folder: URL = {
         if let dir = DebugSeams.supportDir { return URL(fileURLWithPath: dir, isDirectory: true) }

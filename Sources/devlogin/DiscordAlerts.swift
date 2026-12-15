@@ -1,6 +1,6 @@
 import Foundation
 
-/// Posts Keyling's own alerts to Jan's Discord webhook. Keyling opens the sealed record itself;
+/// Posts Keyling's own alerts to the user's Discord webhook. Keyling opens the sealed record itself;
 /// nothing an agent runs ever holds the webhook URL.
 enum DiscordAlertPoster {
     /// A Discord secret that can carry alerts: tier C, so posting never waits for Touch ID.
@@ -97,7 +97,7 @@ final class AlertCenter {
 
     static var macName: String { Host.current().localizedName ?? "this Mac" }
 
-    /// Only agents: a dev server or Jan's own terminal waiting on a locked secret is not news.
+    /// Only agents: a dev server or the user's own terminal waiting on a locked secret is not news.
     func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
         guard caller.callerClass == .claudeCode else { return }
         let (who, repo) = Self.origin(caller: caller, pid: pid)
@@ -107,7 +107,7 @@ final class AlertCenter {
     func end(_ key: String, approved: Bool) { tracker.end(key, approved: approved, idleSeconds: probe.idleSeconds()) }
 
     /// Every few seconds: drops events whose secret is unlocked now, then posts the due ones in one
-    /// message when Jan is away and the limits allow. Events that wait for the limit go out together later.
+    /// message when the user is away and the limits allow. Events that wait for the limit go out together later.
     func tick(unlocked: Set<String>) {
         tracker.unlocked(unlocked)
         let settings = settings()
@@ -134,7 +134,7 @@ final class AlertCenter {
         }
     }
 
-    /// `keyling notify`: cleaned, limited, and sent to Discord only while Jan is away.
+    /// `keyling notify`: cleaned, limited, and sent to Discord only while the user is away.
     /// `caller` is a caller group; one Claude Code session is one caller whatever program it runs the CLI from.
     func notify(_ raw: String, who: String, repo: String?, caller group: String) throws -> NotifyOutcome {
         let caller = String(group.prefix { $0 != "|" })
@@ -156,7 +156,7 @@ final class AlertCenter {
             }
             guard probe.isAway(minutes: settings.minutes) else {
                 local("Message from an agent", message)
-                return .local("Jan is at the Mac")
+                return .local("The user is at the Mac")
             }
             do {
                 try send(message, settings)

@@ -65,9 +65,8 @@ final class ThemeRenderTests: XCTestCase {
                 try writeHosted(AppearanceSettings(), size: CGSize(width: 380, height: 200), dark: dark,
                                 to: dir.appendingPathComponent("settings-\(dark ? "dark" : "light").png"))
                 try write(Self.brands, dark: dark, to: dir.appendingPathComponent("brands-\(dark ? "dark" : "light").png"))
-                let ios = IOSReleaseView(model: IOSReleaseModel(preview: ReleaseFixtures.checkouts), toast: { _ in })
-                try writeHosted(ios, size: CGSize(width: 620, height: 900), dark: dark,
-                                to: dir.appendingPathComponent("ios-release-\(suffix).png"))
+                try writeHosted(DiskSpaceView(model: DiskSpaceRenderTests.sample, toast: { _ in }), size: CGSize(width: 620, height: 900),
+                                dark: dark, to: dir.appendingPathComponent("disk-space-\(suffix).png"))
             }
         }
     }

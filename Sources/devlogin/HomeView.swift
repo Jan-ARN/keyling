@@ -3,9 +3,6 @@ import SwiftUI
 /// The models Home reads besides the store. Render tests swap in fixtures.
 @MainActor
 struct HomeModels {
-    var ios: IOSReleaseModel
-    var android: AndroidReleaseModel
-    var bump: VersionBumpModel
     var disk: DiskSpaceModel
 
     #if DEBUG
@@ -16,13 +13,13 @@ struct HomeModels {
         #if DEBUG
         if let override { return override }
         #endif
-        return HomeModels(ios: .shared, android: .shared, bump: .shared, disk: .shared)
+        return HomeModels(disk: .shared)
     }
 }
 
 /// The first screen: the keyhole field with what is open right now, then a card each for the
-/// secrets (Unlock and Lock right there), Watch's latest findings, my-app's version and last
-/// releases, disk space and logins.
+/// secrets (Unlock and Lock right there), Watch's latest findings, any add-on cards, disk space and
+/// logins.
 struct HomeView: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
@@ -64,7 +61,7 @@ struct HomeView: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: Self.gap) {
-                        HomeMobileCard(ios: models.ios, android: models.android, bump: models.bump, disk: models.disk, onTool: onTool)
+                        ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
                         HomeDiskCard(disk: models.disk) { onTool(.diskSpace) }
                         HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
                     }
@@ -249,8 +246,8 @@ private struct HoverRow<Content: View>: View {
     }
 }
 
-/// A whole card as one button: a small stat card that opens its page.
-private struct StatCard<Content: View>: View {
+/// A whole card as one button: a small stat card that opens its page. Add-on cards use it too.
+struct StatCard<Content: View>: View {
     let title: String
     let action: () -> Void
     @ViewBuilder let content: Content
@@ -466,44 +463,6 @@ struct HomeWatchCard: View {
     }()
 
     static func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
-}
-
-/// my-app: the version in the checkout and how the last iOS and Android releases went.
-struct HomeMobileCard: View {
-    @ObservedObject var ios: IOSReleaseModel
-    @ObservedObject var android: AndroidReleaseModel
-    @ObservedObject var bump: VersionBumpModel
-    let disk: DiskSpaceModel
-    let onTool: (Tool) -> Void
-
-    var body: some View {
-        StatCard(title: "my-app", action: { onTool(.versionBump) }) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(bump.versions?.name ?? "Version")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(Theme.text)
-                    if let build = bump.versions?.iosBuild {
-                        Text("build \(build)").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    }
-                }
-                release(.iosRelease, "iOS", passed: ios.history.first.map(\.passed), running: ios.isRunning)
-                release(.androidRelease, "Android", passed: android.history.first.map(\.passed), running: android.isRunning)
-            }
-        }
-        .onAppear { if bump.versions == nil && bump.problems.isEmpty { bump.reload() } }
-    }
-
-    private func release(_ tool: Tool, _ label: String, passed: Bool?, running: Bool) -> some View {
-        let status = tool.status(android: android, ios: ios, bump: bump, disk: disk)
-        let color = running ? Theme.accent : passed.map { $0 ? Theme.ok : Theme.warning } ?? Theme.faint
-        return HStack(spacing: 8) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text).fixedSize()
-            Text(status.text).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-        }
-        .help("\(label): \(status.text)")
-    }
 }
 
 /// Free space on the home volume: read from the volume, no scan. What a scan found to remove, once

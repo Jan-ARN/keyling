@@ -20,14 +20,14 @@ final class PostHogPolicyTests: XCTestCase {
 
     private func allowed(_ d: PolicyDecision) -> Bool { if case .allow = d { return true } else { return false } }
 
-    func testWhatBotSends() {
+    func testTicketsAndQueriesInTheNamedProjects() {
         for path in ["/api/projects/1001/conversations/tickets/", "/api/projects/1001/conversations/tickets",
                      "/api/projects/1001/conversations/tickets/0190a1b2-c3d4/"] {
             XCTAssertTrue(allowed(check("GET", path)), path)
         }
         let hogql = #"{"query":{"kind":"HogQLQuery","query":"SELECT 1"}}"#
         XCTAssertTrue(allowed(check("POST", "/api/projects/1001/query/", body: hogql)))
-        XCTAssertTrue(allowed(check("POST", "/api/projects/1002/query/", body: hogql)), "a second project for queries")
+        XCTAssertTrue(allowed(check("POST", "/api/projects/1002/query/", body: hogql)), "any named project")
         XCTAssertTrue(allowed(check("POST", "/api/projects/1001/query", body: hogql)))
     }
 
@@ -70,11 +70,12 @@ final class PostHogPolicyTests: XCTestCase {
 
     func testConfigureAndValue() throws {
         var p = policy
-        try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog"))
+        XCTAssertThrowsError(try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog")), "projects must be named")
+        try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog", projects: [1001]))
         XCTAssertEqual(p.upstream, "eu.posthog.com")
         XCTAssertEqual(p.projects, [1001])
-        XCTAssertThrowsError(try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog", upstream: "evil.example.com")))
-        XCTAssertThrowsError(try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog", port: 1)))
+        XCTAssertThrowsError(try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog", upstream: "evil.example.com", projects: [1001])))
+        XCTAssertThrowsError(try PostHogPolicy.configure(&p, ProfileOptions(profile: "posthog", port: 1, projects: [1001])))
         XCTAssertThrowsError(try PostHogPolicy.normalizeValue("not-a-key"))
         XCTAssertNoThrow(try PostHogPolicy.normalizeValue("phx_" + String(repeating: "a", count: 40)))
         XCTAssertEqual(ph.authorization("phx_k"), "Bearer phx_k")

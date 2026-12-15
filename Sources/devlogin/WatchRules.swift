@@ -157,7 +157,7 @@ enum WatchRules {
             }
             guard reveals else { return nil }
             // A tool reading one item by name is how every CLI keeps its own login (wrangler, gh,
-            // npm helpers): alerting on each taught Jan to ignore Watch. What stealers read by
+            // npm helpers): alerting on each taught the user to ignore Watch. What stealers read by
             // name is a browser's cookie key, and Keyling's own items; those still alert.
             if let service, !isGuardedService(service) { return nil }
         } else if !alwaysSensitive.contains(verb) {
@@ -176,11 +176,12 @@ enum WatchRules {
     }
 
     /// Items worth a stealer's while by name: browser cookie keys, the GitHub and Claude Code
-    /// logins every npm worm goes for, Keyling's own, and my-bot's keys (which have a default rule).
+    /// logins every npm worm goes for, Keyling's own, and those an add-on names.
     static func isGuardedService(_ service: String) -> Bool {
         let s = service.lowercased()
         return service.hasSuffix(" Safe Storage") || claudeCodeLoginItems.contains(service) || s.hasPrefix("gh:")
-            || s == "github.com" || s.hasPrefix("dev-login") || s.hasPrefix("keyling") || s.hasPrefix("my-bot-")
+            || s == "github.com" || s.hasPrefix("dev-login") || s.hasPrefix("keyling")
+            || AddOns.guardedKeychainPrefixes.contains { s.hasPrefix($0) }
     }
 
     /// Claude Code reads its own sign-in from the keychain at start and on refresh. Only when the

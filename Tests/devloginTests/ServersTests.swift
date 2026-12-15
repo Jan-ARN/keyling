@@ -19,7 +19,7 @@ final class ServersTests: XCTestCase {
     }
 
     func testTypedAndPastedListsSplit() {
-        XCTAssertEqual(AccountMeta.splitServers("team.example.com, app.example.dev\nteam.example.com  "), ["team.example.com", "app.example.dev"])
+        XCTAssertEqual(AccountMeta.splitServers("team.example.com, app.example.dev\nTEAM.example.com  "), ["team.example.com", "app.example.dev"])
         XCTAssertEqual(AccountMeta.splitServers(" , "), [])
     }
 
@@ -30,6 +30,6 @@ final class ServersTests: XCTestCase {
         XCTAssertTrue(WebFillChecks.hostMatches("eu.team.example.com", hosts))
         XCTAssertFalse(WebFillChecks.hostMatches("evil-team.example.com", hosts))
         XCTAssertFalse(WebFillChecks.hostMatches("example.com", hosts))
-        XCTAssertEqual(WebFill.expectedHost("https://team.example.com/login"), "team.example.com")
+        XCTAssertEqual(WebFill.expectedHost("https://Team.example.com/login"), "team.example.com")
     }
 }

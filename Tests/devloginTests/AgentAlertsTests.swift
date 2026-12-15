@@ -4,7 +4,7 @@ import XCTest
 final class AgentRulesTests: XCTestCase {
     func testRulesComeFromTheSandboxLists() {
         let text = AgentRules.text()
-        for guarded in SecretReads.guarded {
+        for guarded in SecretReads.guarded(codeFolders: CodeFolders.load()) {
             XCTAssertTrue(text.contains(guarded.title), guarded.title)
             XCTAssertTrue(text.contains(guarded.place), guarded.place)
         }
@@ -100,8 +100,8 @@ final class AlertTextTests: XCTestCase {
 
     func testStuckMessage() {
         let event = StuckEvent(key: "k", kind: .locked, secretId: "gh", who: "Claude Code, Ghostty", repo: "my-app", started: Date())
-        XCTAssertEqual(AlertText.stuck([event], mac: "Jan's MacBook"),
-                       "Keyling on Jan's MacBook: an agent in my-app (Claude Code, Ghostty) is waiting: gh is locked. Unlock it on the Mac.")
+        XCTAssertEqual(AlertText.stuck([event], mac: "Alex's MacBook"),
+                       "Keyling on Alex's MacBook: an agent in my-app (Claude Code, Ghostty) is waiting: gh is locked. Unlock it on the Mac.")
         var other = event
         other.kind = .deleteApproval
         XCTAssertTrue(AlertText.stuck([event, other, other], mac: "m").hasSuffix("Unlock it on the Mac. And 2 more agents are waiting."))
@@ -167,7 +167,7 @@ final class AlertLogicTests: XCTestCase {
         tracker.begin("u", kind: .touchID, who: "w", repo: nil)
         clock += 30
         tracker.end("u", approved: false, idleSeconds: 2)
-        XCTAssertNil(tracker.all.first { $0.key == "u" }, "Jan was there and said no")
+        XCTAssertNil(tracker.all.first { $0.key == "u" }, "The user was there and said no")
         clock += StuckTracker.lifetime
         XCTAssertTrue(tracker.isEmpty, "dropped after its lifetime")
     }
@@ -228,7 +228,7 @@ final class AlertLogicTests: XCTestCase {
         alerts.tick(unlocked: [])
         clock += 121
         alerts.tick(unlocked: [])
-        XCTAssertEqual(sink.discord, [], "Jan is at the Mac")
+        XCTAssertEqual(sink.discord, [], "The user is at the Mac")
         away = true
         alerts.tracker.begin("b", kind: .deleteApproval, who: "Claude Code", repo: "y")
         alerts.tick(unlocked: [])
@@ -276,7 +276,7 @@ final class AlertLogicTests: XCTestCase {
         let sink = Sink()
         var away = false
         let alerts = center(away: { away }, sink: sink)
-        XCTAssertEqual(try alerts.notify("need gh", who: "Claude Code", repo: "x", caller: "c1"), .local("Jan is at the Mac"))
+        XCTAssertEqual(try alerts.notify("need gh", who: "Claude Code", repo: "x", caller: "c1"), .local("The user is at the Mac"))
         XCTAssertEqual(sink.local, ["Keyling on Mac: an agent in x (Claude Code) says: need gh"])
         away = true
         XCTAssertEqual(try alerts.notify("need gh https://x.com", who: "Claude Code", repo: "x", caller: "c1"), .discord)

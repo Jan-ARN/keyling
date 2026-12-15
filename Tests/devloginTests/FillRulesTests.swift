@@ -25,7 +25,7 @@ final class WebFillOriginTests: XCTestCase {
             (["[::1]:3000"], "http://[::1]:3001/", false),
             // Real domains: https only unless the server says http, subdomains allowed.
             (["team.example.com"], "https://team.example.com/login", true),
-            (["team.example.com"], "https://team.example.com/login", true),
+            (["TEAM.example.com"], "https://team.example.com/login", true),
             (["team.example.com"], "http://team.example.com/login", false),
             (["team.example.com"], "https://eu.team.example.com/", true),
             (["team.example.com"], "https://evil-team.example.com/", false),
@@ -63,11 +63,11 @@ final class WebFillOriginTests: XCTestCase {
 
     func testServerRules() {
         XCTAssertEqual(WebFillChecks.serverRule(" localhost:3000 "), .init(scheme: nil, host: "localhost", port: 3000, text: "localhost:3000"))
-        XCTAssertEqual(WebFillChecks.serverRule("HTTP://team.example.com/x")?.scheme, "http")
+        XCTAssertEqual(WebFillChecks.serverRule("HTTP://Team.example.com/x")?.scheme, "http")
         XCTAssertEqual(WebFillChecks.serverRule("[::1]:3000")?.host, "::1")
         XCTAssertNil(WebFillChecks.serverRule(""))
         XCTAssertNil(WebFillChecks.serverRule("ftp://team.example.com"))
-        XCTAssertEqual(WebFill.expectedHost("https://team.example.com/login"), "team.example.com")
+        XCTAssertEqual(WebFill.expectedHost("https://Team.example.com/login"), "team.example.com")
     }
 }
 

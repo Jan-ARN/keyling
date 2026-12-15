@@ -414,3 +414,17 @@ struct QuietDeleteButton: View {
             .padding(.top, 2)
     }
 }
+
+/// `▍DISK SPACE`: the small label above a big title.
+struct Eyebrow: View {
+    let text: String
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(Theme.sectionFont)
+            .tracking(1.1)
+            .foregroundStyle(Theme.muted)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+}

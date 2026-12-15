@@ -15,7 +15,7 @@ final class DiskSpaceRenderTests: XCTestCase {
         }
         let wt = DiskSpace.Removal.worktree(main: "/m", admin: "/m/.git/worktrees/x")
         return DiskSpaceModel(preview: [
-            item(.worktrees, "my-app-fix-42", "worktree of my-app · ~/workspace/my-app-fix-42", 1.9, .safe,
+            item(.worktrees, "my-app-42", "worktree of my-app · ~/workspace/my-app-42", 1.9, .safe,
                  ["Nothing in it is missing from git.", "Branch “fix/42-login-button-polish” is merged into master."], wt, days: 6),
             item(.worktrees, "my-app-dark-mode", "worktree of my-app · ~/workspace/my-app-dark-mode", 0.8, .check,
                  ["37 changed files not committed: “src/components/A2UI/A2UIMessageContent.tsx”, “src/stores/chat.ts”, “en.ts” and 34 more."], wt, days: 0.2),

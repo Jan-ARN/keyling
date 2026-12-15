@@ -29,12 +29,12 @@ final class ItemPagesRenderTests: XCTestCase {
         owner.email = "dev-owner@example.com"
         owner.role = "owner"
         owner.servers = ["team.example.dev", "api.example.dev"]
-        owner.icon = "myapi"
+        owner.icon = "github"
         var long = AccountMeta()
         long.email = "a-very-long-mailbox-name+checkout-flow-tests@subdomain.example-company.com"
         long.role = "editor"
-        long.servers = ["checkout-flow-workspace.example-company.com", "api.checkout-flow-workspace.example-company.com"]
-        long.description = "Used for checkout flow tests with two levels and a long note that wraps onto a second line."
+        long.servers = ["a-very-long-workspace-name.example-company.com", "api.a-very-long-workspace-name.example-company.com"]
+        long.description = "Used for checkout flow tests with two steps and a long note that wraps onto a second line."
         var prod = AccountMeta()
         prod.email = "support-readonly@example.com"
         prod.environment = .prod
@@ -107,7 +107,7 @@ final class ItemPagesRenderTests: XCTestCase {
             try WindowRenderer.render(AnyView(CommandPalette(items: items, onClose: {}).background(Theme.background)), store: store,
                                       size: ShellRenderTests.sizes[0].1, dark: dark,
                                       to: dir.appendingPathComponent("palette-items-\(dark ? "dark" : "light").png"))
-            for (label, selected, query) in [("picker", "myapi", ""), ("picker-none", nil, ""), ("picker-search", nil, "git"),
+            for (label, selected, query) in [("picker", "github", ""), ("picker-none", nil, ""), ("picker-search", nil, "git"),
                                               ("picker-nomatch", nil, "zzz")] as [(String, String?, String)] {
                 let picker = IconPicker(selected: selected, name: "Dev owner", query: query) { _ in }
                     .background(Theme.surfaceRaised)

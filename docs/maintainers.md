@@ -19,7 +19,7 @@ and signs `tag + commit + checksum` with the same key. If the wait runs out:
 
 The public key lives in `release-signers` and is compiled into the app (`ReleaseSigning.swift`, a
 test keeps both equal). A new key reaches users only through a release signed with the old one.
-The repository the updater checks is compiled into `Updater.swift` and `UpdaterDownload.swift`.
+The repository the updater checks and the bundle id are compiled into `BuildIdentity.swift`.
 
 ## CI
 

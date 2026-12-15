@@ -564,7 +564,7 @@ struct ContentView: View {
                                tile: ItemTile(icon: secret.icon, name: secret.id, size: 20, unlocked: secret.unlocked,
                                               placeholder: "key.fill")) { pick("secret:\(secret.id)") })
         }
-        for tool in Tool.allCases {
+        for tool in Tool.tabOrder {
             items.append(.init(id: tool.tag, symbol: tool.symbol, title: tool.title, kind: "Tool") { pick(tool.tag) })
         }
         return items

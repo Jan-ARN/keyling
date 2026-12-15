@@ -48,7 +48,7 @@ final class ReleaseSigningTests: XCTestCase {
     }
 
     private func tagPayload(name: String = "v1.3.0", object: String? = nil) -> String {
-        "object \(object ?? commit)\ntype commit\ntag \(name)\ntagger Jan <x@users.noreply.github.com> 1764800000 +0100\n\nWhat's new\n"
+        "object \(object ?? commit)\ntype commit\ntag \(name)\ntagger the user <x@users.noreply.github.com> 1764800000 +0100\n\nWhat's new\n"
     }
 
     // MARK: The key
@@ -67,7 +67,7 @@ final class ReleaseSigningTests: XCTestCase {
         let payload = tagPayload()
         let tag = payload + (try sign(payload, namespace: "git"))
         XCTAssertEqual(ReleaseSigning.verifyTag(tag, release: release, signers: signers), .valid)
-        XCTAssertEqual(ReleaseSigning.verifyTag(tag, release: release), .wrongKey, "the throwaway key is not Jan's")
+        XCTAssertEqual(ReleaseSigning.verifyTag(tag, release: release), .wrongKey, "the throwaway key is not the user's")
         XCTAssertEqual(ReleaseSigning.verifyTag(payload, release: release, signers: signers), .unsigned)
         XCTAssertEqual(ReleaseSigning.verifyTag(nil, release: release, signers: signers), .unreadable)
         XCTAssertEqual(ReleaseSigning.verifyTag(tag.replacingOccurrences(of: "What's new", with: "What's NEW"), release: release, signers: signers),
@@ -86,7 +86,7 @@ final class ReleaseSigningTests: XCTestCase {
         let work = dir.appendingPathComponent("repo")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let git = "/usr/bin/git"
-        let id = ["-c", "user.name=Jan", "-c", "user.email=x@users.noreply.github.com", "-c", "commit.gpgsign=false"]
+        let id = ["-c", "user.name=the user", "-c", "user.email=x@users.noreply.github.com", "-c", "commit.gpgsign=false"]
         try run(git, ["init", "-q"], in: work)
         try run(git, id + ["commit", "-q", "--allow-empty", "-m", "first"], in: work)
         try run(git, id + ["-c", "gpg.format=ssh", "-c", "user.signingkey=\(key.path)", "-c", "gpg.ssh.program=/usr/bin/ssh-keygen",
@@ -112,7 +112,7 @@ final class ReleaseSigningTests: XCTestCase {
     func testDownloadSignatureBindsTagCommitAndChecksum() throws {
         let sig = try sign(ReleaseSigning.downloadMessage(tag: "v1.3.0", commit: commit, sha256: sha), namespace: "keyling-release")
         XCTAssertTrue(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.3.0", commit: commit, sha256: sha, signers: signers))
-        XCTAssertFalse(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.3.0", commit: commit, sha256: sha), "only Jan's key")
+        XCTAssertFalse(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.3.0", commit: commit, sha256: sha), "only the user's key")
         XCTAssertFalse(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.3.0", commit: commit, sha256: String(repeating: "6", count: 64), signers: signers))
         XCTAssertFalse(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.4.0", commit: commit, sha256: sha, signers: signers))
         XCTAssertFalse(ReleaseSigning.verifyDownload(signature: sig, tag: "v1.3.0", commit: String(repeating: "d", count: 40), sha256: sha, signers: signers))

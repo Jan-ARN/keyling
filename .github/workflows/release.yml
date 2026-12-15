@@ -47,7 +47,7 @@ jobs:
         run: |
           plist=build/Keyling.app/Contents/Info.plist
           get() { plutil -extract "$1" raw -o - "$plist"; }
-          [[ $(get CFBundleIdentifier) == io.github.jan-arn.keyling ]]
+          [[ $(get CFBundleIdentifier) == "$(plutil -extract CFBundleIdentifier raw -o - Info.plist)" ]]
           [[ $(get KeylingVersion) == "$TAG" ]]
           [[ $(get KeylingCommit) == "$GITHUB_SHA" ]]
           [[ $(get KeylingDirty) == false ]]

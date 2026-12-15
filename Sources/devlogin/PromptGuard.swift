@@ -56,7 +56,7 @@ enum PromptGuard {
         """
     }
 
-    /// Reads the hook's JSON from stdin. Exit 2 blocks the prompt and shows stderr to Jan.
+    /// Reads the hook's JSON from stdin. Exit 2 blocks the prompt and shows stderr to the user.
     static func main() -> Int32 {
         let input = FileHandle.standardInput.readDataToEndOfFile()
         guard let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any],

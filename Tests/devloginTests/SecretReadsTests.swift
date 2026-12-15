@@ -81,6 +81,9 @@ final class SecretReadsTests: XCTestCase {
     func testExceptionsFileAndSupportFolderAreWriteProtected() {
         let text = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [])
         XCTAssertTrue(ShellSandbox.isProtected(support + "/" + SecretReads.exceptionsName, home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(support + "/" + CodeFolders.fileName, home: home, support: support),
+                      "the code folders decide where .env files are guarded")
+        XCTAssertTrue(text.contains(support + "/" + CodeFolders.fileName))
         let allowSupport = try! XCTUnwrap(text.range(of: "(subpath \"\(support)\")")).lowerBound
         let denyRename = try! XCTUnwrap(text.range(of: "(deny file-write-unlink (literal \"\(support)\"))")).lowerBound
         XCTAssertLessThan(allowSupport, denyRename)

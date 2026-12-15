@@ -122,7 +122,7 @@ enum Proxy {
             guard !session.noPrompt else {
                 throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
             }
-            // Records with a fixed upstream (myapi, PostHog) name it, from the sealed policy: the
+            // Records with a fixed upstream (PostHog) name it, from the sealed policy: the
             // same path means something else on prod than on dev.
             var what = PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: detail)
             if let host = profile.upstream(session.policy) {
@@ -184,7 +184,7 @@ enum Proxy {
         }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked; only the user can unlock it "
             + "(`keyling unlock \(session.id)` or the Keyling app)")
-        // The agent now waits for Jan; Keyling tells him on Discord if that takes too long.
+        // The agent now waits for the user; Keyling tells them on Discord if that takes too long.
         AgentServer.alerts.begin("locked:\(session.id):\(session.caller.group)", kind: .locked, secretId: session.id,
                                  caller: session.caller, pid: session.pid)
         guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }

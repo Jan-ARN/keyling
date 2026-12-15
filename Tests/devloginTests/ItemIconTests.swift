@@ -9,7 +9,7 @@ final class ItemIconTests: XCTestCase {
         owner.email = "dev-owner@example.com"
         owner.role = "owner"
         owner.servers = ["dev-owner.example.com", "api.example.dev"]
-        owner.description = "Owns the dev workspace"
+        owner.description = "Owner of the dev workspace"
         var prod = AccountMeta()
         prod.email = "support-readonly@example.com"
         prod.environment = .prod
@@ -41,7 +41,7 @@ final class ItemIconTests: XCTestCase {
         XCTAssertEqual(try listOutput(accounts, json: false), """
             dev-owner  (dev)  dev-owner@example.com
                 role: owner, server: dev-owner.example.com, api.example.dev
-                Owns the dev workspace
+                Owner of the dev workspace
             prod-support  (prod)  support-readonly@example.com  [not for agents]
                 web only
 
@@ -68,9 +68,9 @@ final class ItemIconTests: XCTestCase {
 
     func testLoginIconRoundTrips() throws {
         var meta = AccountMeta()
-        meta.icon = "myapi"
+        meta.icon = "posthog"
         let back = try JSONDecoder().decode(AccountMeta.self, from: JSONEncoder().encode(meta))
-        XCTAssertEqual(back.icon, "myapi")
+        XCTAssertEqual(back.icon, "posthog")
     }
 
     func testOldSecretRecordsDecodeWithoutAnIcon() throws {

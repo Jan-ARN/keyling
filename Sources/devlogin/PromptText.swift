@@ -45,7 +45,7 @@ enum PromptText {
     /// The `localizedReason` for a Touch ID prompt: WHAT, for how long, and WHO is asking, e.g.
     /// "use GitHub for 15 min · asked by Claude Code · gh pr view". `what` is a verb phrase, since
     /// macOS reads it after "<App> is trying to"; it must not name the app. WHAT gets most of the
-    /// budget (it is what Jan approves), WHO and the duration have their own caps so nothing can
+    /// budget (it is what the user approves), WHO and the duration have their own caps so nothing can
     /// push them out, and the context gets what is left or is dropped. The result is never empty
     /// (LocalAuthentication throws on an empty reason).
     static func touchID(_ what: String, window: Int? = nil, by who: String? = nil, context: String? = nil) -> String {

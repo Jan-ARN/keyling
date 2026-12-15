@@ -42,7 +42,7 @@ struct RoutePattern: Equatable {
         self.segments = segments
     }
 
-    /// Rules Jan adds with `keyling policy allow`: one write method and a path of literal
+    /// Rules the user adds with `keyling policy allow`: one write method and a path of literal
     /// segments and `*`. No `**`: an extra rule names exactly one endpoint shape.
     static func parseExtra(_ spec: String) throws -> RoutePattern {
         let parts = spec.split(separator: " ")
@@ -78,9 +78,9 @@ struct RoutePattern: Equatable {
 
 /// How much one Touch ID buys, per profile. Sealed in the policy, so changing it needs Touch ID.
 enum Tier: String, Codable, CaseIterable {
-    /// Idle window (15 min by default), at most 8 h, closes on screen lock, sleep and logout. gh, myapi prod.
+    /// Idle window (15 min by default), at most 8 h, closes on screen lock, sleep and logout. gh.
     case a = "A"
-    /// One prompt per 8 h. Survives screen lock; closes on sleep and logout. myapi dev, PostHog, web-app.
+    /// One prompt per 8 h. Survives screen lock; closes on sleep and logout. PostHog.
     case b = "B"
     /// No prompt. The value is still sealed, so only Keyling's agent uses it, and only for a session
     /// it checked (Discord webhooks).
@@ -142,7 +142,7 @@ struct ProxyProfile {
     /// holds no capability (a browser behind a dev server) and the peer check alone decides.
     var capabilityFormat: String? = "token %s"
     /// Requests that may come without the capability (still from a checked session); they go
-    /// upstream without any credential. The myapi CLI fetches its API spec that way.
+    /// upstream without any credential (a CLI that fetches its API spec unauthenticated).
     var publicRead: (_ method: String, _ path: String) -> Bool = { _, _ in false }
     var injection: Injection = .header("token %s")
     let decide: (ProxyRequest, PolicyContext) -> PolicyDecision
@@ -172,6 +172,17 @@ struct ProxyProfile {
     var valueNames: (String) -> [String]? = { _ in nil }
     /// Why `keyling exec` refuses these program arguments, or nil (gh has GhArgs instead).
     var refuseArgs: ([String]) -> String? = { _ in nil }
+    /// What `keyling exec` puts in the program's environment for this profile's session. By
+    /// default the capability in the secret's variable.
+    var execEnvironment: (ExecEnv.Grant) -> [String: String] = { [$0.policy.envVar: $0.capability] }
+    /// Variables of the caller's own, by prefix, that `keyling exec` drops so they can't point the
+    /// program at another host or key (`ACME_`).
+    var droppedEnvPrefixes: [String] = []
+    /// For profiles whose rules differ between prod and dev: what each one allows, in words. Nil:
+    /// the profile has one set of rules and no environment.
+    var environmentNote: ((AccountEnvironment) -> String)? = nil
+    /// The profile's lines in `keyling secret add --profile` help: its options and what goes on stdin.
+    var usage: String = ""
 
     var socketName: String? {
         if case .unix(let name) = transport { return name }
@@ -206,7 +217,7 @@ struct ProxyProfile {
     }
 
     /// Every profile Keyling knows, by name.
-    static let all: [ProxyProfile] = [.github, .posthog, .discord, .myapi, .webApp]
+    static let all: [ProxyProfile] = [.github, .posthog, .discord] + AddOns.profiles
 
     static func named(_ name: String) -> ProxyProfile? {
         all.first { $0.name == name }

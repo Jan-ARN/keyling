@@ -1,6 +1,6 @@
 import Foundation
 
-/// Discord webhooks for my-bot's events. A webhook URL is its own credential, so the program
+/// Discord webhooks, one per named event. A webhook URL is its own credential, so the program
 /// never sees one: it posts to `/hook/<event>` on discord.sock, and Keyling sends the post to
 /// `/api/webhooks/{id}/{token}` from the sealed value. Tier C: no Touch ID, still only through a
 /// session the agent checked.
@@ -48,7 +48,7 @@ enum DiscordPolicy {
     /// `{"event": "<id>/<token>"}`: only the parts Keyling needs, and only Discord's own host.
     static func normalizeValue(_ value: String) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any], !object.isEmpty else {
-            throw CLIError(#"give the webhooks as one JSON object: {"prOpened": "https://discord.com/api/webhooks/…", …}"#)
+            throw CLIError(#"give the webhooks as one JSON object: {"agentStuck": "https://discord.com/api/webhooks/…", …}"#)
         }
         guard object.count <= maxHooks else { throw CLIError("at most \(maxHooks) webhooks") }
         var hooks: [String: String] = [:]
@@ -99,5 +99,6 @@ extension ProxyProfile {
         subject: "Discord webhooks",
         configure: DiscordPolicy.configure,
         normalizeValue: DiscordPolicy.normalizeValue,
-        valueNames: DiscordPolicy.names)
+        valueNames: DiscordPolicy.names,
+        usage: #"webhooks on stdin as JSON {"agentDone": "https://discord.com/api/webhooks/…", …}"#)
 }

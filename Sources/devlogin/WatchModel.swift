@@ -145,7 +145,7 @@ struct WatchEventLog: Codable, Equatable {
 // MARK: - Allowlist ("That was me")
 
 /// One precise exception. Every field that is set must match. Kept as data in
-/// watch-allowlist.json so Jan (or a support answer) can read and edit it.
+/// watch-allowlist.json so the user (or a support answer) can read and edit it.
 struct WatchRule: Codable, Equatable, Identifiable, Hashable {
     var id: UUID = UUID()
     var detector: WatchDetector
@@ -189,13 +189,9 @@ struct WatchSubject {
 }
 
 enum WatchAllowlist {
-    /// Built in, and also written into the file on first run so it can be edited:
-    /// my-bot reads its own PostHog and Discord keys from the keychain.
+    /// Built in from the add-on, and also written into the file on first run so it can be edited.
     static func defaults(home: String = Home.path) -> [WatchRule] {
-        [WatchRule(detector: .keychain, verbs: ["find-generic-password"],
-                   services: ["my-bot-posthog", "my-bot-discord-*"],
-                   ancestorName: "node", ancestorScriptPrefix: home + "/workspace/my-bot/",
-                   note: "my-bot reads its own keys")]
+        AddOns.watchRules(home: home)
     }
 
     static func matches(_ rule: WatchRule, _ s: WatchSubject) -> Bool {

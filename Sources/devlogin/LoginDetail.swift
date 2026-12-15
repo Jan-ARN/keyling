@@ -164,7 +164,7 @@ struct AccountDetail: View {
         }
         RowDivider()
         FormRow("Role") {
-            TextField("Role", text: $draft.meta.role, prompt: Text("owner, admin, editor…").foregroundStyle(.tertiary))
+            TextField("Role", text: $draft.meta.role, prompt: Text("owner, admin, viewer…").foregroundStyle(.tertiary))
         }
         RowDivider()
         FormRow(draft.meta.servers.count > 1 ? "Servers" : "Server") {
@@ -296,7 +296,7 @@ struct AccountDetail: View {
 
 // MARK: - Servers
 
-/// The hosts a login works on, as chips: the web UI, the API the mobile app uses, a workspace.
+/// The hosts a login works on, as chips: the web UI, the API, any other host.
 /// Return, a comma or a space turns what was typed into a chip, a pasted list is split, and ⌫ in
 /// the empty field removes the last chip.
 struct ServerField: View {
@@ -324,7 +324,7 @@ struct ServerField: View {
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
             TextField("Server", text: $pending,
-                      prompt: Text(servers.isEmpty ? "Optional, e.g. team.example.com" : "Add another").foregroundStyle(.tertiary))
+                      prompt: Text(servers.isEmpty ? "Optional, e.g. app.example.com" : "Add another").foregroundStyle(.tertiary))
                 .frame(minWidth: 140)
                 .onSubmit(commit)
                 .onChange(of: pending) { _, text in

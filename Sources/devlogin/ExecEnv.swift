@@ -48,26 +48,10 @@ enum ExecEnv {
     /// redirects or loads code, plus each session's capability (and port).
     static func proxied(_ base: [String: String], grants: [Grant]) -> [String: String] {
         var env = base.filter { !isDropped($0.key) && !isNodeVariable($0.key) }
+        let dropped = grants.flatMap(\.profile.droppedEnvPrefixes).map { $0.uppercased() }
+        env = env.filter { variable in !dropped.contains { variable.key.uppercased().hasPrefix($0) } }
         for grant in grants {
-            if grant.profile.name == "myapi" {
-                env = env.filter { !$0.key.uppercased().hasPrefix("MYAPI_") }
-            }
-        }
-        for grant in grants {
-            switch grant.profile.name {
-            case "myapi":
-                env["MYAPI_API_KEY"] = grant.capability
-                if let port = grant.port { env["MYAPI_BASE_URL"] = "http://127.0.0.1:\(port)" }
-            case "web-app":
-                // The browser sends a placeholder; the dev server's /api proxy goes to Keyling,
-                // which adds the stored token. Empty API domain: the app uses a same-origin /api.
-                if let port = grant.port { env["API_PROXY_TARGET"] = "http://127.0.0.1:\(port)" }
-                env["APP_API_DOMAIN"] = ""
-                env["REACT_APP_API_TOKEN"] = "Bearer keyling"
-                if let origin = grant.policy.originPort { env["PORT"] = String(origin) }
-            default:
-                env[grant.policy.envVar] = grant.capability
-            }
+            env.merge(grant.profile.execEnvironment(grant)) { _, new in new }
         }
         return env
     }

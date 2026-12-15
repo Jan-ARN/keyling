@@ -34,7 +34,8 @@ struct BuildStamp: Equatable {
     var builtAt: Date?
     var source: String?
 
-    static let defaultSource = Home.path + "/workspace/dev-login"
+    /// Where a build without a source stamp (a CI bundle) assumes its checkout is.
+    static var defaultSource: String { (CodeFolders.absolute().first ?? Home.path) + "/keyling" }
 
     init(version: String? = nil, baseVersion: String? = nil, commit: String? = nil, commitDate: Date? = nil, branch: String? = nil,
          dirty: Bool = false, builtAt: Date? = nil, source: String? = nil) {
@@ -142,7 +143,7 @@ struct CheckoutFacts: Equatable {
     var hasFilter = false
 }
 
-/// The update the window offers: a release, or for Jan the newest local main.
+/// The update the window offers: a release, or for the user the newest local main.
 struct UpdateOffer: Equatable {
     enum Kind: Equatable {
         case release(RemoteRelease)
@@ -172,7 +173,7 @@ struct UpdateOffer: Equatable {
 enum UpdateCheck {
     static let branch = "main"
     /// Compiled in: the repo's own config is writable by agents, so it can't say where releases come from.
-    static let remote = "git@github.com:Jan-ARN/keyling.git"
+    static let remote = "git@github.com:\(BuildIdentity.releaseRepo).git"
     static let listCap = 30
 
     /// One git read in the checkout: trimmed stdout, or nil when git failed.
@@ -321,7 +322,7 @@ enum UpdateCheck {
         }
     }
 
-    /// Jan's own way to build unreleased work: local main, in the checkout.
+    /// The user's own way to build unreleased work: local main, in the checkout.
     static func latestMainOffer(installed: BuildStamp, exists: Bool, git: Git) -> UpdateOffer? {
         let f = facts(exists: exists, git: git)
         guard let main = f.main, main != installed.commit else { return nil }
@@ -517,7 +518,7 @@ struct SwapResult: Equatable {
 }
 
 enum UpdateCommand {
-    /// Through a login, interactive zsh, as in a terminal, so swift and codesign come from Jan's PATH.
+    /// Through a login, interactive zsh, as in a terminal, so swift and codesign come from the user's PATH.
     static func arguments(buildDir: String, pid: Int32, target: String, source: String) -> [String] {
         ["/bin/zsh", "-l", "-i", "-c", #"exec "$@""#, "zsh", buildDir + "/build.sh", "update", "--pid", String(pid), "--expect", target,
          "--source", source]
@@ -623,7 +624,7 @@ enum PrebuiltFetch {
 
 // MARK: - The app's updater
 
-/// Watches GitHub for new releases and installs one when Jan clicks "Update and Restart". Only the
+/// Watches GitHub for new releases and installs one when the user clicks "Update and Restart". Only the
 /// app UI starts an update; there is no CLI, socket or URL way in.
 final class UpdateCenter: NSObject, ObservableObject {
     static let shared = UpdateCenter()
@@ -644,7 +645,7 @@ final class UpdateCenter: NSObject, ObservableObject {
     @Published var latestMain: UpdateOffer?
     @Published var activity: Activity = .idle
     @Published var notice: String?
-    /// A newer release whose tag is not signed by Jan's key: said in the window, never offered.
+    /// A newer release whose tag is not signed by the user's key: said in the window, never offered.
     @Published var refusal: String?
     @Published var installed = BuildStamp.current
     @Published var lastChecked: Date?
@@ -887,7 +888,7 @@ final class UpdateCenter: NSObject, ObservableObject {
     private func run(_ argv: [String], buildDir: String, source: String) {
         let process = ReleaseProcess()
         self.process = process
-        let env = AndroidRelease.environment(home: Home.path, user: AndroidRelease.userName, tmp: Home.temporary.path)
+        let env = ReleaseProcess.environment(home: Home.path, user: ReleaseProcess.userName, tmp: Home.temporary.path)
         do {
             try process.start(argv: argv, environment: env, directory: buildDir,
                               onLines: { [weak self] lines in

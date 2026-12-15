@@ -27,7 +27,7 @@ final class UpdaterTests: XCTestCase {
             "CFBundleShortVersionString": "1.3.0", "CFBundleVersion": "1",
             "KeylingVersion": "v1.3.0", "KeylingBaseVersion": "v1.3.0", "KeylingCommit": a,
             "KeylingCommitDate": "2026-12-03T10:00:00+01:00", "KeylingBranch": "main", "KeylingDirty": false,
-            "KeylingBuiltAt": "2026-12-04T09:12:00Z", "KeylingSource": "/Users/me/workspace/dev-login",
+            "KeylingBuiltAt": "2026-12-04T09:12:00Z", "KeylingSource": "/Users/me/src/keyling",
         ])
         XCTAssertEqual(stamp.version, "v1.3.0")
         XCTAssertEqual(stamp.short, "aaaaaaa")
@@ -36,7 +36,7 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNotNil(stamp.builtAt)
         let text = stamp.versionText(home: "/Users/me")
         XCTAssertTrue(text.hasPrefix("keyling v1.3.0\ncommit aaaaaaa on main, 2026-12-03"), text)
-        XCTAssertTrue(text.hasSuffix("source ~/workspace/dev-login"), text)
+        XCTAssertTrue(text.hasSuffix("source ~/src/keyling"), text)
         XCTAssertFalse(text.contains("uncommitted"))
     }
 
@@ -123,8 +123,8 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNil(UpdateCheck.latestMainOffer(installed: BuildStamp(commit: c), exists: true,
                                                  git: fakeGit(checkout(main: b, extra: ["merge-base --is-ancestor \(b) \(c)": ""]))),
                      "main is older than what is installed")
-        XCTAssertEqual(UpdateCheck.mainBlockers(CheckoutFacts(exists: false), path: "~/workspace/dev-login"),
-                       ["Keyling's source folder ~/workspace/dev-login is missing or is not a git checkout."])
+        XCTAssertEqual(UpdateCheck.mainBlockers(CheckoutFacts(exists: false), path: "~/src/keyling"),
+                       ["Keyling's source folder ~/src/keyling is missing or is not a git checkout."])
     }
 
     func testReleaseOfferReadsNotesOnlyFromTheTagGitHubListed() {
@@ -286,8 +286,8 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try Prebuilt.parseAssets(Data(json.utf8), tag: "v1.3.0").get().zip.id, 1)
         if case .success = Prebuilt.parseAssets(Data(json.utf8), tag: "v1.4.0") { XCTFail("another tag's release") }
         if case .success = Prebuilt.parseAssets(Data("<html>".utf8), tag: "v1.3.0") { XCTFail("not JSON") }
-        XCTAssertEqual(Prebuilt.assetURL(zip).absoluteString, "https://api.github.com/repos/Jan-ARN/keyling/releases/assets/1")
-        XCTAssertEqual(Prebuilt.releaseURL(tag: "v1.3.0")?.absoluteString, "https://api.github.com/repos/Jan-ARN/keyling/releases/tags/v1.3.0")
+        XCTAssertEqual(Prebuilt.assetURL(zip).absoluteString, "https://api.github.com/repos/\(BuildIdentity.releaseRepo)/releases/assets/1")
+        XCTAssertEqual(Prebuilt.releaseURL(tag: "v1.3.0")?.absoluteString, "https://api.github.com/repos/\(BuildIdentity.releaseRepo)/releases/tags/v1.3.0")
         XCTAssertNil(Prebuilt.releaseURL(tag: "v1.3.0/../../x"))
     }
 
@@ -312,12 +312,12 @@ final class UpdaterTests: XCTestCase {
             XCTAssertFalse(Prebuilt.redirectAllowed(URL(string: bad)), bad)
         }
         XCTAssertFalse(Prebuilt.redirectAllowed(nil))
-        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0, or the gh token can't see Jan-ARN/keyling.")
-        XCTAssertEqual(Prebuilt.httpReason(401, tag: "v1.3.0"), "GitHub refused the download (HTTP 401). The gh token may not reach Jan-ARN/keyling.")
+        XCTAssertEqual(Prebuilt.httpReason(404, tag: "v1.3.0"), "GitHub has no ready-made build of v1.3.0, or the gh token can't see \(BuildIdentity.releaseRepo).")
+        XCTAssertEqual(Prebuilt.httpReason(401, tag: "v1.3.0"), "GitHub refused the download (HTTP 401). The gh token may not reach \(BuildIdentity.releaseRepo).")
         XCTAssertEqual(Prebuilt.httpReason(302, tag: "v1.3.0"), "GitHub sent the download somewhere Keyling does not trust.")
     }
 
-    private func info(commit: String, id: String = "io.github.jan-arn.keyling", version: String = "v1.3.0", dirty: Bool = false) -> [String: Any] {
+    private func info(commit: String, id: String = BuildIdentity.bundleID, version: String = "v1.3.0", dirty: Bool = false) -> [String: Any] {
         ["CFBundleIdentifier": id, "KeylingCommit": commit, "KeylingVersion": version, "KeylingDirty": dirty]
     }
 
@@ -470,13 +470,15 @@ final class UpdaterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let checkout = root.appendingPathComponent("checkout")
         try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: repo.appendingPathComponent("build.sh"), to: checkout.appendingPathComponent("build.sh"))
+        for file in ["build.sh", "Info.plist"] {
+            try FileManager.default.copyItem(at: repo.appendingPathComponent(file), to: checkout.appendingPathComponent(file))
+        }
         _ = try git(["init", "-q"], in: checkout)
-        _ = try git(["add", "build.sh"], in: checkout)
+        _ = try git(["add", "build.sh", "Info.plist"], in: checkout)
         _ = try git(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x"], in: checkout)
         _ = try git(["tag", "v1.3.0"], in: checkout)
         let head = try git(["rev-parse", "HEAD"], in: checkout)
-        // Should a refusal ever stop firing, codesign fails here instead of signing with Jan's identity.
+        // Should a refusal ever stop firing, codesign fails here instead of signing with a real identity.
         let noIdentity = String(repeating: "0", count: 40)
 
         func attempt(_ info: [String: Any], sha: String? = nil, extra: String? = nil) throws -> String {
@@ -488,7 +490,7 @@ final class UpdaterTests: XCTestCase {
             let (code, out) = try runBash([checkout.appendingPathComponent("build.sh").path, "install-prebuilt", "--pid", "999999", "--expect", head,
                                            "--zip", zipFile.path, "--sha256", try sha ?? Prebuilt.sha256(ofFile: zipFile), "--source", checkout.path],
                                           env: ["HOME": home.path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-                                                "DEVLOGIN_SIGN_KEYCHAIN": home.appendingPathComponent("none").path, "DEVLOGIN_SIGN_IDENTITY": noIdentity])
+                                                "KEYLING_SIGN_KEYCHAIN": home.appendingPathComponent("none").path, "KEYLING_SIGN_IDENTITY": noIdentity])
             XCTAssertEqual(code, 1, out)
             XCTAssertFalse(out.contains("::stage signing"), out)
             XCTAssertTrue(out.contains("::stage verifying"), out)
@@ -502,7 +504,17 @@ final class UpdaterTests: XCTestCase {
         let wrongHead = try runBash([checkout.appendingPathComponent("build.sh").path, "install-prebuilt", "--pid", "999999", "--expect", a,
                                      "--zip", checkout.appendingPathComponent("build.sh").path, "--sha256", String(repeating: "e", count: 64)],
                                     env: ["HOME": root.appendingPathComponent("home").path, "GIT_CONFIG_GLOBAL": "/dev/null",
-                                          "DEVLOGIN_SIGN_IDENTITY": noIdentity])
+                                          "KEYLING_SIGN_IDENTITY": noIdentity])
         XCTAssertTrue(wrongHead.1.contains("::failed The checkout moved to another commit"), wrongHead.1)
+    }
+}
+
+final class BuildIdentityTests: XCTestCase {
+    /// build.sh signs with Info.plist's id and the updater checks downloads against BuildIdentity's.
+    func testInfoPlistAndBuildIdentityAgree() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appendingPathComponent("Info.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        XCTAssertEqual(plist?["CFBundleIdentifier"] as? String, BuildIdentity.bundleID)
     }
 }

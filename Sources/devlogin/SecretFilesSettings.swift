@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class SecretExceptionsModel: ObservableObject {
     @Published private(set) var exceptions: [SecretReads.Exception] = []
+    @Published private(set) var codeFolders: [String] = CodeFolders.defaultFolders
     @Published var lifetime = SecretReads.Lifetime.forever
     @Published private(set) var problem: String?
     @Published private(set) var asking = false
@@ -17,16 +18,51 @@ final class SecretExceptionsModel: ObservableObject {
     }
 
     #if DEBUG
-    init(preview: [SecretReads.Exception]) {
+    init(preview: [SecretReads.Exception], codeFolders: [String] = CodeFolders.defaultFolders) {
         url = SecretReads.exceptionsURL
         frozen = true
         exceptions = preview
+        self.codeFolders = codeFolders
     }
     #endif
 
     func reload() {
         guard !frozen else { return }
         exceptions = SecretReads.load(from: url)
+        codeFolders = CodeFolders.load()
+    }
+
+    /// Guards more, so no Touch ID.
+    func addCodeFolder(_ picked: URL) {
+        guard !frozen else { return }
+        do {
+            let folder = try CodeFolders.relative(picked.path)
+            guard !codeFolders.contains(folder) else { return }
+            try CodeFolders.save(codeFolders + [folder])
+            problem = nil
+        } catch {
+            problem = "\(error)"
+        }
+        reload()
+    }
+
+    /// Guards less: agents could then read `.env` files there. Touch ID.
+    func removeCodeFolder(_ folder: String) {
+        guard !frozen, !asking else { return }
+        asking = true
+        problem = nil
+        let remaining = codeFolders.filter { $0 != folder }
+        Task.detached { [weak self] in
+            var problem: String?
+            do {
+                guard !remaining.isEmpty else { throw CLIError("keep at least one code folder") }
+                try TouchID.confirm("stop guarding .env files in ~/\(folder)")
+                try CodeFolders.save(remaining)
+            } catch {
+                problem = "Not removed: \(error)"
+            }
+            await self?.finished(problem)
+        }
     }
 
     /// Only from this window: no CLI, socket or hook can add one.
@@ -79,7 +115,7 @@ struct SecretFilesSettings: View {
     var body: some View {
         Form {
             Section {
-                ForEach(SecretReads.guarded, id: \.title) { item in
+                ForEach(SecretReads.guarded(codeFolders: model.codeFolders), id: \.title) { item in
                     LabeledContent(item.title) {
                         Text(item.place).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     }
@@ -88,6 +124,22 @@ struct SecretFilesSettings: View {
                 Text("Agents can't read these secret files")
             } footer: {
                 Text("Commands agents run (Bash) get \"Operation not permitted\". You still can, and so can Keyling.")
+            }
+            Section {
+                ForEach(model.codeFolders, id: \.self) { folder in
+                    HStack {
+                        Text("~/" + folder)
+                        Spacer()
+                        Button("Remove") { model.removeCodeFolder(folder) }
+                            .disabled(model.asking || model.codeFolders.count == 1)
+                    }
+                }
+                Button("Add a folder…") { pickCodeFolder() }
+                    .disabled(model.asking)
+            } header: {
+                Text("Code folders")
+            } footer: {
+                Text("Where your checkouts live. Agents can't read .env files here, the key scan and Disk space look here, and Watch checks the repos' hooks. Removing one needs Touch ID.")
             }
             Section {
                 if model.exceptions.isEmpty {
@@ -120,6 +172,17 @@ struct SecretFilesSettings: View {
         .formStyle(.grouped)
         .frame(width: 560, height: 760)
         .onAppear { model.reload() }
+    }
+
+    private func pickCodeFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add"
+        panel.message = "A folder in your home folder that holds your code."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.addCodeFolder(url)
     }
 
     private func pick() {

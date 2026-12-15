@@ -34,8 +34,6 @@ final class RenderPagesTests: XCTestCase {
         WatchCenter.shared.preview(Self.snapshot)
         HomeModels.override = ShellRenderTests.homeModels
         defer { HomeModels.override = nil }
-        AndroidReleaseModel.shared.preview(checkouts: ReleaseFixtures.checkouts, history: ReleaseFixtures.history,
-                                           present: ReleaseFixtures.present)
         let alert = Self.snapshot.events[0].id
 
         let pages: [(String, AnyView, Bool)] = [
@@ -49,7 +47,7 @@ final class RenderPagesTests: XCTestCase {
             ("new-secret", AnyView(ContentView(selection: nil, creatingSecret: true)), true),
             ("new-login", AnyView(ContentView(selection: nil, creating: true)), true),
             ("help", AnyView(ContentView(selection: nil, help: true)), true),
-            ("tool-android-release", AnyView(ContentView(selection: Tool.androidRelease.tag)), true),
+            ("tool-disk-space", AnyView(ContentView(selection: Tool.diskSpace.tag)), true),
         ]
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
         for (name, view, tall) in pages where only == nil || name == only {
@@ -60,8 +58,6 @@ final class RenderPagesTests: XCTestCase {
             try render(Self.security(page: page), store: store, name: "security-\(page.rawValue)", tall: true, dir: dir)
         }
         try render(Self.security(page: .log, expanded: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
-        // A finished, signed and checked build (the shared model above shows the idle page).
-        try render(Self.tool(ReleaseFixtures.finished()), store: store, name: "tool-android-release-signed", tall: true, dir: dir)
         // A narrow pane: the hero stacks its Lock button.
         let hero = VStack(spacing: 16) {
             SecretHero(secret: Self.secrets[0]) {}
@@ -75,11 +71,6 @@ final class RenderPagesTests: XCTestCase {
     /// The Security page in the window's shell, opened on a page (ContentView can only open the log).
     private static func security(page: SecurityView.Page, expanded: UUID? = nil) -> AnyView {
         shell(list: false) { SecurityView(toast: { _ in }, page: page, expanded: expanded) }
-    }
-
-    /// A tool page in the window's shell, on a model of its own.
-    private static func tool(_ model: AndroidReleaseModel) -> AnyView {
-        shell(list: false) { AndroidReleaseView(model: model, toast: { _ in }) }
     }
 
     /// Stand-ins for the rail, the vault strip and the list column, so a page gets the width it has in the app.
@@ -143,8 +134,8 @@ final class RenderPagesTests: XCTestCase {
                                                   upstream: "api.github.com"),
                            expires: Calendar.current.date(byAdding: .day, value: 5, to: now), renewURL: "https://github.com/settings/tokens",
                            unlocked: true, unlockedUntil: now.addingTimeInterval(13 * 60 + 20)),
-            SecretOps.Info(id: "myapi", policy: policy("myapi", "/opt/homebrew/bin/myapi", "MYAPI_API_KEY", proxy: true, tier: .a,
-                                                     profile: "myapi", upstream: "api.myapi.example.com", environment: "prod", port: 47_311),
+            SecretOps.Info(id: "myapi", policy: policy("myapi", "/opt/homebrew/bin/myapi", "MYAPI_KEY", proxy: true, tier: .a,
+                                                     profile: "myapi", upstream: "api.myapp.example.com", environment: "prod", port: 47_311),
                            expires: Calendar.current.date(byAdding: .day, value: 80, to: now), unlocked: false),
             SecretOps.Info(id: "posthog", policy: policy("posthog", "/Users/demo/.local/bin/posthog-cli", "POSTHOG_API_KEY", proxy: true,
                                                        tier: .b, profile: "posthog", upstream: "eu.posthog.example.com", port: 47_312),
@@ -199,7 +190,7 @@ final class RenderPagesTests: XCTestCase {
             "\(at(25))  pid=16716  claude-code  POST  /graphql  200  graphql-read  profile=x  id=gh",
             "\(at(24))  pid=16716  claude-code  POST  /graphql  200  graphql-read  profile=x  id=gh",
             "\(at(20))  pid=16716  claude-code  PUT  /repos/example/app/pulls/1234/merge  403  merge-needs-touch-id  profile=x  id=gh",
-            "\(at(9))  pid=16801  zsh  GET  /api/orders?status=open  200  read  profile=x  id=myapi",
+            "\(at(9))  pid=16801  zsh  GET  /api/orders?status=open&limit=50  200  read  profile=x  id=myapi",
             "\(at(5))  pid=16802  node  POST  /api/events  202  write  profile=x  id=posthog",
         ]
         try (proxy.joined(separator: "\n") + "\n").write(to: support.appendingPathComponent("proxy.log"), atomically: true, encoding: .utf8)

@@ -41,4 +41,6 @@ swift test --skip-build --filter RenderPagesTests
 `KEYLING_RENDER_ONLY=<page>` draws one page. The `DEVLOGIN_DEBUG_*` seams exist only in debug
 builds. Releases and CI: [For maintainers](maintainers.md).
 
+Org-specific profiles, tools and Watch rules belong in an add-on, not here: [Add-ons](add-ons.md).
+
 Brand icons are path data from Simple Icons (CC0); the trademarks belong to their owners.

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// What takes space and what can go without losing work. Built after a cleanup by an agent
-/// deleted ~/workspace: here only Jan removes things, by clicking, with Touch ID, and every path
+/// deleted ~/workspace: here only the user removes things, by clicking, with Touch ID, and every path
 /// passes `mayRemove` again right before it goes. Build output and caches are deleted (tools
 /// rebuild them); anything that can hold work goes to the Trash.
 enum DiskSpace {
@@ -82,7 +82,7 @@ enum DiskSpace {
 
     // MARK: Places
 
-    static func workspace(_ home: String) -> String { home + "/workspace" }
+    static func codeFolders(_ home: String) -> [String] { CodeFolders.absolute(home: home) }
 
     struct Cache {
         var relative: String
@@ -111,7 +111,7 @@ enum DiskSpace {
 
     static let kept = [
         Kept(relative: ".android/avd", title: "Android emulators", reason: "Your only Android test device. Remove unused ones in Android Studio's Device Manager."),
-        Kept(relative: "Library/Android/sdk", title: "Android SDK", reason: "Needed to build my-app for Android."),
+        Kept(relative: "Library/Android/sdk", title: "Android SDK", reason: "Needed to build Android apps."),
         Kept(relative: "Library/Developer/Xcode/Archives", title: "Xcode archives", reason: "Needed to read crash reports of builds you shipped."),
         Kept(relative: ".rustup", title: "Rust toolchains", reason: "Needed to build Rust projects. `rustup toolchain list` shows old ones."),
         Kept(relative: ".Trash", title: "Trash", reason: "Empty it in Finder to get this space back."),
@@ -150,7 +150,7 @@ enum DiskSpace {
         var st = stat()
         guard lstat(path, &st) == 0 else { return "it no longer exists" }
         guard (st.st_mode & S_IFMT) == S_IFDIR else { return "it is not a folder" }
-        let protected = ["/", home, workspace(home), "/Users", "/private", "/private/tmp", "/Applications", "/Volumes"]
+        let protected = ["/", home] + codeFolders(home) + ["/Users", "/private", "/private/tmp", "/Applications", "/Volumes"]
         if protected.contains(path) || protected.contains(where: { $0.hasPrefix(path + "/") }) { return "it is a top-level folder" }
         if path.hasPrefix(home + "/"), path.dropFirst(home.count + 1).split(separator: "/").count < 2 {
             return "it is a whole folder at the top of your home folder"
@@ -343,7 +343,7 @@ enum DiskSpace {
 
     // MARK: Scan
 
-    /// Main checkouts: folders under ~/workspace (three levels deep) with a `.git` folder.
+    /// Main checkouts: folders in the code folders (three levels deep) with a `.git` folder.
     static func mainRepos(home: String) -> [String] {
         var repos: [String] = []
         func visit(_ dir: String, depth: Int) {
@@ -360,7 +360,7 @@ enum DiskSpace {
                 visit(child, depth: depth + 1)
             }
         }
-        visit(workspace(home), depth: 0)
+        for root in codeFolders(home) { visit(root, depth: 0) }
         return repos
     }
 
@@ -648,11 +648,7 @@ enum DiskSpace {
         return items
     }
 
-    /// "-Users-me-workspace-my-app" → "my-app"
-    static func projectName(_ folder: String) -> String {
-        if let range = folder.range(of: "-workspace-") { return String(folder[range.upperBound...]) }
-        return folder.split(separator: "-").last.map(String.init) ?? folder
-    }
+    static func projectName(_ folder: String) -> String { CodeFolders.projectName(folder) }
 
     static func keptItems(home: String) -> [Item] {
         kept.compactMap { k in
@@ -672,7 +668,7 @@ enum DiskSpace {
         var problems: [String] = []
     }
 
-    /// Runs only from the app, after Jan's click and Touch ID. Each item is checked again first.
+    /// Runs only from the app, after the user's click and Touch ID. Each item is checked again first.
     static func moveToTrash(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
 
     static func remove(_ items: [Item], home: String, trash: (URL) throws -> Void = moveToTrash, simctl: Simctl = .system,

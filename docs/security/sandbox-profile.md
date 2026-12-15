@@ -30,10 +30,12 @@ Hooks that exactly match a command in your Claude Code settings run outside the 
 
 Reading is refused for `~/.ssh` private keys (config, `known_hosts`, public keys and agent
 sockets stay readable), `~/.aws`, `~/.config/gh`, `~/.netrc`, git credentials, Docker and kube
-configs, GnuPG private keys, and `.env` / `.env.*` under `~/workspace` (except `.example`,
+configs, GnuPG private keys, and `.env` / `.env.*` in the code folders (`~/workspace` by default; except `.example`,
 `.sample`, `.template`). Matching ignores case. Existence checks still work, so tools fail loudly.
 
-Exceptions are added only in the app, with Touch ID, for good, 1 hour or 1 day.
+Exceptions are added only in the app, with Touch ID, for good, 1 hour or 1 day. The code folders
+live in the support folder, which the sandbox can't write; removing one needs Touch ID, and a
+missing or broken list falls back to `~/workspace`.
 
 ## Limits
 

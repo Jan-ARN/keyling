@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// "Ask Claude" on the Watch page: Claude Code, headless, with Sonnet, reads Watch findings and
-/// says how worried to be. Only ever runs on Jan's click.
+/// says how worried to be. Only ever runs on the user's click.
 ///
 /// The log is attacker-controllable (process names, arguments, file paths), so Claude runs with
 /// no tools, no MCP servers, no hooks, no plugins, no CLAUDE.md and no saved session, in an empty

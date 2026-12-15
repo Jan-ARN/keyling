@@ -29,7 +29,8 @@ repo. They still can't remove untracked files, uncommitted changes or submodules
 ## Secret files stay closed
 
 Private SSH keys, `~/.aws`, gh's config, `~/.netrc`, git credentials, Docker and kube configs,
-GnuPG keys and `.env` files under `~/workspace` can't be read. To let agents read one file anyway
+GnuPG keys and `.env` files in your code folders (`~/workspace` unless you pick others in
+Settings > Secret files) can't be read. To let agents read one file anyway
 (a dev `.env` with fake data), add an exception in Settings > Secret files, with Touch ID.
 
 ## Agents can't loosen the rules

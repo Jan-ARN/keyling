@@ -17,7 +17,7 @@ How Watch spots stealer and worm behaviour, and where it is blind.
   10 s) and the crontab (every 5 min).
 - **Dev-tool hooks.** Claude Code hooks, plugins and MCP servers, editor tasks and extensions,
   `~/.gitconfig`, command lines in `~/.ssh/config`, new `authorized_keys`, and the same files in
-  each repo under `~/workspace`. Known worm loader files and token-monitor LaunchAgents get a
+  each repo in the code folders. Known worm loader files and token-monitor LaunchAgents get a
   specific warning.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.

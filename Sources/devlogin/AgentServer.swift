@@ -12,7 +12,7 @@ enum AgentServer {
     static let webFills = InFlight()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
-    /// Jan confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
+    /// the user confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
     /// then the CLI unlocks before it execs.
     static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
 
@@ -95,7 +95,7 @@ enum AgentServer {
     }
 
     /// Loads the record itself and checks it is the one the caller saw, so the cache can only
-    /// ever serve the exact record Jan unlocked.
+    /// ever serve the exact record the user unlocked.
     private static func record(_ request: Agent.Request) throws -> (String, SecretRecord, SecretPolicy) {
         guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
         let record = try Secrets.load(id)
@@ -138,7 +138,7 @@ enum AgentServer {
             guard let value = request.value else { throw CLIError("bad put") }
             windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue,
                          opener: Callers.describe(pid: peer.pid).group)
-            // No banner after a Touch ID Jan just gave; one when nothing asked (tier C, no prompt pending).
+            // No banner after a Touch ID the user just gave; one when nothing asked (tier C, no prompt pending).
             let prompted = policy.tierValue != .c && broker.isBusy
             broker.end(id, approved: true)
             let settings = WatchFiles.load(WatchSettings.self, from: WatchPaths.support.settings) ?? WatchSettings()
@@ -172,7 +172,7 @@ enum AgentServer {
             let caller = Callers.describe(pid: peer.pid)
             let (who, repo) = AlertCenter.origin(caller: caller, pid: peer.pid)
             switch try alerts.notify(request.note ?? "", who: who, repo: repo, caller: caller.group) {
-            case .discord: response.value = "ok: sent to Jan's Discord"
+            case .discord: response.value = "ok: sent to the user's Discord"
             case .local(let why): response.value = "ok: shown as a notification on the Mac (\(why))"
             }
         case "stuck-begin":
@@ -189,7 +189,7 @@ enum AgentServer {
             // With an id only that window closes; an agent that ignored the id would lock more, never less.
             response.ids = request.id.map { windows.close(id: $0) } ?? windows.closeAll()
         case "shutdown":
-            // Stopping the agent would forget the backoff; during one, only Jan's pkill stops it.
+            // Stopping the agent would forget the backoff; during one, only the user's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
         case "web-fill":
             // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.

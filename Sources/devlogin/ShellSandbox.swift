@@ -5,7 +5,7 @@ import Foundation
 /// of every Bash call, hook and MCP server, and it runs that string under `sandbox-exec`, where
 /// deleting or renaming anything in the home folder is refused by the kernel, whatever program or
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
-/// targets of a delete Jan approved in `keyling delete-guard` (a one-time pass for that exact
+/// targets of a delete the user approved in `keyling delete-guard` (a one-time pass for that exact
 /// command). The sandbox also refuses the ways out of it: AppleScript, LaunchServices, launchd,
 /// cron, tmux, ssh to this Mac, and writes to the files that configure Claude Code, Keyling, the
 /// shells, launch agents and git hooks. Bash calls also may not read secret files (`SecretReads`).
@@ -150,20 +150,20 @@ enum ShellSandbox {
                                        "Cargo.lock", "Podfile.lock", "Package.resolved", "project.pbxproj", ".DS_Store",
                                        "tsconfig.tsbuildinfo", "gradle.properties"]
 
-    /// Files that switch the protection off or run code later outside the sandbox (in Jan's own
+    /// Files that switch the protection off or run code later outside the sandbox (in the user's own
     /// terminal, at login, on the next git commit). Paths relative to home, then patterns anywhere.
     static let protectedFiles = [".claude/settings.json", ".claude/settings.local.json", ".claude.json", ".local/bin/keyling",
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
                                  ".zlogout", ".bashrc", ".bash_profile", ".profile", ".claude/CLAUDE.md", ".config/starship.toml"]
-    /// The bin folders on PATH: a program dropped there runs later in Jan's terminal or in a hook.
+    /// The bin folders on PATH: a program dropped there runs later in the user's terminal or in a hook.
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
                                    ".ssh", ".config/fish", ".config/git", ".config/atuin", ".local/share/claude",
                                    ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
-    /// Outside home: programs Jan's own shell runs.
+    /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json",
-                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName]
+                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
@@ -202,7 +202,8 @@ enum ShellSandbox {
 
     /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
     static func profile(home: String, support: String, allowed: [String] = [], git: GitAllowance? = nil,
-                        secretReadExceptions: [String]? = nil, hook: Bool = false) -> String {
+                        secretReadExceptions: [String]? = nil, codeFolders: [String] = CodeFolders.defaultFolders,
+                        hook: Bool = false) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -233,7 +234,7 @@ enum ShellSandbox {
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
         // Renaming the folder away, editing a copy and renaming it back would forge its files.
         lines.append("(deny file-write-unlink (literal \(q(support))))")
-        if let secretReadExceptions { lines += SecretReads.profileLines(home: h, exceptions: secretReadExceptions, hook: hook) }
+        if let secretReadExceptions { lines += SecretReads.profileLines(home: h, exceptions: secretReadExceptions, codeFolders: codeFolders, hook: hook) }
         lines.append("(deny file-read* (subpath \(q(support + "/delete-passes"))))")
         lines += escapeDenials
         return lines.joined(separator: "\n")
@@ -353,7 +354,7 @@ enum ShellSandbox {
 
     /// A Bash call that is only git commands (chained with `&&` or `;`, after an optional `cd`),
     /// where at least one rewrites the working tree as part of normal work and the rest leave it
-    /// alone. Returns the repo it works in. Forcing variants and discards still need Jan.
+    /// alone. Returns the repo it works in. Forcing variants and discards still need the user.
     static func plainGit(_ command: String, cwd: String) -> PlainGit? {
         guard let segments = gitSegments(command) else { return nil }
         var dir = cwd
@@ -521,8 +522,8 @@ enum ShellSandbox {
 
     // MARK: Entry
 
-    /// Keyling's own hook must run outside the sandbox: it previews in a sandbox itself and asks Jan.
-    /// Jan's own hooks run as before: their commands come from `~/.claude/settings.json` and their
+    /// Keyling's own hook must run outside the sandbox: it previews in a sandbox itself and asks the user.
+    /// The user's own hooks run as before: their commands come from `~/.claude/settings.json` and their
     /// scripts from `~/.claude/hooks`, which the sandbox keeps Claude from changing. Bash calls
     /// always arrive wrapped in Claude Code's `eval`, so they never match a hook command.
     static func isTrustedHook(_ shellString: String, home: String, ownPath: String) -> Bool {
@@ -548,7 +549,7 @@ enum ShellSandbox {
     }
 
     /// Claude Code starts MCP servers through this prefix too, as `command args…`. Firefox and the
-    /// simulators can't start inside a sandbox, so a server Jan configured runs outside: one from
+    /// simulators can't start inside a sandbox, so a server the user configured runs outside: one from
     /// `~/.claude.json` or an installed plugin, which the sandbox keeps Claude from changing. A
     /// repo's `.mcp.json` is the agent's to write, so its servers stay inside. Returns the argv to run.
     static func trustedServer(_ shellString: String, home: String) -> [String]? {
@@ -627,17 +628,18 @@ enum ShellSandbox {
         if let why = redeemed.why {
             DeleteGuard.audit("shell\n" + why)
             if redeemed.pass == nil {
-                FileHandle.standardError.write(Data("keyling: Jan's delete approval could not be used (\(why)). Deletes in this call will fail; tell Jan, do not retry another way.\n".utf8))
+                FileHandle.standardError.write(Data("keyling: The user's delete approval could not be used (\(why)). Deletes in this call will fail; tell the user, do not retry another way.\n".utf8))
             }
         }
         let payload = evalPayload(shellString) ?? ""
         let git = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
         // Only Bash calls arrive wrapped in `eval`.
         let profile = profile(home: home, support: support, allowed: allowed, git: git,
-                              secretReadExceptions: SecretReads.load().map(\.path), hook: evalPayload(shellString) == nil)
+                              secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
+                              hook: evalPayload(shellString) == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
-        // gc can't delete loose objects in here, so it would only add packs. Jan's terminal runs it.
+        // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.
         if ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] == nil {
             setenv("GIT_CONFIG_COUNT", "2", 1)
             setenv("GIT_CONFIG_KEY_0", "gc.auto", 1); setenv("GIT_CONFIG_VALUE_0", "0", 1)

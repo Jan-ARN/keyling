@@ -11,7 +11,7 @@ struct TCPListenerID: Hashable {
 
 /// One listener per TCP record, on 127.0.0.1 only, opened with the record's first session (before
 /// its program starts) and kept while the agent runs. The port is sealed in the record, so it
-/// stays the same between runs: the myapi CLI keys its API spec cache by base URL, and a new port
+/// stays the same between runs: a CLI may key its API spec cache by base URL, and a new port
 /// each time would fetch the spec and leave a cache file behind on every call.
 enum TCPListeners {
     private static let lock = NSLock()

@@ -1,39 +1,67 @@
 import SwiftUI
 
-/// The Tools list: small jobs Keyling runs for Jan. A plain list; a second tool
-/// is one more case here and one more page in `ToolsSpace`.
-enum Tool: String, CaseIterable, Identifiable {
-    case androidRelease = "android-release"
-    case iosRelease = "ios-release"
-    case versionBump = "version-bump"
-    case diskSpace = "disk-space"
+/// What a tool says about itself on its tab, its Home row and in ⌘K.
+struct ToolStatus: Equatable {
+    var text: String
+    var running: Bool
+}
 
-    var id: String { rawValue }
+/// One page in the Tools space. Disk space is built in; an add-on (`AddOns.tools`) brings more.
+struct Tool: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    /// Renders `show` with the tool's current status, inside a view that observes the tool's model.
+    let status: @MainActor (_ show: @escaping (ToolStatus) -> AnyView) -> AnyView
+    let page: @MainActor (_ toast: @escaping (String) -> Void) -> AnyView
+
     /// The selection tag, like "secret:<id>" for secrets.
-    var tag: String { "tool:\(rawValue)" }
+    var tag: String { "tool:\(id)" }
+
+    init(id: String, title: String, symbol: String,
+         status: @escaping @MainActor (_ show: @escaping (ToolStatus) -> AnyView) -> AnyView,
+         page: @escaping @MainActor (_ toast: @escaping (String) -> Void) -> AnyView) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.status = status
+        self.page = page
+    }
 
     init?(tag: String?) {
         guard let tag, tag.hasPrefix("tool:") else { return nil }
-        self.init(rawValue: String(tag.dropFirst("tool:".count)))
+        let id = String(tag.dropFirst("tool:".count))
+        guard let tool = Self.tabOrder.first(where: { $0.id == id }) else { return nil }
+        self = tool
     }
 
-    var title: String {
-        switch self {
-        case .androidRelease: "Android release"
-        case .iosRelease: "iOS release"
-        case .versionBump: "Version"
-        case .diskSpace: "Disk space"
-        }
+    /// The add-on's tools first, then Disk space.
+    static let tabOrder: [Tool] = AddOns.tools + [.diskSpace]
+
+    static let diskSpace = Tool(
+        id: "disk-space", title: "Disk space", symbol: "internaldrive.fill",
+        status: { show in AnyView(Observing(DiskSpaceModel.shared) { show(diskStatus($0)) }) },
+        page: { toast in AnyView(DiskSpaceView(model: .shared, toast: toast)) })
+
+    @MainActor
+    static func diskStatus(_ disk: DiskSpaceModel) -> ToolStatus {
+        let busy = disk.scanning || disk.removing
+        guard let free = disk.free else { return ToolStatus(text: "What takes space, what can go", running: busy) }
+        return ToolStatus(text: "\(DeleteGuard.size(free.free)) free", running: busy)
+    }
+}
+
+/// Re-renders `content` whenever `model` changes, for views that get their model at run time.
+struct Observing<Model: ObservableObject, Content: View>: View {
+    @ObservedObject var model: Model
+    let content: (Model) -> Content
+
+    init(_ model: Model, @ViewBuilder content: @escaping (Model) -> Content) {
+        self.model = model
+        self.content = content
     }
 
-    var symbol: String {
-        switch self {
-        case .androidRelease: "shippingbox.fill"
-        case .iosRelease: "paperplane.fill"
-        case .versionBump: "number.circle.fill"
-        case .diskSpace: "internaldrive.fill"
-        }
-    }
+    var body: some View { content(model) }
 }
 
 /// A tool's symbol on an accent tile, as Watch's shield sits on its tile.
@@ -53,34 +81,6 @@ struct ToolTile: View {
     }
 }
 
-extension Tool {
-    /// One line about where the tool stands, and whether it is busy, for its tab, its Home row and ⌘K.
-    @MainActor
-    func status(android: AndroidReleaseModel, ios: IOSReleaseModel, bump: VersionBumpModel, disk: DiskSpaceModel) -> (text: String, running: Bool) {
-        switch self {
-        case .androidRelease:
-            if android.isRunning { return (android.phase?.title ?? "Starting…", true) }
-            guard let last = android.history.first else { return ("Build and sign my-app", false) }
-            switch last.outcome {
-            case .signed: return (last.passed ? "\(last.version.name ?? "?") signed" : "\(last.version.name ?? "?"): a check failed", false)
-            case .failed: return ("Last build failed", false)
-            case .cancelled: return ("Last build cancelled", false)
-            }
-        case .iosRelease:
-            if ios.isRunning { return (ios.phase?.title ?? "Starting…", true) }
-            guard let last = ios.history.first else { return ("Archive and upload my-app", false) }
-            if last.outcome == .installed { return ("\(last.version.text) on iPhone", false) }
-            return ("\(last.version.text): \(last.headline.lowercased())", false)
-        case .versionBump:
-            return (bump.versions.map { "\($0.name) (\($0.iosBuild))" } ?? "Bump my-app's version", false)
-        case .diskSpace:
-            let busy = disk.scanning || disk.removing
-            guard let free = disk.free else { return ("What takes space, what can go", busy) }
-            return ("\(DeleteGuard.size(free.free)) free", busy)
-        }
-    }
-}
-
 /// A pulsing accent dot: the tool is building or scanning.
 struct BusyDot: View {
     var body: some View {
@@ -94,83 +94,62 @@ struct BusyDot: View {
 
 struct ToolRow: View {
     let tool: Tool
-    @ObservedObject var release = AndroidReleaseModel.shared
-    @ObservedObject var space = DiskSpaceModel.shared
-    @ObservedObject var ios = IOSReleaseModel.shared
-    @ObservedObject var bump = VersionBumpModel.shared
 
     var body: some View {
-        let status = tool.status(android: release, ios: ios, bump: bump, disk: space)
-        HStack(spacing: 10) {
-            ToolTile(symbol: tool.symbol, size: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(tool.title).fontWeight(.medium).lineLimit(1)
-                Text(status.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        tool.status { status in
+            AnyView(HStack(spacing: 10) {
+                ToolTile(symbol: tool.symbol, size: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(tool.title).fontWeight(.medium).lineLimit(1)
+                    Text(status.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if status.running { BusyDot() }
             }
-            Spacer(minLength: 4)
-            if status.running { BusyDot() }
+            .padding(.vertical, 2))
         }
-        .padding(.vertical, 2)
     }
 }
 
-/// The Tools space: four large tabs over the picked tool's page. The tabs pick by selection tag, so
+/// The Tools space: large tabs over the picked tool's page. The tabs pick by selection tag, so
 /// ⌘K, Home and the menu bar open a tool the same way.
 struct ToolsSpace: View {
     let tool: Tool
-    var android = AndroidReleaseModel.shared
-    var ios = IOSReleaseModel.shared
-    var bump = VersionBumpModel.shared
-    var disk = DiskSpaceModel.shared
     let toast: (String) -> Void
     let onPick: (Tool) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                ForEach(Tool.tabOrder) { item in
-                    ToolTab(tool: item, selected: item == tool, android: android, ios: ios, bump: bump, disk: disk) { onPick(item) }
+            if Tool.tabOrder.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(Tool.tabOrder) { item in
+                        ToolTab(tool: item, selected: item.id == tool.id) { onPick(item) }
+                    }
                 }
+                .padding(.horizontal, Theme.pagePadding)
+                .padding(.top, 16)
+                .frame(maxWidth: Theme.widePageWidth)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, Theme.pagePadding)
-            .padding(.top, 16)
-            .frame(maxWidth: Theme.widePageWidth)
-            .frame(maxWidth: .infinity)
-            page
+            tool.page(toast)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .id(tool.tag)
                 .transition(.opacity)
         }
     }
-
-    @ViewBuilder
-    private var page: some View {
-        switch tool {
-        case .androidRelease: AndroidReleaseView(model: android, bump: bump, toast: toast)
-        case .iosRelease: IOSReleaseView(model: ios, bump: bump, toast: toast)
-        case .versionBump: VersionBumpView(model: bump, android: android, ios: ios, toast: toast)
-        case .diskSpace: DiskSpaceView(model: disk, toast: toast)
-        }
-    }
-}
-
-extension Tool {
-    /// As the design orders the tabs: the two releases, then Version, then Disk space.
-    static let tabOrder: [Tool] = [.iosRelease, .androidRelease, .versionBump, .diskSpace]
 }
 
 private struct ToolTab: View {
     let tool: Tool
     let selected: Bool
-    @ObservedObject var android: AndroidReleaseModel
-    @ObservedObject var ios: IOSReleaseModel
-    @ObservedObject var bump: VersionBumpModel
-    @ObservedObject var disk: DiskSpaceModel
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        let status = tool.status(android: android, ios: ios, bump: bump, disk: disk)
+        tool.status { status in AnyView(button(status)) }
+    }
+
+    private func button(_ status: ToolStatus) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: tool.symbol)

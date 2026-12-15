@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension SecretOps.Info {
-    /// Prod or dev, for the myapi profiles only. An unset environment counts as prod, as in
-    /// `MyApiPolicy.isProd`.
+    /// Prod or dev, for profiles with an `environmentNote` only. An unset environment counts as
+    /// prod: the stricter rules.
     var environment: AccountEnvironment? {
-        guard ["myapi", "web-app"].contains(policy.profile ?? "") else { return nil }
+        guard policy.profile.flatMap(ProxyProfile.named)?.environmentNote != nil else { return nil }
         return policy.environment == "dev" ? .dev : .prod
     }
 }
@@ -26,7 +26,7 @@ struct EnvBadge: View {
     }
 }
 
-/// Which rules a myapi secret runs under, and the switch between them (Touch ID, via
+/// Which rules a secret with prod and dev rules runs under, and the switch between them (Touch ID, via
 /// `SecretOps.setEnvironment`).
 struct EnvironmentCard: View {
     let secret: SecretOps.Info
@@ -74,11 +74,6 @@ struct EnvironmentCard: View {
     }
 
     private func explanation(_ env: AccountEnvironment) -> String {
-        if secret.policy.profile == "web-app" {
-            return "A label for web-app: the app's rules are the same in prod and dev."
-        }
-        return env == .prod
-            ? "Reads, plus everyday writes. Every DELETE asks for Touch ID. Account and member settings are never written."
-            : "POST and PUT go through, and deletes of test data. Credential and access settings stay blocked."
+        secret.policy.profile.flatMap(ProxyProfile.named)?.environmentNote?(env) ?? ""
     }
 }

@@ -218,7 +218,7 @@ extension DiskSpace {
         }
     }
 
-    /// Only an AVD's quick-boot snapshots; the AVD itself is Jan's only Android device.
+    /// Only an AVD's quick-boot snapshots; the AVD itself is the user's only Android device.
     static func avdSnapshotItems(home: String, running: (String) -> Bool = avdIsRunning) -> [Item] {
         avdSnapshotFolders(home: home).map { path in
             let avd = (path as NSString).deletingLastPathComponent

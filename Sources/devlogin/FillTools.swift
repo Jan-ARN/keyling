@@ -14,7 +14,7 @@ enum FillTools {
     }
 
     /// adb as Google ships it (Android SDK and the Homebrew cask): Developer ID of Google's team.
-    /// Both install folders are writable by Jan, so the running adb is checked before it gets a password.
+    /// Both install folders are writable by the user, so the running adb is checked before it gets a password.
     static let adbRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"EQHXZ8M8AV\""
 
     static func adb() throws -> String {
@@ -237,7 +237,7 @@ enum WebFillChecks {
         var text: String
     }
 
-    /// `team.example.com`, `localhost:3000`, `http://127.0.0.1:8080/login`, `[::1]:3000`. Nil for
+    /// `app.example.com`, `localhost:3000`, `http://127.0.0.1:8080/login`, `[::1]:3000`. Nil for
     /// anything without a host or with a scheme other than http(s).
     static func serverRule(_ server: String) -> ServerRule? {
         let text = server.trimmingCharacters(in: .whitespacesAndNewlines)

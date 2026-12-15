@@ -83,7 +83,7 @@ enum CodeHash {
 }
 
 /// Checks that the process on the other end of agent.sock is this exact build of Keyling.
-/// Release: signed by Jan's certificate (designated requirement) and the same cdhash, so a
+/// Release: signed by the user's certificate (designated requirement) and the same cdhash, so a
 /// process that gets the signing key still can't pose as the agent without this very binary.
 /// DEBUG: the ad-hoc build only has its cdhash.
 enum PeerCheck {

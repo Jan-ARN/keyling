@@ -125,7 +125,7 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual(result.output, "")
     }
 
-    /// A script's targets can't be named, so there is nothing for Jan to approve: it runs, and the
+    /// A script's targets can't be named, so there is nothing for the user to approve: it runs, and the
     /// sandbox refuses whatever it tries to delete in home.
     func testScriptDeleteGetsNoPass() {
         let result = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'")) { _ in XCTFail("asked") }

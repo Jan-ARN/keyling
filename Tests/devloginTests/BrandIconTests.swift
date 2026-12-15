@@ -4,7 +4,7 @@ import XCTest
 
 final class BrandIconTests: XCTestCase {
     func testEveryShippedBrandParsesInsideItsViewBox() throws {
-        XCTAssertEqual(BrandIcons.all.count, 17)
+        XCTAssertEqual(BrandIcons.builtIn.count, 17)
         XCTAssertEqual(Set(BrandIcons.all.map(\.slug)).count, BrandIcons.all.count)
         for brand in BrandIcons.all {
             let path = try SVGPath.parse(brand.d)

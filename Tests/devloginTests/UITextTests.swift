@@ -40,19 +40,15 @@ final class UITextTests: XCTestCase {
         XCTAssertEqual(TimeInterval(WindowPresetPicker.maxMinutes * 60), WindowStore.hardCap)
     }
 
-    func testEnvironmentOnlyForMyApiAndUnsetIsProd() {
+    func testNoBuiltInProfileHasEnvironments() {
         var policy = SecretPolicy(id: "x", requestedPath: "/bin/x", binary: "/bin/x", binarySHA256: "", envVar: "X", windowSeconds: 900)
         var info = SecretOps.Info(id: "x", policy: policy, expires: nil, renewURL: nil, unlocked: false)
         XCTAssertNil(info.environment)
-        policy.profile = "myapi"
-        info.policy = policy
-        XCTAssertEqual(info.environment, .prod)
-        policy.environment = "dev"
-        info.policy = policy
-        XCTAssertEqual(info.environment, .dev)
-        policy.profile = "web-app"
-        policy.environment = nil
-        info.policy = policy
-        XCTAssertEqual(info.environment, .prod)
+        for profile in ["github", "posthog", "discord"] {
+            policy.profile = profile
+            policy.environment = "dev"
+            info.policy = policy
+            XCTAssertNil(info.environment, profile)
+        }
     }
 }

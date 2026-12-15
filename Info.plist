@@ -2,9 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Kept on purpose after the rename to Keyling: keychain access, the code-signing
-         designated requirement, Accessibility, notifications and the login item are bound
-         to this bundle id. -->
     <key>CFBundleIdentifier</key>
     <string>io.github.jan-arn.keyling</string>
     <key>CFBundleName</key>

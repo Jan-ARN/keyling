@@ -11,39 +11,50 @@ enum SecretCLI {
     static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "config"]
     #endif
 
-    static let usage = """
+    static var usage: String { usageHead + profileUsage + usageTail }
+
+    static let usageHead = """
       keyling secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>] [--renew-url <url>]
           Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through Keyling's
           proxy and never sees the token; other programs get it in <VAR>. --window: idle minutes one
           fingerprint lasts (default 15; at most 8 h in a row). Replacing an existing id asks for Touch ID.
-      keyling secret add <id> --profile <posthog|discord|myapi|web-app> --exec <absolute path> [options]
-          A token used only through Keyling's proxy; the program holds a capability instead.
-            posthog   [--upstream eu.posthog.com] [--projects 1001,1002]   key phx_… on stdin
-            discord   webhooks on stdin as JSON {"prOpened": "https://discord.com/api/webhooks/…", …}
-            myapi     --upstream api.example.com|api.example.dev [--environment prod|dev] [--port <n>]
-            web-app  --upstream <api host> [--origin-port 3000] [--port <n>]   token "Bearer …" on stdin
-          --tier A|B|C: A = 15 min idle and closes on screen lock (gh, myapi prod), B = one Touch ID per
-          8 h (myapi dev, PostHog, web-app), C = no Touch ID, still sealed (Discord). The defaults are those.
+    """
+
+    /// Built from the profiles, so an add-on's profiles show up with their options.
+    static var profileUsage: String {
+        let profiles = ProxyProfile.all.filter { $0.name != ProxyProfile.github.name }
+        let width = profiles.map(\.name.count).max() ?? 0
+        return "\n  keyling secret add <id> --profile <\(profiles.map(\.name).joined(separator: "|"))> --exec <absolute path> [options]\n"
+            + "      A token used only through Keyling's proxy; the program holds a capability instead.\n"
+            + profiles.map { "        \($0.name.padding(toLength: width, withPad: " ", startingAt: 0))  \($0.usage)\n" }.joined()
+            + """
+                    --tier A|B|C: A = 15 min idle and closes on screen lock (gh), B = one Touch ID per 8 h
+                    (PostHog), C = no Touch ID, still sealed (Discord). Each profile has its own default.
+
+              """
+    }
+
+    static let usageTail = """
       keyling secret setup-gh [--user <github login>]
           Writes gh's config for the proxy (ssh for git, no aliases, no token).
       keyling secret list | remove <id>                 remove asks for Touch ID
       keyling secret expires <id> <YYYY-MM-DD|90d|none>   (Touch ID)
       keyling secret renew-url <id> <https://github.com/…|none>   (Touch ID)
       keyling secret window <id> <minutes>              (Touch ID)
-      keyling secret environment <id> <prod|dev>        myapi and web-app: which rules apply (Touch ID)
+      keyling secret environment <id> <prod|dev>        profiles with prod and dev rules: which apply (Touch ID)
       keyling repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
       keyling policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
       keyling exec <id>[,<id>…] -- <args…>
           Runs the pinned program. Asks for Touch ID unless the window is open. Several ids (proxy
           profiles other than gh, all pinned to the same program) give it one session each, e.g.
-          keyling exec posthog,discord -- ~/workspace/my-bot/my-bot serve (the program is node).
+          keyling exec posthog,discord -- ~/code/my-bot/serve.js (the program is node).
           KEYLING_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       keyling unlock <id> | lock [<id>]
           Open the window now, or close one window or all of them.
       keyling check-touch-id
           Shows one Touch ID prompt from the background agent (nothing is unlocked).
       keyling config lazy-unlock [on|off]
-          on: a locked proxy secret (gh, PostHog, myapi…) asks for Touch ID at the first request that
+          on: a locked proxy secret (gh, PostHog, …) asks for Touch ID at the first request that
           needs it (offline calls never ask). off: it asks before the program starts. Alone: shows it.
     """
 
@@ -337,7 +348,7 @@ enum SecretCLI {
 
     // MARK: Pinning
 
-    /// The program at the pinned path is still the one Jan trusted: same path, and for proxy mode
+    /// The program at the pinned path is still the one the user trusted: same path, and for proxy mode
     /// the same cdhash (the agent checks the running code again on every connection).
     private static func pinHolds(_ policy: SecretPolicy) -> Bool {
         #if DEBUG
@@ -552,7 +563,7 @@ enum Capability {
 /// "gh 2.98.0, installed 2026-11-05 09:12" from Homebrew's Cellar path and receipt. Shown in the
 /// trust prompt for information only; the pin is the cdhash. Only for real paths directly in
 /// Homebrew's Cellar: a `Cellar` folder anywhere else gets the full path instead. (The Cellar is
-/// writable by Jan, so this narrows the fake-upgrade prompt; it doesn't rule it out.)
+/// writable by the user, so this narrows the fake-upgrade prompt; it doesn't rule it out.)
 enum BrewReceipt {
     static var cellar: String {
         #if DEBUG

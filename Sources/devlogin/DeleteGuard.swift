@@ -6,8 +6,8 @@ import LocalAuthentication
 /// there, deleting in the home folder fails whatever runs it. This hook is the way through it.
 /// For a Bash call that looks like a delete, it runs the command once in a sandbox that forbids
 /// every write, all network and signals, with `rm` and friends replaced by stubs that record
-/// their expanded targets. Targets that would really be lost are shown to Jan in plain words;
-/// if he approves (popup, then Touch ID) the command gets a one-time pass for exactly those
+/// their expanded targets. Targets that would really be lost are shown to the user in plain words;
+/// if they approve (popup, then Touch ID) the command gets a one-time pass for exactly those
 /// targets. For Write and Edit it asks before Claude changes a file that controls the protection.
 ///
 /// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
@@ -36,7 +36,7 @@ enum DeleteGuard {
         #"\bdd\b[^\n;&|]*\bof="#,
     ].map(regex)
 
-    /// Deletes a script does itself: they still need Jan, but the preview can't list them.
+    /// Deletes a script does itself: they still need the user, but the preview can't list them.
     static let scriptPatterns: [NSRegularExpression] = [
         #"\bshutil\.rmtree\b|\bos\.(remove|unlink|rmdir|removedirs)\b|\.unlink\(|\.rmtree\("#,
         #"\bfs\.(rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync)\b|\brimraf\b"#,
@@ -184,7 +184,8 @@ enum DeleteGuard {
         (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl")
             (literal "/usr/bin/sudo") (literal "/sbin/shutdown") (literal "/sbin/reboot") (literal "/usr/sbin/diskutil"))
         (deny mach-lookup (global-name-regex #"^com\\.apple\\.CoreSimulator"))
-        """ + "\n" + (ShellSandbox.escapeDenials + SecretReads.profileLines(home: Home.path, exceptions: SecretReads.load().map(\.path)))
+        """ + "\n" + (ShellSandbox.escapeDenials + SecretReads.profileLines(home: Home.path, exceptions: SecretReads.load().map(\.path),
+                                                                                codeFolders: CodeFolders.load()))
             .joined(separator: "\n")
     }
 
@@ -352,7 +353,7 @@ enum DeleteGuard {
 
     // MARK: Popup text
 
-    /// What Jan sees: no command, only what would be lost, in words.
+    /// What the user sees: no command, only what would be lost, in words.
     struct Ask: Equatable {
         var title: String
         var body: String
@@ -539,7 +540,7 @@ enum DeleteGuard {
         cherry-pick, revert, am, stash) only work in a plain git call. Run it again with git commands only, chained with && or ;, \
         optionally after one `cd <dir>`. Quoted messages are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. \
         No variables, $(), ||, globs or other programs in that call; run those separately. Run an `rm` in its own call \
-        first: Jan gets a popup for it.
+        first: The user gets a popup for it.
         """ + AgentRules.hint
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
@@ -559,8 +560,8 @@ enum DeleteGuard {
                 return Decision(code: 0, log: "approved change of \(path)")
             } catch {
                 return Decision(code: 2, message: """
-                Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and Jan did not approve the change (\(error)).
-                Do not try another way to change it. Tell Jan what you wanted to change and why, and wait.\(AgentRules.hint)
+                Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and the user did not approve the change (\(error)).
+                Do not try another way to change it. Tell the user what you wanted to change and why, and wait.\(AgentRules.hint)
                 """, log: "refused change of \(path)")
             }
         }
@@ -601,8 +602,8 @@ enum DeleteGuard {
             try confirm(question)
         } catch {
             return Decision(code: 2, message: """
-            Keyling blocked this command: it deletes files and Jan did not approve it (\(error)).
-            Do not retry it or work around it with another command. Tell Jan what you wanted to delete and why, and wait.\(AgentRules.hint)
+            Keyling blocked this command: it deletes files and the user did not approve it (\(error)).
+            Do not retry it or work around it with another command. Tell the user what you wanted to delete and why, and wait.\(AgentRules.hint)
 
             \(question.title)
             \(question.body)
@@ -612,7 +613,7 @@ enum DeleteGuard {
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "allow",
-                "permissionDecisionReason": "Jan approved this delete in Keyling",
+                "permissionDecisionReason": "The user approved this delete in Keyling",
             ]]
             let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
             return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
@@ -624,31 +625,31 @@ enum DeleteGuard {
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "allow",
-                "permissionDecisionReason": "Jan approved this delete in Keyling",
+                "permissionDecisionReason": "The user approved this delete in Keyling",
                 "updatedInput": fields,
             ]]
             let json = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
             return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
         } catch {
-            return Decision(code: 2, message: "Keyling could not store Jan's approval (\(error)). Tell Jan.", log: "pass failed\n" + log)
+            return Decision(code: 2, message: "Keyling could not store the user's approval (\(error)). Tell the user.", log: "pass failed\n" + log)
         }
     }
 
-    // MARK: Asking Jan
+    // MARK: Asking the user
 
     static let popupTimeout: TimeInterval = 110
 
     static func confirmWithJan(_ ask: Ask) throws {
         if DebugSeams.harness {
-            guard DebugSeams.promptApproves else { throw CLIError("Jan pressed Don't Delete") }
+            guard DebugSeams.promptApproves else { throw CLIError("The user pressed Don't Delete") }
             return
         }
-        // Keyling tells Jan on Discord when this waits too long while he is away.
+        // Keyling tells the user on Discord when this waits too long while they are away.
         let key = "delete:\(getpid())"
         Agent.stuckBegin(key, kind: .deleteApproval)
         let answer = showPopup(ask)
         Agent.stuckEnd(key, answered: answer != .abort)
-        guard answer == .alertSecondButtonReturn else { throw CLIError("Jan pressed Don't Delete, or nobody answered") }
+        guard answer == .alertSecondButtonReturn else { throw CLIError("The user pressed Don't Delete, or nobody answered") }
         try touchID("approve what Claude asked for")
     }
 

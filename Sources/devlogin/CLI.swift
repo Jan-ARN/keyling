@@ -35,7 +35,7 @@ usage:
   keyling rules [--json]
       What Keyling blocks for agents and the allowed way for each. Run it when Keyling refuses something.
   keyling notify "<message>"
-      Tell Jan you are blocked and why. On his Discord while he is away, else a Mac notification.
+      Tell the user you are blocked and why. On their Discord while they are away, else a Mac notification.
       At most 200 characters; links, mentions and keys are removed; a few per hour.
   keyling prompt-check
       Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json

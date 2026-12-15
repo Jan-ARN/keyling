@@ -100,8 +100,8 @@ enum KeyScan {
     }
 
     /// Offline, trufflehog can't test a match, and its 800 detectors then report every UUID or
-    /// 40-character string as a Box, TLy or old npm token: about 1,300 false hits on Jan's Mac. Only
-    /// keys with a shape of their own count, and only services Jan or a stealer would care about.
+    /// 40-character string as a Box, TLy or old npm token: about 1,300 false hits on the user's Mac. Only
+    /// keys with a shape of their own count, and only services the user or a stealer would care about.
     /// Not GoogleGeminiAPIKey: it matches every `AIza…` key, and most are public by design (the
     /// ones in Google's own web pages, Firebase keys inside an app). Offline there is no telling a
     /// Gemini key apart; 13 such keys from saved developer.android.com pages alerted at once.
@@ -206,14 +206,14 @@ enum KeyScan {
     /// Roots the last `scan` could not read.
     private(set) static var lastDenied: [String] = []
 
-    /// The whole scan: home roots, then `.env`-like files in ~/workspace.
+    /// The whole scan: home roots, then `.env`-like files in the code folders.
     static func scan(home: String = Home.path, extra: [String] = []) throws -> [Located] {
         let (roots, denied) = readable(homeRoots(home: home) + extra)
         lastDenied = denied
         var all = try run(roots: roots, include: nil)
-        let workspace = home + "/workspace"
-        if FileManager.default.fileExists(atPath: workspace) {
-            all += try run(roots: [workspace], include: workspaceIncludePatterns)
+        let codeFolders = CodeFolders.absolute(home: home).filter { FileManager.default.fileExists(atPath: $0) }
+        if !codeFolders.isEmpty {
+            all += try run(roots: codeFolders, include: workspaceIncludePatterns)
         }
         // Same key, same file, same line once.
         var seen = Set<Finding>()
@@ -235,7 +235,7 @@ enum KeyScan {
     // MARK: Redacting Claude Code's history
 
     /// Claude Code's own history, where pasted keys end up. Only these files are ever redacted:
-    /// a key in `.env` or a download is Jan's to move, not Keyling's to change.
+    /// a key in `.env` or a download is the user's to move, not Keyling's to change.
     static func isClaudeHistory(_ path: String, home: String) -> Bool {
         let claude = home + "/.claude/"
         return [claude + "projects/", claude + "file-history/", claude + "paste-cache/", claude + "shell-snapshots/",
@@ -282,7 +282,7 @@ enum KeyScan {
     static let usage = """
       keyling scan [--redact] [<path>...]
           Looks for keys saved in plain text: Claude Code's chats and pastes, shell history, Downloads,
-          Desktop, Documents, and .env-like files in ~/workspace. Shows key type, file and
+          Desktop, Documents, and .env-like files in your code folders. Shows key type, file and
           line, never the key. trufflehog runs offline (--no-verification): no key is sent anywhere.
           --redact  also blanks every copy in Claude Code's history (~/.claude chats, pastes, file
                     history). Rotate a real key first: blanking it here doesn't undo what was sent.

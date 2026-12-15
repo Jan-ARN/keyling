@@ -91,7 +91,7 @@ enum UnlockNotice {
         return data.split(separator: UInt8(ascii: "\n")).suffix(perRead).compactMap { try? decoder.decode(Line.self, from: Data($0)) }
     }
 
-    /// The event for one line. The text is cleaned: any program running as Jan can write the inbox.
+    /// The event for one line. The text is cleaned: any program running as the user can write the inbox.
     static func event(for line: Line) -> WatchEvent {
         let id = PromptText.clean(line.id, cap: 40)
         let usedBy = PromptText.clean(line.usedBy, cap: 160)
@@ -134,7 +134,7 @@ struct UnlockActions: Equatable {
     }
 
     /// Stops the program only while that pid is still the same program and not Keyling itself.
-    /// Anyone running as Jan can write the inbox, but could also kill the process themselves; the
+    /// Anyone running as the user can write the inbox, but could also kill the process themselves; the
     /// name check keeps a reused pid from being hit.
     static func stop(pid: Int32?, program: String?, nameOf: (pid_t) -> String? = ProcessName.of,
                      kill send: (pid_t, Int32) -> Int32 = Darwin.kill) -> Bool {

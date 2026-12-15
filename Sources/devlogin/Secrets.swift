@@ -27,18 +27,18 @@ struct SecretPolicy: Codable, Equatable {
     var cdhash: String?
     var expires: Date?
     var renewURL: String?
-    /// Extra write rules Jan allowed with `keyling policy allow`.
+    /// Extra write rules the user allowed with `keyling policy allow`.
     var extraAllow: [String]?
 
     /// Touch ID tier (A, B or C); absent means A (every gh record before tiers).
     var tier: String?
     /// The one host the proxy sends this record's requests to, set at add time (not gh).
     var upstream: String?
-    /// prod or dev, for profiles whose policy differs between them (myapi).
+    /// prod or dev, for profiles whose policy differs between them.
     var environment: String?
-    /// The loopback TCP port the agent listens on for this record (myapi, web-app).
+    /// The loopback TCP port the agent listens on for this record (TCP profiles).
     var port: Int?
-    /// web-app: the dev server's own port, the only browser origin allowed.
+    /// For a dev server behind the proxy: its own port, the only browser origin allowed.
     var originPort: Int?
     /// PostHog: the projects requests may name.
     var projects: [Int]?
@@ -50,7 +50,7 @@ struct SecretPolicy: Codable, Equatable {
 }
 
 /// One protected secret as stored in the keychain. Without this Mac's Secure Enclave and
-/// Jan's fingerprint the fields are useless, even with the login keychain and its password.
+/// the user's fingerprint the fields are useless, even with the login keychain and its password.
 struct SecretRecord: Codable, Equatable {
     var version = 1
     /// Raw JSON of the policy; these exact bytes are the AES-GCM associated data.
@@ -89,7 +89,7 @@ struct SecretRecord: Codable, Equatable {
 }
 
 /// Where to make a new token. Only https pages on github.com: the link is printed in error
-/// text that agents and Jan read, so it must never point anywhere else.
+/// text that agents and the user read, so it must never point anywhere else.
 enum RenewURL {
     static func isValid(_ s: String) -> Bool {
         guard s.hasPrefix("https://github.com/"),
@@ -252,7 +252,7 @@ enum Secrets {
             throw error
         } catch {
             throw CLIError("Touch ID was not confirmed (\(error.localizedDescription)). If you added or removed "
-                + "a fingerprint, the secret is locked for good: remove it and add it again from 1Password.")
+                + "a fingerprint, the secret is locked for good: remove it and add it again from your password manager.")
         }
     }
 
@@ -353,7 +353,7 @@ final class RecordCache {
     var count: Int { lock.withLock { entries.count } }
 }
 
-/// Confirms Jan is present: Touch ID for changes, and for opening a record. Injected so tests
+/// Confirms the user is present: Touch ID for changes, and for opening a record. Injected so tests
 /// can check that commands refuse without it.
 struct Presence {
     var confirm: (_ reason: String) throws -> Void
@@ -438,7 +438,7 @@ enum SecretOps {
                 renewURL: renewURL, value: value, options: nil, presence: presence)
     }
 
-    /// `options` names a proxy profile (posthog, discord, myapi, web-app) and what it needs;
+    /// `options` names a proxy profile (posthog, discord, or one an add-on brings) and what it needs;
     /// nil keeps the old behaviour: gh goes through its proxy, anything else gets the value in `envVar`.
     @discardableResult
     static func add(id: String, program: String, envVar: String?, windowMinutes: Int, expires: Date?,
@@ -540,11 +540,13 @@ enum SecretOps {
         try change(id, presence: presence, reason: { _ in "change when the \(id) token expires" }) { $0.expires = date }
     }
 
-    /// myapi and web-app only: prod adds hard denies and step-up for deletes; dev is looser.
+    /// Only for profiles with prod and dev rules (`environmentNote`); prod is the stricter.
     static func setEnvironment(_ id: String, _ environment: String, presence: Presence = .touchID) throws {
         guard ["prod", "dev"].contains(environment) else { throw CLIError("the environment is prod or dev") }
         try change(id, presence: presence, reason: { _ in "use the \(environment) rules for \(id)" }) {
-            guard ["myapi", "web-app"].contains($0.profile ?? "") else { throw CLIError("\(id) is not a myapi secret") }
+            guard $0.profile.flatMap(ProxyProfile.named)?.environmentNote != nil else {
+                throw CLIError("\(id) has one set of rules, no prod and dev")
+            }
             $0.environment = environment
         }
     }

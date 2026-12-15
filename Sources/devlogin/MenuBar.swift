@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar = MenuBarLock()
         WatchCenter.shared.start()
         WatchCenter.shared.refreshPermission()
-        ReleaseNotices.shared.start()
+        AddOns.start()
         DiskSpaceNudge.start()
         UpdateCenter.shared.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
@@ -126,7 +126,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     /// The Volt shield, 18 points: solid with a keyhole while locked, an outline while unlocked, and
     /// with Watch's alert a notched shield with "!" and a badge, drawn in system red instead of as a
-    /// template until Jan opens Watch. The three differ in shape, not only in colour.
+    /// template until the user opens Watch. The three differ in shape, not only in colour.
     static func icon(awake: Bool, alert: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
@@ -165,7 +165,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             menu.addItem(.sectionHeader(title: "Unlocked"))
             let time = DateFormatter()
             time.timeStyle = .short
-            // Soonest to close first: that is the one Jan is most likely to care about.
+            // Soonest to close first: that is the one the user is most likely to care about.
             let sorted = windows.sorted { ($0.value ?? .distantFuture, $0.key) < ($1.value ?? .distantFuture, $1.key) }
             for (id, closes) in sorted {
                 let lock = action("Lock \(id)", #selector(lockOne(_:)))

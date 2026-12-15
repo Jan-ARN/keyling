@@ -22,7 +22,7 @@ final class HTTPHeadTests: XCTestCase {
     }
 
     func testKeepsQueryOutOfPathChecks() throws {
-        let h = try parse(["GET /search/issues?q=repo%3AAcme%2Fx+is:open HTTP/1.1", "Host: api.github.com"])
+        let h = try parse(["GET /search/issues?q=repo%3Aacme%2Fx+is:open HTTP/1.1", "Host: api.github.com"])
         XCTAssertEqual(h.path, "/search/issues")
     }
 
@@ -88,9 +88,9 @@ final class HTTPHeadTests: XCTestCase {
     }
 
     func testEncodedSlashOnlyInBranchAndLabelNames() {
-        for p in ["/repos/a/b/git/refs/heads/feature%2Fx", "/repos/a/b/git/refs/heads/jan%2Fv1.2%2Ffix",
+        for p in ["/repos/a/b/git/refs/heads/feature%2Fx", "/repos/a/b/git/refs/heads/me%2Fv1.2%2Ffix",
                   "/repos/a/b/labels/area%2Fui", "/repos/acme/web-app/issues/12/labels/area%2fui",
-                  "/repos/acme/my-cli/git/ref/tags%2F0.7.0", "/repos/a/b/git/matching-refs/heads%2Fjan"] {
+                  "/repos/acme/cli/git/ref/tags%2F0.7.0", "/repos/a/b/git/matching-refs/heads%2Fme"] {
             XCTAssertNoThrow(try HTTPHead.checkPath(p), p)
         }
         for p in ["/repos/a/b/git/refs/heads/x%2F..%2F..%2Fcontents", "/repos/a/b/git/refs/heads/%2F", "/repos/a/b/git/refs/heads/a%2F%2Fb",
@@ -218,7 +218,7 @@ final class ProxyLogTests: XCTestCase {
     /// Servers that strip matrix parameters would route these past the policy (`users;x` as
     /// `users`, `..;` as `..`).
     func testRejectsMatrixParameters() {
-        for p in ["/api/users;x/5", "/api/orders/..;/users", "/api/login;/x", "/api/users/1/password;x", "/a;"] {
+        for p in ["/api/users;x/5", "/api/orders/..;/users", "/api/sso;/x", "/api/users/1/password;x", "/a;"] {
             XCTAssertThrowsError(try HTTPHead.checkPath(p), p)
         }
         XCTAssertNoThrow(try HTTPHead.checkPath("/repos/a/b/labels/a%3Bb"), "gh sends ; encoded")

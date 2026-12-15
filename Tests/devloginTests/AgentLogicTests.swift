@@ -214,13 +214,13 @@ final class PromptTextTests: XCTestCase {
         let repin = PromptText.touchID("trust gh 2.98.0, installed 2026-11-05 and use GitHub", window: 900,
                                        by: "Terminal (zsh)", context: "was gh 2.97.0, installed 2026-10-01")
         XCTAssertTrue(repin.hasPrefix("trust gh 2.98.0, installed 2026-11-05 and use GitHub for 15 min · asked by Terminal (zsh)"), repin)
-        let path = "/Users/me/some/rather/long/folder/that/holds/a/custom/build/of/gh/bin/gh-2.98.0"
+        let path = "/Users/me/some/rather/long/folders/that/holds/a/custom/build/of/gh/bin/gh-2.98.0"
         XCTAssertEqual(path.count, 80)
         let explicit = PromptText.touchID("trust \(path) and use GitHub", window: 900, by: String(repeating: "w", count: 60),
                                           context: "was " + String(repeating: "/old", count: 30))
         XCTAssertTrue(explicit.contains("trust \(path) and use GitHub for 15 min · asked by "), explicit)
         XCTAssertLessThanOrEqual(explicit.count, PromptText.cap)
-        let rule = "POST /repos/*/*/issues/{n}/some/rather/long/endpoint/that/jan/allows/x"
+        let rule = "POST /repos/*/*/issues/{n}/some/rather/long/endpoint/that/you/allows/x"
         XCTAssertEqual(rule.count, 70)
         let allow = PromptText.touchID("let gh also send \(PromptText.quoted(rule, cap: 88))", by: "Terminal (zsh)")
         XCTAssertTrue(allow.contains("“\(rule)”"), allow)

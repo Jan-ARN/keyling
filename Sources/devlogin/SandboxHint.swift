@@ -8,8 +8,8 @@ enum SandboxHint {
     static let text = """
         Keyling's sandbox caused the "Operation not permitted" above. It refuses deletes and renames in the home folder, \
         reads of secret files and some programs inside Bash calls. Do not retry it or work around it. A plain `rm` with the \
-        real paths gets Jan a popup; git that changes checked-out files must be a plain git call. If git stopped half-way, \
-        tell Jan before doing anything else.
+        real paths gets the user a popup; git that changes checked-out files must be a plain git call. If git stopped half-way, \
+        tell the user before doing anything else.
         """ + AgentRules.hint
 
     static func context(for data: Data) -> String? {

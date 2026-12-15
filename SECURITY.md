@@ -104,10 +104,9 @@ contents and refs, public repos, secrets, runners and webhooks are always refuse
 
 ## Old names
 
-Keyling was called DevLogin. Everything that stores or binds data kept the old name on purpose:
-the bundle id `io.github.jan-arn.keyling`, the keychain services `dev-login` and
-`dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and the
-`DEVLOGIN_*` variables. Changing them would drop keychain access and permissions.
+Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
+and `dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and
+the `DEVLOGIN_*` variables.
 
 ## Testing
 

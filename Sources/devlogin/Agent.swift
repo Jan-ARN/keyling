@@ -114,7 +114,7 @@ enum Agent {
         return r.value ?? "ok"
     }
 
-    /// The delete guard's popup is up (or over). Keyling tells Jan on Discord when it waits too long.
+    /// The delete guard's popup is up (or over). Keyling tells the user on Discord when it waits too long.
     static func stuckBegin(_ key: String, kind: StuckKind) {
         _ = try? send(Request(op: "stuck-begin", id: key, note: kind.rawValue), startIfNeeded: true, timeout: 5)
     }

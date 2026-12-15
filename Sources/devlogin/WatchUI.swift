@@ -75,7 +75,7 @@ struct SecurityView: View {
             }
         }
         .onAppear { center.acknowledge() }
-        // New alerts while Jan is looking at this screen need no red icon; in the background they do.
+        // New alerts while the user is looking at this screen need no red icon; in the background they do.
         .onChange(of: center.snapshot.unseenAlerts) { if NSApp.isActive { center.acknowledge() } }
         .animation(.easeInOut(duration: 0.2), value: page)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: claude.target)

@@ -7,7 +7,7 @@ enum AccountEnvironment: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Where a login can be used. Workspaces are shared, so most logins work on both.
+/// Where a login can be used. Many apps share one backend, so most logins work on both.
 enum LoginPlatform: String, Codable, CaseIterable, Identifiable {
     case both, web, mobile
     var id: String { rawValue }
@@ -33,10 +33,10 @@ enum LoginPlatform: String, Codable, CaseIterable, Identifiable {
 /// generic attribute, so listing accounts never touches the secret.
 struct AccountMeta: Codable, Equatable {
     var email = ""
-    /// Choosing an environment drops a legacy value, so it is only kept until Jan edits it.
+    /// Choosing an environment drops a legacy value, so it is only kept until the user edits it.
     var environment: AccountEnvironment = .dev { didSet { legacyEnvironment = nil } }
     /// A stored "staging", "other" (or anything else unknown) from an older build. Shown and used
-    /// as Dev, and written back unchanged on save until Jan picks Dev or Prod, so nothing is lost.
+    /// as Dev, and written back unchanged on save until the user picks Dev or Prod, so nothing is lost.
     private(set) var legacyEnvironment: String?
     var role = ""
     var description = ""

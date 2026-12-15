@@ -23,7 +23,7 @@ if arguments.first == WebFill.helperCommand {
 if arguments.first == PromptGuard.command {
     exit(PromptGuard.main())
 }
-// Claude Code's tool hook: deletes and safety-file edits wait for Jan.
+// Claude Code's tool hook: deletes and safety-file edits wait for the user.
 if arguments.first == DeleteGuard.command {
     exit(DeleteGuard.main())
 }

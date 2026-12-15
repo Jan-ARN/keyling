@@ -25,13 +25,13 @@ struct PrebuiltRefusal: Error, Equatable {
 
 /// The pure checks on a CI download, apart from the network.
 enum Prebuilt {
-    static let repo = "Jan-ARN/keyling"
+    static let repo = BuildIdentity.releaseRepo
     static let apiHost = "api.github.com"
     /// Where GitHub redirects an asset download (the same hosts the gh proxy passes without the token).
     static let redirectHosts: Set<String> = ["objects.githubusercontent.com", "release-assets.githubusercontent.com"]
     static let maxZipBytes = 300 * 1024 * 1024
     static let maxSmallBytes = 64 * 1024
-    static let bundleID = "io.github.jan-arn.keyling"
+    static let bundleID = BuildIdentity.bundleID
 
     static func zipName(_ tag: String) -> String { "Keyling-\(tag).zip" }
 

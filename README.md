@@ -40,8 +40,11 @@ makes taking your secrets hard and makes misuse visible. What it stops and what 
 ## Install
 
 You need macOS 26, Xcode and an Apple Development signing identity. Keyling signs itself with it,
-so keychain grants survive updates. Set `DEVLOGIN_SIGN_IDENTITY` to the identity's SHA-1 and
-`DEVLOGIN_SIGN_KEYCHAIN` to its keychain.
+so keychain grants survive updates. Set `KEYLING_SIGN_IDENTITY` to the identity's SHA-1
+(`security find-identity -v -p codesigning`) in `~/.zshrc`: the in-app updater builds in a login
+shell, so a variable exported in one terminal only is not enough. If the key lives in a keychain
+of its own, set `KEYLING_SIGN_KEYCHAIN` to it (default `~/Library/Keychains/signing.keychain-db`)
+and Keyling locks it again after signing.
 
 1. Double-click `Install Keyling.command`, or run `./build.sh install`. It installs the app in
    `~/Applications` and links `keyling` into `~/.local/bin`. When macOS asks to use the key,
@@ -60,7 +63,12 @@ Updates then come from the app, from signed releases only: [Updates](docs/update
 
 </details>
 
-All docs: [docs/](docs/README.md).
+All docs: [docs/](docs/README.md). To add rules for your own company's APIs or tools without
+forking: [Add-ons](docs/add-ons.md).
+
+## License
+
+[MIT](LICENSE).
 
 <p align="center">
   <img src="docs/assets/footer.svg" alt="" width="100%">

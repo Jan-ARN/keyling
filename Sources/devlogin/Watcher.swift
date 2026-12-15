@@ -303,7 +303,7 @@ final class Watcher {
     private var keyScanRunning = false
 
     /// Once a day, off the Watch queue: trufflehog takes minutes. A key not in the last report
-    /// alerts once; `keyling scan` from a terminal also writes the report, so keys Jan already saw
+    /// alerts once; `keyling scan` from a terminal also writes the report, so keys the user already saw
     /// there don't alert again.
     func scanKeysIfDue(now: Date = Date()) {
         guard settings.isOn(.plaintextKeys), !keyScanRunning, KeyScan.trufflehog() != nil else { return }
@@ -452,7 +452,7 @@ final class Watcher {
     /// baseline, switch and allowlist as autostart entries.
     func checkDevHooks(silent: Bool) {
         guard settings.isOn(.autostart) else { return }
-        let (current, scope) = WatchDevHooks.collect(files: files, home: home, codeRoot: home + "/workspace")
+        let (current, scope) = WatchDevHooks.collect(files: files, home: home, codeRoots: CodeFolders.absolute(home: home))
         let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
                                          scope: scope)
         baseline.files = result.files
@@ -473,7 +473,7 @@ final class Watcher {
             if WatchAllowlist.allows(rules, subject) { continue }
             var d = WatchDevHooks.describe(change)
             let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
-            // `brew trust x` typed in a terminal a moment ago: Jan knows.
+            // `brew trust x` typed in a terminal a moment ago: The user knows.
             if kind == .brewTrust, change.kind != .removed,
                change.shows.allSatisfy({ typedTrust[WatchBrew.trustedName($0).lowercased()] != nil }) {
                 d.severity = .info
@@ -743,7 +743,7 @@ final class WatchCenter: ObservableObject {
     @Published private(set) var snapshot = Watcher.Snapshot()
     /// Bumped when the menu or a notification asks to show the Security screen.
     @Published var openRequests = 0
-    /// Red menu bar icon: an unseen alert arrived after Jan last opened the Security screen.
+    /// Red menu bar icon: an unseen alert arrived after the user last opened the Security screen.
     @Published private(set) var needsAttention = false
 
     private(set) var watcher: Watcher?
@@ -772,7 +772,7 @@ final class WatchCenter: ObservableObject {
         needsAttention = s.events.contains { $0.severity == .alert && !$0.seen && ($0.lastDate ?? $0.date) > lastOpened }
     }
 
-    /// Jan looked: the icon goes back to normal (events stay unseen until handled).
+    /// The user looked: the icon goes back to normal (events stay unseen until handled).
     func acknowledge() {
         lastOpened = Date()
         needsAttention = false

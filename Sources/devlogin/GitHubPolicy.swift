@@ -151,7 +151,7 @@ enum GitHubPolicy {
     // MARK: Branch delete after a merge
 
     /// `gh pr merge --delete-branch` deletes the head branch right after the merge. Deleting refs is
-    /// hard-denied, so this one delete is allowed only as the follow-up of a merge Jan confirmed
+    /// hard-denied, so this one delete is allowed only as the follow-up of a merge the user confirmed
     /// with Touch ID in the same gh process: no extra prompt, and nothing for a process that hasn't
     /// just merged.
     static let branchDelete = RoutePattern("DELETE /repos/*/*/git/refs/heads/*")
@@ -203,7 +203,7 @@ enum GitHubPolicy {
 
     // MARK: New private repos
 
-    /// Jan may create a private repo on his own account (`gh repo create NAME --private`). A public
+    /// The user may create a private repo on their own account (`gh repo create NAME --private`). A public
     /// or internal repo, one in an org or for a team, and any later visibility change stay refused:
     /// a worm publishes stolen data through new public repos. Only the fields gh sends are accepted,
     /// and the body is re-encoded first, so GitHub reads the `private` that was checked.

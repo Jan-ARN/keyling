@@ -58,5 +58,5 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
   and no token. Every other host is refused.
 - `keyling policy allow '<METHOD /path/*>'` adds one write rule, with Touch ID.
 
-Other profiles (PostHog, Discord webhooks, and two for a custom API) follow the same pattern
-with their own short allowlists, in `*Policy.swift`.
+Other profiles (PostHog and Discord webhooks, and any an [add-on](../add-ons.md) brings) follow
+the same pattern with their own short allowlists, in `*Policy.swift`.

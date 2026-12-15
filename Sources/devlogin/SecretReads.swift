@@ -1,7 +1,7 @@
 import Foundation
 
-/// Secret files the agent's Bash calls may not read, and the files Jan lets them read anyway.
-/// Jan adds an exception only in the app, behind Touch ID; the file lives in Keyling's support
+/// Secret files the agent's Bash calls may not read, and the files the user lets them read anyway.
+/// The user adds an exception only in the app, behind Touch ID; the file lives in Keyling's support
 /// folder, which the sandbox keeps the agent from writing.
 enum SecretReads {
     struct Guarded {
@@ -14,7 +14,16 @@ enum SecretReads {
         var hooksRead = false
     }
 
-    static let guarded: [Guarded] = [
+    static func guarded(codeFolders: [String] = CodeFolders.defaultFolders) -> [Guarded] {
+        fixedGuarded + [Guarded(title: ".env files", place: codeFolders.map { "~/" + $0 }.joined(separator: ", ")
+                                    + ", but not .env.example, .sample, .template",
+                                patterns: codeFolders.map { escaped($0) + #"/(.*/)?\.env(\.[^/]*)?"# })]
+    }
+
+    /// One pattern per folder: sandbox-exec's regex dialect has no `(?:…)` groups.
+    static func escaped(_ folder: String) -> String { NSRegularExpression.escapedPattern(for: folder) }
+
+    static let fixedGuarded: [Guarded] = [
         Guarded(title: "SSH private keys", place: "~/.ssh, but not config, known_hosts, .pub",
                 patterns: [#"\.ssh/[^/]+"#, #"\.ssh/.+/(id_[^/]*|[^/]*\.(pem|key|p12|pfx|ppk))"#]),
         Guarded(title: "AWS credentials", place: "~/.aws", patterns: [#"\.aws(/.*)?"#]),
@@ -27,13 +36,13 @@ enum SecretReads {
         Guarded(title: "1Password CLI", place: "~/.config/op/config", patterns: [#"\.config/op/config"#]),
         Guarded(title: "atuin sync key", place: "~/.local/share/atuin/key", patterns: [#"\.local/share/atuin/key"#]),
         Guarded(title: "claude-mem memory", place: "~/.claude-mem", patterns: [#"\.claude-mem(/.*)?"#], hooksRead: true),
-        Guarded(title: ".env files", place: "~/workspace, but not .env.example, .sample, .template",
-                patterns: [#"workspace/(.*/)?\.env(\.[^/]*)?"#]),
     ]
 
-    /// Inside the guarded places, what git, ssh and 1Password commit signing need.
-    static let readableAnyway = [#"\.ssh/(.+/)?[^/]*\.pub"#, #"\.ssh/(config|known_hosts|allowed_signers|authorized_keys)[^/]*"#,
-                                 #"\.ssh/agent"#, #"workspace/(.*/)?\.env\.(example|sample|template)"#]
+    /// Inside the guarded places, what git, ssh and SSH-agent commit signing need.
+    static func readableAnyway(codeFolders: [String] = CodeFolders.defaultFolders) -> [String] {
+        [#"\.ssh/(.+/)?[^/]*\.pub"#, #"\.ssh/(config|known_hosts|allowed_signers|authorized_keys)[^/]*"#,
+         #"\.ssh/agent"#] + codeFolders.map { escaped($0) + #"/(.*/)?\.env\.(example|sample|template)"# }
+    }
 
     /// Hard links and clones would give the same file a path outside the rules.
     static let operations = "file-read-data file-link file-clone"
@@ -58,16 +67,19 @@ enum SecretReads {
         "^" + caseless(NSRegularExpression.escapedPattern(for: home)) + "/" + caseless(pattern) + "$"
     }
 
-    static func deniedRegexes(home: String, hook: Bool = false) -> [String] {
-        guarded.filter { !(hook && $0.hooksRead) }.flatMap(\.patterns).map { regex(home: home, $0) }
+    static func deniedRegexes(home: String, codeFolders: [String] = CodeFolders.defaultFolders, hook: Bool = false) -> [String] {
+        guarded(codeFolders: codeFolders).filter { !(hook && $0.hooksRead) }.flatMap(\.patterns).map { regex(home: home, $0) }
     }
-    static func readableRegexes(home: String) -> [String] { readableAnyway.map { regex(home: home, $0) } }
+    static func readableRegexes(home: String, codeFolders: [String] = CodeFolders.defaultFolders) -> [String] {
+        readableAnyway(codeFolders: codeFolders).map { regex(home: home, $0) }
+    }
 
     /// Last match wins in a sandbox profile, so the exceptions come after the denial.
-    static func profileLines(home: String, exceptions: [String], hook: Bool = false) -> [String] {
+    static func profileLines(home: String, exceptions: [String], codeFolders: [String] = CodeFolders.defaultFolders,
+                             hook: Bool = false) -> [String] {
         let quote = { (s: String) in "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        var lines = ["(deny \(operations) " + deniedRegexes(home: home, hook: hook).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")",
-                     "(allow \(operations) " + readableRegexes(home: home).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")"]
+        var lines = ["(deny \(operations) " + deniedRegexes(home: home, codeFolders: codeFolders, hook: hook).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")",
+                     "(allow \(operations) " + readableRegexes(home: home, codeFolders: codeFolders).map { "(regex #\"\($0)\")" }.joined(separator: " ") + ")"]
         if !exceptions.isEmpty {
             lines.append("(allow \(operations) " + exceptions.map { "(subpath \(quote($0)))" }.joined(separator: " ") + ")")
         }
@@ -75,10 +87,11 @@ enum SecretReads {
     }
 
     /// The same decision as the profile, for tests and the app.
-    static func isDenied(_ path: String, home: String, exceptions: [String] = []) -> Bool {
+    static func isDenied(_ path: String, home: String, exceptions: [String] = [],
+                         codeFolders: [String] = CodeFolders.defaultFolders) -> Bool {
         let matches = { (res: [String]) in res.contains { path.range(of: $0, options: .regularExpression) != nil } }
-        guard matches(deniedRegexes(home: home)) else { return false }
-        if matches(readableRegexes(home: home)) { return false }
+        guard matches(deniedRegexes(home: home, codeFolders: codeFolders)) else { return false }
+        if matches(readableRegexes(home: home, codeFolders: codeFolders)) { return false }
         return !exceptions.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
@@ -87,7 +100,7 @@ enum SecretReads {
     struct Exception: Codable, Equatable, Identifiable {
         var path: String
         var added: Date
-        /// Nil: until Jan removes it.
+        /// Nil: until the user removes it.
         var expires: Date?
         var id: String { path }
     }

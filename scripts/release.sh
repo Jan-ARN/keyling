@@ -24,7 +24,7 @@ trap 'rm -rf "${NOTES:-/nonexistent}" "${WORK:-/nonexistent}"' EXIT
 verify_tag() { git -c gpg.ssh.allowedSignersFile="$SIGNERS" tag -v "$TAG" >/dev/null 2>&1; }
 
 # The public half of the key git signs with. user.signingkey holds it ("ssh-ed25519 …" or
-# "key::ssh-ed25519 …"); 1Password's agent signs, the private key never leaves it.
+# "key::ssh-ed25519 …"); an SSH agent signs, so the private key can stay in it.
 signing_key_file() {
     local key
     key=$(git config user.signingkey || true)
@@ -54,14 +54,14 @@ sign_download() {
     local plist=$WORK/unpacked/Keyling.app/Contents/Info.plist
     get() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null || true; }
     [[ $(/bin/ls -A "$WORK/unpacked") == Keyling.app ]] || { echo "$ZIP holds more than Keyling.app." >&2; exit 1; }
-    [[ $(get CFBundleIdentifier) == io.github.jan-arn.keyling ]] || { echo "$ZIP is not Keyling." >&2; exit 1; }
+    [[ $(get CFBundleIdentifier) == "$(plutil -extract CFBundleIdentifier raw -o - Info.plist)" ]] || { echo "$ZIP is not Keyling." >&2; exit 1; }
     [[ $(get KeylingCommit) == "$commit" ]] || { echo "$ZIP was built from $(get KeylingCommit), not $TAG ($commit)." >&2; exit 1; }
     [[ $(get KeylingVersion) == "$TAG" && $(get KeylingDirty) == false ]] || { echo "$ZIP is not stamped as $TAG." >&2; exit 1; }
     sha=$(shasum -a 256 "$WORK/$ZIP" | cut -d' ' -f1)
     printf 'keyling-release %s %s %s\n' "$TAG" "$commit" "$sha" >"$WORK/message"
     signing_key_file
     # Called the way git signs a tag with a literal key (-U: the key is in the agent), through the same
-    # program (1Password's op-ssh-sign), so the same Touch ID prompt.
+    # program (gpg.ssh.program, e.g. a password manager's signer), so the same prompt.
     "$(git config gpg.ssh.program || echo ssh-keygen)" -Y sign -n keyling-release -f "$WORK/signing.pub" -U "$WORK/message"
     ssh-keygen -Y verify -f "$SIGNERS" -I jan -n keyling-release -s "$WORK/message.sig" <"$WORK/message" >/dev/null \
         || { echo "The signature does not verify against release-signers. Not uploading it." >&2; exit 1; }

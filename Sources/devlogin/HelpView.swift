@@ -18,7 +18,7 @@ struct HelpView: View {
             }
             FormSection("What Keyling does", symbol: "sparkles") {
                 RowText("""
-                Keyling keeps tokens (gh, PostHog, Discord, myapi, web-app) sealed with this Mac's Secure Enclave. \
+                Keyling keeps tokens (gh, PostHog, Discord, …) sealed with this Mac's Secure Enclave. \
                 Each one belongs to one pinned program. Most never reach the program at all: it gets a stand-in, \
                 talks to Keyling's local proxy, and Keyling adds the real credential to each request it allows.
                 """)
@@ -38,7 +38,7 @@ struct HelpView: View {
                 HelpCommand("keyling secret list", "Stored secrets")
                 HelpCommand("keyling secret window <id> <minutes>", "Change the unlock window (Touch ID)")
                 HelpCommand("keyling secret expires <id> <90d|YYYY-MM-DD|none>", "Change the expiry (Touch ID)")
-                HelpCommand("keyling secret environment <id> <prod|dev>", "myapi rules for one secret (Touch ID)")
+                HelpCommand("keyling secret environment <id> <prod|dev>", "prod or dev rules for one secret (Touch ID)")
                 HelpCommand("keyling policy allow '<METHOD /path/*>'", "Allow one more write (Touch ID)")
                 HelpCommand("keyling config lazy-unlock on", "Ask for Touch ID at gh's first request instead of before it starts", last: true)
             }
@@ -66,25 +66,22 @@ struct HelpView: View {
             }
             FormSection("Tools", symbol: "shippingbox") {
                 RowText("""
-                **Disk space** shows what takes space and what can go.
+                **Disk space** shows what takes space and what can go: build folders, caches and old \
+                simulators. Nothing is removed until you click, and each removal asks for Touch ID.
                 """)
-                RowDivider()
-                HelpTerm("“The release script changed since the last build”", "Keyling pins the script like it pins gh. If you didn't change it, read it before you press Build anyway.")
-                RowDivider()
-                HelpTerm("Cancel", "Stops the script and everything it started.")
             }
             FormSection("Windows and tiers", symbol: "timer") {
                 RowText("""
                 One Touch ID opens a **window** for one secret. While it is open, requests go through without asking.
                 """)
                 RowDivider()
-                HelpTerm("Tier A", "An idle window, 15 minutes unless you pick another. Each use restarts it; 8 hours is the most in a row. Closes on screen lock, sleep, logout and Lock. gh and myapi prod.")
+                HelpTerm("Tier A", "An idle window, 15 minutes unless you pick another. Each use restarts it; 8 hours is the most in a row. Closes on screen lock, sleep, logout and Lock. gh.")
                 RowDivider()
-                HelpTerm("Tier B", "One Touch ID per 8 hours. Survives screen lock; closes on sleep, logout and Lock. myapi dev, PostHog, web-app.")
+                HelpTerm("Tier B", "One Touch ID per 8 hours. Survives screen lock; closes on sleep, logout and Lock. PostHog.")
                 RowDivider()
                 HelpTerm("Tier C", "No Touch ID. Still sealed, and only a `keyling exec` session of the pinned program can use it. Discord webhooks.")
                 RowDivider()
-                HelpTerm("Step-up", "Some requests ask for Touch ID every time, even with the window open: merging a PR, dispatching a workflow, a DELETE in myapi prod.")
+                HelpTerm("Step-up", "Some requests ask for Touch ID every time, even with the window open: merging a PR or dispatching a workflow.")
             }
             FormSection("When gh says it is locked", symbol: "lock.fill") {
                 HelpTerm("“Needs the user: gh is locked”", "The window is closed and the call wasn't allowed to ask. Run `keyling unlock gh`, then try again. Agents get exit code 69 and are told not to retry.")

@@ -25,4 +25,4 @@ watches your Mac for what stealers and worms do. Start with the [main README](..
 
 ## Working on Keyling
 
-[Development](development.md) and [For maintainers](maintainers.md).
+[Development](development.md), [Add-ons](add-ons.md) and [For maintainers](maintainers.md).

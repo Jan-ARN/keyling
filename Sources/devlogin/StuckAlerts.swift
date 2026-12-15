@@ -8,7 +8,7 @@ struct DiscordAlertSettings: Codable, Equatable {
     /// A tier C `discord` secret and the event in it whose webhook gets the alerts.
     var secretId: String?
     var event: String?
-    /// How long an agent waits, and how long Jan has been away, before Keyling posts.
+    /// How long an agent waits, and how long the user has been away, before Keyling posts.
     var minutes = DiscordAlertSettings.defaultMinutes
 
     static let defaultMinutes = 2
@@ -34,7 +34,7 @@ struct DiscordAlertSettings: Codable, Equatable {
     }
 }
 
-/// Jan is away when the screen is locked or nothing was typed or clicked for `minutes`.
+/// The user is away when the screen is locked or nothing was typed or clicked for `minutes`.
 struct AwayProbe {
     var idleSeconds: () -> TimeInterval
     var screenLocked: () -> Bool
@@ -51,7 +51,7 @@ struct AwayProbe {
         })
 }
 
-/// Something an agent waits on that only Jan can give.
+/// Something an agent waits on that only the user can give.
 enum StuckKind: String, Codable {
     case locked, touchID, deleteApproval
 }
@@ -96,7 +96,7 @@ final class StuckTracker {
         }
     }
 
-    /// The prompt or popup closed. Approved, or any typing or clicking since it opened (Jan was
+    /// The prompt or popup closed. Approved, or any typing or clicking since it opened (the user was
     /// there and said no), ends it. Otherwise nobody answered and the agent still waits.
     func end(_ key: String, approved: Bool, idleSeconds: TimeInterval) {
         lock.withLock {
@@ -242,7 +242,7 @@ enum AlertText {
     /// Not across `/` or `-`: branch names and paths stay readable.
     private static let tokenLike = try! NSRegularExpression(pattern: #"[A-Za-z0-9_]{24,}"#)
 
-    /// An agent's own words, made safe for Jan's channel: one line, no links, no mentions, no
+    /// An agent's own words, made safe for the user's channel: one line, no links, no mentions, no
     /// key-shaped strings, at most 200 characters. Markdown that could hide text is flattened.
     static func cleanAgentText(_ raw: String) -> String {
         var text = PromptText.clean(raw, cap: 2000)
