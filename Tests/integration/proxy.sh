@@ -71,10 +71,12 @@ expect "curl with a stolen capability is refused" "$out" 'no gh session'
 out=$(GH_CONFIG_DIR=$S/gh GH_TOKEN=$CAP "$GH_REAL" api user 2>&1)
 expect "a second gh with a stolen capability is refused" "$out" 'no gh session'
 
-out=$("$BIN" exec gh -- api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }' 2>&1)
-expect "GraphQL createCommitOnBranch refused with its rule" "$out" 'mutation createCommitOnBranch not allowed'
-out=$("$BIN" exec gh -- api -X PUT repos/a/b/contents/x -f message=x 2>&1)
-expect "contents write refused" "$out" 'never allowed'
+# From Claude Code these are refused outright; run by hand they need Touch ID, which this
+# background call may not ask for.
+out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec gh -- api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }' 2>&1)
+expect "GraphQL createCommitOnBranch refused with its rule" "$out" 'mutation createCommitOnBranch not allowed|graphql-mutation:createCommitOnBranch needs Touch ID'
+out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec gh -- api -X PUT repos/a/b/contents/x -f message=x 2>&1)
+expect "contents write refused" "$out" 'never allowed|hard-deny:/repos/\*/\*/contents needs Touch ID'
 
 # A fake gh, built here, for what gh itself can't do.
 clang -O0 -o "$T/bin/gh" Tests/integration/fake_gh.c 2>/dev/null || { fail "build fake gh"; exit 1; }

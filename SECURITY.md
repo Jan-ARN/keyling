@@ -42,7 +42,9 @@ itself.
 
 Reads pass. Common writes pass: issues, comments, labels, pull requests, reviews, reruns. Merging,
 approving, workflow dispatch and releases ask for Touch ID each time. Repo settings, deploy keys,
-contents and refs, public repos, secrets, runners and webhooks are always refused. The full list:
+contents and refs, public repos, secrets, runners and webhooks are refused for agents. When you
+run gh yourself, the same calls ask for Touch ID and name what they do ("delete the repository
+a/b"). The full list:
 [GitHub policy](docs/security/secrets-and-proxy.md#github-policy).
 
 ## Unlock window and prompts

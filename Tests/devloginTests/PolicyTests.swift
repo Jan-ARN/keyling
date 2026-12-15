@@ -5,12 +5,12 @@ final class PolicyTests: XCTestCase {
     private let gh = ProxyProfile.github
 
     private func check(_ method: String, _ path: String, host: String = "api.github.com", body: String = "",
-                       caller: CallerClass = .human, extra: [RoutePattern] = []) -> PolicyDecision {
+                       caller: CallerClass = .claudeCode, extra: [RoutePattern] = []) -> PolicyDecision {
         let r = ProxyRequest(method: method, host: host, path: path, body: Array(body.utf8))
         return gh.check(r, caller: caller, extraAllow: extra)
     }
 
-    private func graphql(_ query: String, caller: CallerClass = .human) -> PolicyDecision {
+    private func graphql(_ query: String, caller: CallerClass = .claudeCode) -> PolicyDecision {
         let body = try! JSONSerialization.data(withJSONObject: ["query": query])
         return check("POST", "/graphql", body: String(decoding: body, as: UTF8.self), caller: caller)
     }
@@ -59,7 +59,7 @@ final class PolicyTests: XCTestCase {
     func testBranchDeleteIsOnlyAFollowUpOfAMerge() {
         let delete = ProxyRequest(method: "DELETE", host: "api.github.com", path: "/repos/a/b/git/refs/heads/feature%2Fx", body: [])
         XCTAssertTrue(gh.isFollowUp(delete))
-        XCTAssertTrue(isDenied(gh.check(delete, caller: .human)), "without a merge it stays hard-denied")
+        XCTAssertTrue(isDenied(gh.check(delete, caller: .claudeCode)), "without a merge it stays hard-denied")
         XCTAssertTrue(gh.grantsFollowUp.contains("pr-merge") && gh.grantsFollowUp.contains("graphql:mergePullRequest"))
         for (method, path) in [("DELETE", "/repos/a/b/git/refs/tags/v1"), ("PATCH", "/repos/a/b/git/refs/heads/main"),
                                ("DELETE", "/repos/a/b/git/refs/heads/a/b"), ("DELETE", "/repos/a/b/branches/x")] {
@@ -116,8 +116,9 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(check("PUT", "/repos/a/b/pulls/1/merge"), .stepUp(rule: "pr-merge"))
         XCTAssertEqual(check("PUT", "/repos/a/b/pulls/1/merge", caller: .claudeCode), .stepUp(rule: "pr-merge"))
         XCTAssertEqual(check("POST", "/repos/a/b/actions/workflows/ci.yml/dispatches"), .stepUp(rule: "workflow-dispatch"))
-        XCTAssertEqual(check("POST", "/repos/a/b/releases"), .stepUp(rule: "release-create"))
-        XCTAssertEqual(check("POST", "/repos/a/b/releases/5/assets", host: "uploads.github.com"), .stepUp(rule: "release-upload"))
+        XCTAssertEqual(check("POST", "/repos/a/b/releases", caller: .human), .stepUp(rule: "release-create"))
+        XCTAssertEqual(check("POST", "/repos/a/b/releases/5/assets", host: "uploads.github.com", caller: .human),
+                       .stepUp(rule: "release-upload"))
         XCTAssertTrue(isDenied(check("POST", "/repos/a/b/releases", caller: .claudeCode)))
         XCTAssertTrue(isDenied(check("POST", "/repos/a/b/releases/5/assets", host: "uploads.github.com", caller: .claudeCode)))
         XCTAssertTrue(isDenied(check("POST", "/repos/a/b/issues", host: "uploads.github.com")))
@@ -246,7 +247,38 @@ final class PolicyTests: XCTestCase {
         let object = try JSONSerialization.jsonObject(with: Data(canonical)) as! [String: Any]
         XCTAssertEqual(object.count, 1)
         let r = ProxyRequest(method: "POST", host: "api.github.com", path: "/graphql", body: canonical)
-        XCTAssertEqual(gh.check(r, caller: .human), GitHubPolicy.graphql(canonical))
+        XCTAssertEqual(gh.check(r, caller: .claudeCode), GitHubPolicy.graphql(canonical))
+    }
+
+    func testTheUserMayConfirmWhatAgentsAreRefused() {
+        let human = { (method: String, path: String, body: String) in self.check(method, path, body: body, caller: .human) }
+        XCTAssertEqual(human("DELETE", "/repos/a/b", ""), .stepUp(rule: "human:hard-deny:/repos/*/*"))
+        XCTAssertEqual(PromptText.githubAction(rule: "human:hard-deny:/repos/*/*", method: "DELETE", path: "/repos/a/b"),
+                       "delete the repository a/b")
+        XCTAssertEqual(PromptText.githubAction(rule: "human:hard-deny:/repos/*/*", method: "PATCH", path: "/repos/a/b"),
+                       "change the settings of a/b, visibility included")
+        XCTAssertEqual(human("POST", "/user/keys", #"{"key":"ssh-ed25519 x"}"#), .stepUp(rule: "human:hard-deny:/user/keys"))
+        XCTAssertEqual(human("DELETE", "/repos/a/b/labels/x", ""), .stepUp(rule: "human:write-not-allowed"))
+        XCTAssertEqual(human("POST", "/user/repos", #"{"name":"x","private":false}"#),
+                       .stepUp(rule: "human:repo-create:not-private", detail: "create the public repo x"))
+
+        let create = "mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { id } } }"
+        let publicRepo: [String: Any] = ["query": create, "variables": ["input": ["name": "x", "visibility": "PUBLIC"]]]
+        let body = String(decoding: try! JSONSerialization.data(withJSONObject: publicRepo), as: UTF8.self)
+        XCTAssertEqual(human("POST", "/graphql", body), .stepUp(rule: "human:repo-create:not-private", detail: "create the public repo x"))
+        XCTAssertTrue(isDenied(check("POST", "/graphql", body: body)), "agents still may not")
+        XCTAssertEqual(graphql("mutation { deleteIssue(input: {}) { clientMutationId } }", caller: .human),
+                       .stepUp(rule: "human:graphql-mutation:deleteIssue", detail: "run GraphQL deleteIssue"))
+
+        // What the prompt could not name truthfully stays refused.
+        XCTAssertTrue(isDenied(graphql("mutation { ...F } fragment F on Mutation { deleteIssue(input: {}) { clientMutationId } }",
+                                       caller: .human)))
+        let twoRepos = "mutation($a: CreateRepositoryInput!, $b: CreateRepositoryInput!) { a: createRepository(input: $a) { clientMutationId } b: createRepository(input: $b) { clientMutationId } }"
+        let both: [String: Any] = ["query": twoRepos, "variables": ["a": ["name": "x", "visibility": "PRIVATE"], "b": ["name": "y", "visibility": "PUBLIC"]]]
+        XCTAssertTrue(isDenied(human("POST", "/graphql", String(decoding: try! JSONSerialization.data(withJSONObject: both), as: UTF8.self))))
+        XCTAssertTrue(isDenied(human("GET", "/graphql", "")))
+        let withQuery = ProxyRequest(method: "POST", host: "api.github.com", path: "/graphql", body: Array(body.utf8), query: "x=1")
+        XCTAssertTrue(isDenied(gh.check(withQuery, caller: .human)))
     }
 
     func testPrivateReposOnly() throws {

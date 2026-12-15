@@ -30,7 +30,7 @@ which:
 
 A stand-in copied out of gh's environment is useless anywhere else. For gh, reads and everyday
 writes pass, and dangerous calls (repo settings, deploy keys, pushing code, public repos) are
-always refused. How each step works, and the full gh policy:
+refused for agents. When you run gh yourself, they ask for Touch ID instead. How each step works, and the full gh policy:
 [secrets and proxy](security/secrets-and-proxy.md).
 
 ## Commands

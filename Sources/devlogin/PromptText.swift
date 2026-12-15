@@ -107,6 +107,12 @@ enum PromptText {
         case "graphql:enablePullRequestAutoMerge": return node.map { "turn on auto-merge for pull request \($0)" } ?? fallback
         case "graphql:approve": return node.map { "approve a review of pull request \($0)" } ?? fallback
         default:
+            if rule.hasPrefix("human:") {
+                if let target, !target.isEmpty { return clean(target, cap: 120) }
+                if let repo, segs.count == 3, method == "DELETE" { return "delete the repository \(repo)" }
+                if let repo, segs.count == 3, method == "PATCH" { return "change the settings of \(repo), visibility included" }
+                return fallback
+            }
             if rule.hasPrefix("graphql:") {
                 let name = clean(String(rule.dropFirst("graphql:".count)), cap: 40)
                 return "run GraphQL \(name)" + (node.map { " on \($0)" } ?? "")

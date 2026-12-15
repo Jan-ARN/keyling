@@ -50,11 +50,17 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
 - **GraphQL** bodies are re-encoded and every operation is parsed (aliases and fragments
   expanded). A mutation passes only if gh itself sends it for an allowed command. Anything the
   scanner cannot read is refused.
-- **Always refused**, even with an extra rule: OAuth and app settings, admin and enterprise APIs,
+- **Refused for agents**, even with an extra rule: OAuth and app settings, admin and enterprise APIs,
   runners, webhooks, deploy keys, user keys and emails, repo settings, visibility, deletion and
   transfer, contents, refs and merges outside the PR flow, rulesets, Actions secrets and
   variables, collaborators and org members, gists, Pages, Codespaces, public repos, forks and org
-  repos.
+  repos. So are writes outside the allowlist and GraphQL mutations gh doesn't send.
+- **When you run gh yourself** (not started by Claude Code), those calls ask for Touch ID each
+  time, and the prompt names what the call does: "delete the repository a/b", "create the public
+  repo x", "run GraphQL deleteIssue". A worm running as you meets a prompt it can't answer.
+  Requests whose shape the prompt can't name truthfully stay refused: a query string on a body
+  route, GraphQL the scanner can't read, mutations hidden in fragments, several repos in one
+  request.
 - **Download hosts** (`objects.githubusercontent.com` and the Actions log hosts) get GET only
   and no token. Every other host is refused.
 - `keyling policy allow '<METHOD /path/*>'` adds one write rule, with Touch ID.

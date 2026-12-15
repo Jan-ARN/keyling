@@ -8,8 +8,9 @@ enum GitHubPolicy {
     /// Release assets (step-up only): binaries are often larger than an API body.
     static let uploadBodyCap = 200 << 20
 
-    /// Never allowed, not even by an extra rule: credential-issuing endpoints, and the writes a
-    /// worm uses to spread or persist (new repos, pushed contents and refs, workflows, members).
+    /// Never allowed for an agent, not even by an extra rule: credential-issuing endpoints, and the
+    /// writes a worm uses to spread or persist (new repos, pushed contents and refs, workflows,
+    /// members). A call the user started asks for Touch ID instead.
     static let hardDeny: [RoutePattern] = [
         "* /authorizations/**", "* /applications/**", "* /admin/**", "* /enterprises/**",
         "* /repos/*/*/actions/runners/**", "* /orgs/*/actions/runners/**", "* /orgs/*/actions/runner-groups/**",
@@ -98,6 +99,52 @@ enum GitHubPolicy {
     }
 
     static func decide(_ r: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern]) -> PolicyDecision {
+        let decision = agentDecision(r, caller: caller, extraAllow: extraAllow)
+        guard caller == .human, case .deny(let rule, _) = decision, humanMayConfirm(rule) else { return decision }
+        let isGraphQL = segments(r.path) == ["graphql"]
+        let target = humanTarget(r, rule: rule)
+        if isGraphQL, target == nil { return decision }
+        return .stepUp(rule: "human:" + rule, detail: target)
+    }
+
+    // MARK: Calls the user starts
+
+    /// What an agent is refused outright, a call the user started may do after Touch ID: delete a
+    /// repo, make one public, add an SSH key. A worm running as the user meets a prompt it can't
+    /// answer. Refusals about the request's shape stay refusals: the prompt couldn't name what a
+    /// smuggled body really does.
+    static let humanConfirmable = ["hard-deny:", "write-not-allowed", "repo-create:not-private", "graphql-mutation:"]
+
+    static func humanMayConfirm(_ rule: String) -> Bool { humanConfirmable.contains { rule.hasPrefix($0) } }
+
+    /// What the prompt names when the path alone doesn't say it: the new repo and its visibility,
+    /// or the GraphQL mutations in the request.
+    static func humanTarget(_ r: ProxyRequest, rule: String) -> String? {
+        let object = (try? JSONSerialization.jsonObject(with: Data(r.body))) as? [String: Any]
+        if rule == "repo-create:not-private" {
+            if segments(r.path) == privateRepoRoute, let object {
+                let visibility = object["visibility"] as? String ?? (isTrue(object["private"]) ? "private" : "public")
+                return "create the \(visibility.lowercased()) repo \(object["name"] as? String ?? "?")"
+            }
+            // Only gh's own shape, so the prompt names the one repo a fingerprint creates.
+            guard let query = object?["query"] as? String, let summary = try? GraphQLScan.scan(query),
+                  summary.operationCount == 1, summary.mutationFieldCount == 1, !summary.mutationUsesFragments,
+                  let field = summary.directMutationFields.first, field.name == graphqlCreateRepo, field.arguments.count == 1,
+                  case .variable(let variable)? = field.arguments["input"],
+                  let input = (object?["variables"] as? [String: Any])?[variable] as? [String: Any],
+                  let name = input["name"] as? String, let visibility = input["visibility"] as? String
+            else { return nil }
+            let owner = input["ownerId"] == nil && input["teamId"] == nil ? "" : " for another owner"
+            return "create the \(visibility.lowercased()) repo \(name)\(owner)"
+        }
+        if rule.hasPrefix("graphql-mutation:"), let query = object?["query"] as? String,
+           let summary = try? GraphQLScan.scan(query), summary.operationCount == 1, !summary.mutationUsesFragments {
+            return "run GraphQL " + summary.mutationFields.sorted().joined(separator: ", ")
+        }
+        return nil
+    }
+
+    static func agentDecision(_ r: ProxyRequest, caller: CallerClass, extraAllow: [RoutePattern]) -> PolicyDecision {
         let segs = segments(r.path)
         // These are decided on the body; a query string could say something else to GitHub.
         if r.host == "api.github.com", r.method == "POST", r.query != nil,
