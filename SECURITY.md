@@ -91,8 +91,8 @@ a/b"). The full list:
   Close them with `permissions.deny` rules in Claude Code's settings.
 - **The network.** A file an allowed tool reads can still be sent anywhere.
 - **Fills that leak to same-user code.** A fill keeps a password out of the agent's transcript.
-  The simulator pasteboard, the adb server and a web page's own field can still be read by a
-  program that goes looking.
+  The adb server, a web page's or a simulator app's own field, and the simulator pasteboard after
+  a fill you run in your own terminal can still be read by a program that goes looking.
 - **Programs that get the token in their environment** (secrets not behind the proxy).
 - **Pinned interpreters.** Pinning `node` trusts any JavaScript that node runs, including npm
   dependencies.

@@ -12,7 +12,7 @@ keyling add <id> --email <email> [--env dev|prod] [--role R] [--server S] [--no-
                                        # password on stdin
 keyling list [--json]                  # never shows passwords
 keyling fill <id> email|password --target ios|android|web [--device <id>]
-keyling clear                          # wipe the simulator pasteboard
+keyling clear                          # wipe the simulator pasteboard (after a fill from your terminal)
 keyling remove <id>
 ```
 
@@ -26,12 +26,22 @@ agents.
   <img src="assets/diagrams/logins-detail.svg" alt="How keyling fill works. It first refuses a login that is not enabled for agents: prod logins and --no-agent logins are off by default. iOS: the value goes on the simulator pasteboard, and a password is cleared after 120 s. Android: Keyling picks exactly one ready device, checks that adb is signed by Google and that an app has focus, and types the value through adb's stdin. Firefox: the Keyling app itself reads the keychain, checks that Firefox was started by WebDriver, that the page is on one of the login's servers and that the focused field is the right kind, then types the value as keystrokes. Every fill writes one line to the activity log, never the value." width="100%">
 </p>
 
-- **iOS Simulator:** the value goes on the simulator pasteboard; tap Paste, then
-  `keyling clear`. A password is cleared after 120 s anyway.
+- **iOS Simulator, for an agent:** the Keyling app reads the keychain and types the value as
+  keystrokes into the simulator window of that device (Simulator, or DeviceHub in Xcode 27). The
+  window comes to the front while it types, then the app you were in gets the front back. Keyling
+  stops when another window comes to the front, and sends keys only to the simulator app. Nothing
+  goes on a pasteboard. Limits: the keys are those of a US keyboard, so only ASCII is typed and the
+  device's hardware keyboard layout must be US; the simulator must pass the Mac keyboard on
+  (Simulator: I/O > Keyboard > Connect Hardware Keyboard; Keyling refuses when it can see that this
+  is off); and Keyling can't read the field, so the agent checks with a screenshot. Needs the
+  Accessibility permission. With several booted devices, pass `--device <udid>`.
+- **iOS Simulator, from your terminal:** the value goes on the simulator pasteboard; tap Paste,
+  then `keyling clear`. A password is cleared after 120 s anyway.
 - **Android:** typed with `adb` into exactly one ready device. Refused when the lock screen or the
   notification shade is in front, or when adb is not signed by Google.
 - **Firefox:** typed into a Firefox started by WebDriver, only when the page is on one of the
   login's servers and the focused field is the right kind. Needs the Accessibility permission.
 
 A fill keeps the password out of the agent's transcript. A program that goes looking can still
-read the simulator pasteboard until it is cleared, or a page's own field.
+read the simulator pasteboard until it is cleared (after a fill from your terminal), or a page's
+or an app's own field.

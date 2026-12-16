@@ -45,13 +45,16 @@ struct HelpView: View {
             FormSection("Fill", symbol: "keyboard") {
                 RowText("""
                 `keyling fill <id> email|password --target ios|android|web` puts a login into the focused field. \
-                Android types it with adb, iOS puts it on the simulator pasteboard for 30 seconds, web types into \
+                Android types it with adb. iOS: for an agent, Keyling types it into the simulator window as keystrokes; \
+                for you at a terminal, it goes on the simulator pasteboard for 120 seconds. Web types into \
                 the Firefox started by the Firefox MCP, and only on a page of the login's server.
                 """)
                 RowDivider()
                 HelpTerm("Not for agents", "Logins you mark so, and prod logins by default, are refused to agents. Fill those yourself.")
                 RowDivider()
-                HelpTerm("Web fill", "Needs the Accessibility permission for Keyling (System Settings › Privacy & Security › Accessibility).")
+                HelpTerm("Web and iOS fill", "Need the Accessibility permission for Keyling (System Settings › Privacy & Security › Accessibility).")
+                RowDivider()
+                HelpTerm("iOS typing", "US keyboard layout, ASCII only. The simulator must pass the Mac keyboard on (Simulator: I/O › Keyboard › Connect Hardware Keyboard).")
             }
             FormSection("Watch", symbol: "checkmark.shield") {
                 RowText("""
