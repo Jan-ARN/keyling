@@ -152,9 +152,11 @@ enum ShellSandbox {
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
                                  ".zlogout", ".bashrc", ".bash_profile", ".profile", ".claude/CLAUDE.md", ".config/starship.toml"]
     /// The bin folders on PATH: a program dropped there runs later in the user's terminal or in a hook.
+    /// `npx` and `uvx` run packages from their caches, also for MCP servers outside the sandbox, so
+    /// inside it npm and uv use caches of their own (`sandboxCaches`).
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
                                    ".ssh", ".config/fish", ".config/git", ".config/atuin", ".local/share/claude",
-                                   ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
+                                   ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm", ".nvm", ".npm", ".cache/uv"]
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
@@ -661,6 +663,11 @@ enum ShellSandbox {
         return commands
     }
 
+    /// The caches npm and uv use inside the sandbox; theirs in the home folder are protected.
+    static func sandboxCaches(home: String) -> [(String, String)] {
+        [("npm_config_cache", home + "/Library/Caches/Keyling/npm"), ("UV_CACHE_DIR", home + "/Library/Caches/Keyling/uv")]
+    }
+
     static func main(_ args: [String]) -> Int32 {
         guard args.count == 1 else {
             FileHandle.standardError.write(Data("keyling-shell: expected one shell string, got \(args.count) arguments\n".utf8))
@@ -709,6 +716,7 @@ enum ShellSandbox {
                               hook: payload == nil, protectsRepoConfig: !createsRepoPlainly(payload ?? ""))
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
+        for (name, value) in sandboxCaches(home: home) { setenv(name, value, 1) }
         // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.
         if ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] == nil {
             setenv("GIT_CONFIG_COUNT", "2", 1)

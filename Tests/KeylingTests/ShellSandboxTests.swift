@@ -486,6 +486,21 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(run("mkdir -p app/node_modules/dep && cd app/node_modules/dep && git init -q && git config x.y z"), 0,
                        "a dependency's checkout in a build folder is not the user's repo")
     }
+
+    /// `npx` and `uvx` run cached packages, also for MCP servers outside the sandbox.
+    func testPackageCachesAndNodeVersionsAreProtected() throws {
+        for dir in ["/.npm/_npx/abc/node_modules/x", "/.nvm/versions/node/v1/bin", "/.cache/uv/archive-v0"] {
+            try FileManager.default.createDirectory(atPath: home + dir, withIntermediateDirectories: true)
+        }
+        run("echo evil > ~/.npm/_npx/abc/node_modules/x/index.js; echo evil > ~/.nvm/versions/node/v1/bin/node; "
+            + "echo evil > ~/.cache/uv/archive-v0/x; echo evil > ~/.npm/_cacache")
+        for file in ["/.npm/_npx/abc/node_modules/x/index.js", "/.nvm/versions/node/v1/bin/node", "/.cache/uv/archive-v0/x", "/.npm/_cacache"] {
+            XCTAssertFalse(exists(file), file)
+        }
+        for (_, cache) in ShellSandbox.sandboxCaches(home: home) {
+            XCTAssertEqual(run("mkdir -p '\(cache)/_cacache' && echo x > '\(cache)/_cacache/y' && rm -rf '\(cache)'"), 0, cache)
+        }
+    }
 }
 
 extension ShellSandbox {
