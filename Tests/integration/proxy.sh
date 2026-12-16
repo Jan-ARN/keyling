@@ -16,7 +16,7 @@ if [[ -z ${GH_REAL:-} ]]; then
 fi
 [[ -x ${GH_REAL:-} ]] || { echo "no gh binary found; install gh or set GH_REAL"; exit 1; }
 swift build >/dev/null || exit 1
-T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/dlit.XXXX")
+T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/keyling-it.XXXX")
 # A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
 cp .build/debug/keyling "$T/keyling"
 BIN=$T/keyling
@@ -63,9 +63,9 @@ SLOW=$!
 sleep 0.8
 GHPID=$(pgrep -f "$GH_REAL api slow" | head -1)
 ENV_OF_GH=$(ps -wwE -o command= -p "$GHPID" 2>/dev/null)
-expect "gh's environment holds only the capability" "$ENV_OF_GH" 'GH_TOKEN=dlcap_[0-9a-f]{64}'
+expect "gh's environment holds only the capability" "$ENV_OF_GH" 'GH_TOKEN=klcap_[0-9a-f]{64}'
 if grep -q REALFAKE <<<"$ENV_OF_GH"; then fail "real token absent from gh's environment"; else pass "real token absent from gh's environment"; fi
-CAP=$(grep -oE 'GH_TOKEN=dlcap_[0-9a-f]{64}' <<<"$ENV_OF_GH" | head -1 | cut -d= -f2)
+CAP=$(grep -oE 'GH_TOKEN=klcap_[0-9a-f]{64}' <<<"$ENV_OF_GH" | head -1 | cut -d= -f2)
 wait "$SLOW"
 
 out=$("$BIN" exec gh -- api x --jq '$ENV.GH_TOKEN' 2>&1)
@@ -173,7 +173,7 @@ expect "posthog: other query kinds refused" "$(ph POST /api/projects/1001/query/
 expect "posthog: other project refused" "$(ph GET /api/projects/1/conversations/tickets/)" '^403$'
 expect "posthog: recordings refused" "$(ph GET /api/projects/1001/session_recordings/)" '^403$'
 expect "posthog: a Host that is not loopback refused" "$(ph GET /api/projects/1001/conversations/tickets/ '' us.posthog.com)" '^400$'
-out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer dlcap_x" http://localhost/api/projects/1001/conversations/tickets/ 2>&1)
+out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer klcap_x" http://localhost/api/projects/1001/conversations/tickets/ 2>&1)
 expect "posthog: curl outside a session refused" "$out" 'no posthog session'
 "$BIN" lock >/dev/null
 expect "posthog: locked in the background answers 403 locked, the program still starts" \
