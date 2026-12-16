@@ -32,7 +32,8 @@ final class ShellSandboxTests: XCTestCase {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, writes: writes, git: git,
-                                                  secretReadExceptions: secretReadExceptions, hook: hook),
+                                                  secretReadExceptions: secretReadExceptions, hook: hook,
+                                                  protectsRepoConfig: !ShellSandbox.createsRepoPlainly(command)),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
@@ -64,7 +65,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(exists("/workspace/app/node_modules"))
         XCTAssertEqual(run("echo y >> notes.md && echo new > app/src/new.rs && mkdir -p app/build && touch app/build/o && rm -rf app/build"), 0)
         XCTAssertEqual(run("rm -f notes.md.tmp; echo z > notes.md.tmp && rm notes.md.tmp"), 0)
-        XCTAssertEqual(run("cd app && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm one && git checkout -qb two && git branch -qD master 2>/dev/null; git status --short"), 0)
+        XCTAssertEqual(run("cd app && git init -q"), 0)
+        XCTAssertEqual(run("cd app && git add -A && git -c user.name=t -c user.email=t@t commit -qm one && git checkout -qb two && git branch -qD master 2>/dev/null; git status --short"), 0)
     }
 
     func testApprovedTargetsCanGoAndNothingElse() {
@@ -457,6 +459,32 @@ final class ShellSandboxTests: XCTestCase {
         try "{}".write(toFile: app + "/.mcp.json", atomically: false, encoding: .utf8)
         run("echo evil > \(app)/.MCP.json")
         XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), "{}")
+    }
+
+    /// A repo's config names programs the user's own git runs later, outside the sandbox.
+    func testRepoConfigCanNotChangeButNewReposWork() throws {
+        let app = home + "/workspace/app"
+        git("init", "-q", "-b", "master")
+        git("commit", "-q", "--allow-empty", "-m", "one")
+        let config = try String(contentsOfFile: app + "/.git/config", encoding: .utf8)
+        let g = "git -c user.name=t -c user.email=t@t"
+        for command in ["git config core.hooksPath /tmp", "git remote add up /tmp/x", "echo '[core]' >> .git/config",
+                        "mv .git/config .git/c && echo > .git/config", "git init -q && git config core.fsmonitor x",
+                        "git clone -q -c core.hooksPath=/tmp . ../c1"] {
+            run("cd app && " + command)
+            XCTAssertEqual(try String(contentsOfFile: app + "/.git/config", encoding: .utf8), config, command)
+        }
+        XCTAssertFalse((try? String(contentsOfFile: home + "/workspace/c1/.git/config", encoding: .utf8))?.contains("hooksPath") ?? false)
+        XCTAssertEqual(run("cd app && \(g) commit -q --allow-empty -m two && git checkout -qb b && git status"), 0)
+        XCTAssertEqual(run("cd app && git worktree add -q ../wt"), 0)
+        XCTAssertNotEqual(run("echo 'gitdir: /tmp/evil' > \(home!)/workspace/wt/.git"), 0)
+        XCTAssertNotEqual(run("cd app && echo /tmp/evil > .git/worktrees/wt/commondir"), 0)
+        XCTAssertEqual(run("cd \(home!)/workspace/wt && \(g) commit -q --allow-empty -m three"), 0)
+        XCTAssertEqual(run("git clone -q app c2"), 0)
+        XCTAssertEqual(run("cd \(home!)/workspace && git init -q n"), 0)
+        XCTAssertTrue(exists("/workspace/n/.git/config"))
+        XCTAssertEqual(run("mkdir -p app/node_modules/dep && cd app/node_modules/dep && git init -q && git config x.y z"), 0,
+                       "a dependency's checkout in a build folder is not the user's repo")
     }
 }
 

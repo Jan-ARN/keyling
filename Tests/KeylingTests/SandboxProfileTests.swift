@@ -29,4 +29,15 @@ final class SandboxProfileTests: XCTestCase {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
     }
+
+    func testOnlyAPlainCloneOrInitMayWriteRepoConfig() {
+        for command in ["git clone https://x/y.git", "cd /tmp && git init -q n", "git clone -q --depth 1 https://x/y.git z"] {
+            XCTAssertTrue(ShellSandbox.createsRepoPlainly(command), command)
+        }
+        for command in ["git init && git config core.hooksPath x", "git clone -c core.hooksPath=x https://x/y.git",
+                        "git clone --config=core.fsmonitor=x u", "git clone -qc a=b u", "git init --template=/tmp/t",
+                        "git -c a=b init", "git remote add o u", "cd a && cd b && git init", "git init; echo > .git/config", ""] {
+            XCTAssertFalse(ShellSandbox.createsRepoPlainly(command), command)
+        }
+    }
 }

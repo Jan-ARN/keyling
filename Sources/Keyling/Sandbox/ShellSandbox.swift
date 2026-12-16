@@ -162,6 +162,12 @@ enum ShellSandbox {
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
     static let protectedPatternFolders = [#"/\.git/hooks$"#, #"/\.git/modules/.*/hooks$"#, #"/\.(claude|husky|cursor|gemini)$"#]
+    /// A repo's config names programs git runs (`core.hooksPath`, `core.fsmonitor`, aliases), and
+    /// these files point git at another config: a linked worktree's or submodule's `.git` file and
+    /// a worktree's `commondir`.
+    static let repoConfigPatterns = [#"/\.git/config(\.worktree)?$"#, #"/\.git/worktrees/[^/]+/(config\.worktree|commondir|gitdir)$"#,
+                                     #"/\.git/modules/.+/config(\.worktree)?$"#, #"/\.git/modules/.+/worktrees/[^/]+/(config\.worktree|commondir|gitdir)$"#,
+                                     #"/\.git$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
@@ -214,7 +220,7 @@ enum ShellSandbox {
     /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
     static func profile(home: String, support: String, allowed: [String] = [], writes: [String] = [], git: GitAllowance? = nil,
                         secretReadExceptions: [String]? = nil, codeFolders: [String] = CodeFolders.defaultFolders,
-                        hook: Bool = false) -> String {
+                        hook: Bool = false, protectsRepoConfig: Bool = true) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -246,6 +252,15 @@ enum ShellSandbox {
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
         lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")
+        if protectsRepoConfig {
+            // Creating stays allowed: `git worktree add` writes a new `.git` file. Every change to an
+            // existing one replaces or rewrites it, which these refuse.
+            let configs = repoConfigPatterns.map(caselessRegex).joined(separator: " ")
+            lines.append("(deny file-write-data file-write-unlink \(configs))")
+            lines.append("(allow file-write-data file-write-unlink (require-all (require-any \(rebuildable) "
+                         + rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }.joined(separator: " ")
+                         + ") (require-any \(configs))))")
+        }
         if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
@@ -543,6 +558,21 @@ enum ShellSandbox {
         }
     }
 
+    /// `git clone` and `git init` write a new repo's config one key at a time, replacing the file each
+    /// time. Alone in a Bash call (after an optional `cd`), with no option that sets config or a
+    /// template, they may: everything they write comes from git itself.
+    static func createsRepoPlainly(_ command: String) -> Bool {
+        guard let segments = gitSegments(command), segments.contains(where: { $0.words.first == "git" }) else { return false }
+        return segments.enumerated().allSatisfy { index, segment in
+            let words = segment.words
+            if words.first == "cd" { return index == 0 && words.count == 2 }
+            return words.count >= 2 && words[0] == "git" && ["clone", "init"].contains(words[1])
+                && !words.dropFirst(2).contains { word in
+                    word.hasPrefix("--c") || word.hasPrefix("--t") || (!word.hasPrefix("--") && word.hasPrefix("-") && word.contains("c"))
+                }
+        }
+    }
+
     /// With a pass the payload starts with its marker, which is not git: judge the approved command.
     static func gitAllowance(_ payload: String, pass: Pass?, cwd: String, home: String) -> GitAllowance? {
         plainGitAllowance(pass?.command ?? payload, cwd: cwd, home: home)
@@ -676,7 +706,7 @@ enum ShellSandbox {
                                home: DeleteGuard.canonical(home))
         let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
-                              hook: payload == nil)
+                              hook: payload == nil, protectsRepoConfig: !createsRepoPlainly(payload ?? ""))
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
         // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.
