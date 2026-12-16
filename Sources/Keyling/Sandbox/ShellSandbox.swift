@@ -6,9 +6,9 @@ import Foundation
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
 /// targets of a delete the user approved in `keyling delete-guard` (a one-time pass for that exact
 /// command, which may also let a plain git call change safety files the user approved). The sandbox
-/// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, ssh to this
-/// Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch agents and
-/// git hooks. Bash calls also may not read secret files (`SecretReads`).
+/// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, Docker, ssh
+/// to this Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch
+/// agents, git hooks and repo configs, and to the package caches `npx` and `uvx` run from. Bash calls also may not read secret files (`SecretReads`).
 ///
 /// Fail closed: a missing or broken pass means the strict sandbox, never no sandbox.
 enum ShellSandbox {
@@ -287,7 +287,11 @@ enum ShellSandbox {
         ["(deny process-exec " + refusedPrograms.map { "(literal \(q($0)))" }.joined(separator: " ") + ")",
          "(deny appleevent-send)",
          #"(deny mach-lookup (global-name-regex #"^com\.apple\.(coreservices\.launchservicesd|lsd\.)"))"#,
-         #"(deny network-outbound (remote ip "localhost:22"))"#]
+         #"(deny network-outbound (remote ip "localhost:22"))"#,
+         // Docker's API is root on its VM and mounts the home folder. A tmux server the user started
+         // runs whatever a client sends it, outside the sandbox; copying the tmux binary changes nothing.
+         "(deny network-outbound (remote unix-socket (path-regex \(re(SecretReads.caseless(#"/[^/]*(docker|podman)[^/]*\.sock$"#))))))",
+         #"(deny network-outbound (remote unix-socket (path-regex #"/tmux-[0-9]+/")))"#]
     }
 
     /// git's objects and the folders that hold them and the refs: moving or deleting these loses

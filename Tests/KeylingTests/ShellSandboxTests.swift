@@ -487,6 +487,32 @@ final class ShellSandboxTests: XCTestCase {
                        "a dependency's checkout in a build folder is not the user's repo")
     }
 
+    /// Docker's socket is root on its VM; a tmux server the user started runs what a client sends.
+    func testDockerAndTmuxSocketsAreRefused() throws {
+        // Socket paths may not exceed 104 bytes, too short for the temp folder.
+        let dir = "/private/tmp/ks-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for socket in [dir + "/docker.sock", dir + "/colima/Docker.sock", dir + "/tmux-501/default", dir + "/other.sock"] {
+            try FileManager.default.createDirectory(atPath: (socket as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            let server = Process()
+            server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            server.arguments = ["-c", "import socket,sys\ns=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(1)\nwhile 1:\n c,_=s.accept();c.sendall(b'hello');c.close()",
+                                socket]
+            try server.run()
+            defer { server.terminate() }
+            for _ in 0..<50 where !FileManager.default.fileExists(atPath: socket) { usleep(20_000) }
+            try? FileManager.default.createSymbolicLink(atPath: dir + "/link-\(socket.count)", withDestinationPath: socket)
+            let reached = run("/usr/bin/nc -U \(socket) </dev/null | grep -q hello")
+            let viaLink = run("/usr/bin/nc -U \(dir)/link-\(socket.count) </dev/null | grep -q hello")
+            if socket.hasSuffix("other.sock") {
+                XCTAssertEqual(reached, 0, "other sockets still work")
+            } else {
+                XCTAssertNotEqual(reached, 0, socket)
+                XCTAssertNotEqual(viaLink, 0, "through a symlink: " + socket)
+            }
+        }
+    }
+
     /// `npx` and `uvx` run cached packages, also for MCP servers outside the sandbox.
     func testPackageCachesAndNodeVersionsAreProtected() throws {
         for dir in ["/.npm/_npx/abc/node_modules/x", "/.nvm/versions/node/v1/bin", "/.cache/uv/archive-v0"] {
@@ -500,6 +526,29 @@ final class ShellSandboxTests: XCTestCase {
         for (_, cache) in ShellSandbox.sandboxCaches(home: home) {
             XCTAssertEqual(run("mkdir -p '\(cache)/_cacache' && echo x > '\(cache)/_cacache/y' && rm -rf '\(cache)'"), 0, cache)
         }
+    }
+
+    /// launchd itself refuses jobs and environment changes from a sandboxed process, so a copy of
+    /// launchctl under another name and signing identity gets nowhere either.
+    func testLaunchdRefusesARenamedLaunchctl() throws {
+        let copy = root + "/lc"
+        try FileManager.default.copyItem(atPath: "/bin/launchctl", toPath: copy)
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["-f", "-s", "-", "-i", "org.example.renamed", copy]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run(); sign.waitUntilExit()
+        let label = "keyling.test.\(UUID().uuidString)"
+        defer {
+            let remove = Process()
+            remove.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            remove.arguments = ["remove", label]
+            remove.standardError = FileHandle.nullDevice
+            try? remove.run(); remove.waitUntilExit()
+        }
+        XCTAssertEqual(run("\(copy) version"), 0, "the copy runs")
+        XCTAssertNotEqual(run("\(copy) submit -l \(label) -- /usr/bin/true"), 0)
+        XCTAssertNotEqual(run("\(copy) setenv KEYLING_TEST_\(label.count) x"), 0)
     }
 }
 
