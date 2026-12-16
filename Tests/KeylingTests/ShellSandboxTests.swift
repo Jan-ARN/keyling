@@ -446,6 +446,18 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertNil(ShellSandbox.evalPayload("eval 'unterminated"))
         XCTAssertNil(ShellSandbox.evalPayload("~/.local/bin/keyling delete-guard"))
     }
+
+    /// APFS ignores case, so the rules must too, whatever this macOS's Seatbelt does with case.
+    func testUppercaseNamesOfSafetyFilesAreRefused() throws {
+        let app = home + "/workspace/app"
+        run("echo '{}' > \(app)/.MCP.json; echo evil >> \(home!)/.ZSHRC; mkdir -p \(app)/.CLAUDE; echo '{}' > \(app)/.CLAUDE/Settings.json")
+        XCTAssertFalse(exists("/workspace/app/.mcp.json"))
+        XCTAssertFalse(exists("/workspace/app/.CLAUDE/Settings.json"))
+        XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
+        try "{}".write(toFile: app + "/.mcp.json", atomically: false, encoding: .utf8)
+        run("echo evil > \(app)/.MCP.json")
+        XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), "{}")
+    }
 }
 
 extension ShellSandbox {

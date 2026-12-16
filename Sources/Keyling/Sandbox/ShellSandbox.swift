@@ -167,14 +167,20 @@ enum ShellSandbox {
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
                                         WatchDecoys.fileName]
 
+    /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
+    /// `.mcp.json` to Claude Code.
     static func protectedWrites(home: String, support: String) -> [String] {
-        protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
-            + protectedFolders.map { "(subpath \(q(home + "/" + $0)))" }
-            + protectedPatterns.map { "(regex \(re($0)))" }
-            + protectedSupportFiles.map { "(subpath \(q(support + "/" + $0)))" }
-            + (Support.otherName(of: support).map { ["(subpath \(q($0)))"] } ?? [])
-            + protectedSystemFolders.map { "(subpath \(q($0)))" }
+        let file = { (path: String) in caselessRegex("^" + escapeRegex(path) + "$") }
+        let folder = { (path: String) in caselessRegex("^" + escapeRegex(path) + "(/|$)") }
+        return protectedFiles.map { file(home + "/" + $0) }
+            + protectedFolders.map { folder(home + "/" + $0) }
+            + protectedPatterns.map(caselessRegex)
+            + protectedSupportFiles.map { folder(support + "/" + $0) }
+            + (Support.otherName(of: support).map { [folder($0)] } ?? [])
+            + protectedSystemFolders.map(folder)
     }
+
+    private static func caselessRegex(_ pattern: String) -> String { "(regex \(re(SecretReads.caseless(pattern))))" }
 
     /// Case-insensitive, like APFS: `.claude/Settings.local.json` is the same file to Claude Code.
     static func isProtected(_ path: String, home: String, support: String) -> Bool {
@@ -229,14 +235,14 @@ enum ShellSandbox {
         if let git { allow.append("(subpath \(q(git.repo)))") }
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
-        lines.append("(deny file-write-unlink " + gitHistory.map { "(regex \(re($0)))" }.joined(separator: " ") + ")")
+        lines.append("(deny file-write-unlink " + gitHistory.map(caselessRegex).joined(separator: " ") + ")")
         if let git {
             let keep = git.keep.map { $0.hasSuffix("/") ? "(subpath \(q(String($0.dropLast()))))" : "(literal \(q($0)))" }
             lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
         }
         // Without this the unlink allows above would let safety files be deleted, though not written.
-        let folders = protectedPatternFolders.map { "(regex \(re($0)))" }
-        let patterns = (protectedPatterns.map { "(regex \(re($0)))" } + folders).joined(separator: " ")
+        let folders = protectedPatternFolders.map(caselessRegex)
+        let patterns = (protectedPatterns.map(caselessRegex) + folders).joined(separator: " ")
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
         lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")

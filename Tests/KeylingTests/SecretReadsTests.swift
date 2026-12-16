@@ -83,7 +83,7 @@ final class SecretReadsTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isProtected(support + "/" + SecretReads.exceptionsName, home: home, support: support))
         XCTAssertTrue(ShellSandbox.isProtected(support + "/" + CodeFolders.fileName, home: home, support: support),
                       "the code folders decide where .env files are guarded")
-        XCTAssertTrue(text.contains(support + "/" + CodeFolders.fileName))
+        XCTAssertTrue(text.contains(SecretReads.caseless(NSRegularExpression.escapedPattern(for: support + "/" + CodeFolders.fileName))))
         let allowSupport = try! XCTUnwrap(text.range(of: "(subpath \"\(support)\")")).lowerBound
         let denyRename = try! XCTUnwrap(text.range(of: "(deny file-write-unlink (literal \"\(support)\"))")).lowerBound
         XCTAssertLessThan(allowSupport, denyRename)
