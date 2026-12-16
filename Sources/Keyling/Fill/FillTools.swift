@@ -208,6 +208,15 @@ enum FillTools {
         return nil
     }
 
+    /// Any process of the user's can read the simulator pasteboard and the Mac clipboard it syncs to,
+    /// so a password goes there only for a person at a terminal. simctl has no way to type text,
+    /// so for an agent there is no direct path: refuse. The email is no secret (`keyling list` shows it).
+    static func iosPasteboardRefusal(field: String, caller: CallerClass) -> String? {
+        guard field == "password", caller != .human else { return nil }
+        return "Keyling does not put a password on the simulator pasteboard for an agent: any program can read it there. "
+            + "Ask the user to type the password in the simulator, or to run `keyling fill <id> password --target ios` in their own terminal."
+    }
+
     // MARK: Pasteboard cleanup
 
     static let clearLaterCommand = "__clear-later"

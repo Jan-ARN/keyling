@@ -15,6 +15,7 @@ usage:
                again right before typing).
       ios:     puts the value on the simulator pasteboard (a password is cleared after 120 s). Run it right
                before you paste: tap the focused field again, tap Paste, then run `keyling clear`.
+               A password only for a person at a terminal: agents are refused.
   keyling clear [--device <udid>]
       Wipe the simulator pasteboard (and the Mac clipboard if it still holds the value).
   keyling add <id> --email <email> [--name N] [--env dev|prod] [--role R]
@@ -402,6 +403,9 @@ private func performFill(account: Account, id: String, field: String, target: St
                               + "if the field has text, clear it before filling again. Do not retry in a loop.")
         print("ok: typed \(field) of \(id) into the focused field" + (serial.map { " of \($0)" } ?? ""))
     default:
+        if let refusal = FillTools.iosPasteboardRefusal(field: field, caller: Callers.describe(pid: getpid()).callerClass) {
+            throw CLIError(refusal, kind: .needsUser)
+        }
         let value = field == "email" ? account.meta.email : try Keychain.password(id)
         let simulator = device ?? "booted"
         guard field == "password" else {
