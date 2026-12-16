@@ -37,7 +37,7 @@ struct AccountDetail: View {
     #endif
 
     private var env: AccountEnvironment { draft.meta.environment }
-    private var isDirty: Bool {
+    private var hasUnsavedChanges: Bool {
         original == nil || draft != original || (!password.isEmpty && password != loadedPassword)
             || !AccountMeta.splitServers(serverPending).isEmpty
     }
@@ -68,13 +68,12 @@ struct AccountDetail: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            // Save/Revert only appear once there is something to save.
-            if original == nil || isDirty {
+            if original == nil || hasUnsavedChanges {
                 actionBar.transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.25), value: draft)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isDirty)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: hasUnsavedChanges)
         .confirmationDialog("Delete \(draft.name)?", isPresented: $confirmDelete) {
             Button("Delete from Keychain", role: .destructive) {
                 if let original, store.perform({ try Keychain.delete(original.id) }) {

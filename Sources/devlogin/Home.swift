@@ -26,6 +26,5 @@ enum Home {
         return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
     }()
 
-    /// `~/Library/Caches`.
     static var caches: URL { url.appendingPathComponent("Library/Caches", isDirectory: true) }
 }

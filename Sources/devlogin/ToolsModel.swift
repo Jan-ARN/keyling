@@ -52,23 +52,6 @@ struct Observing<Model: ObservableObject, Content: View>: View {
     var body: some View { content(model) }
 }
 
-/// A tool's symbol on an accent tile, as Watch's shield sits on its tile.
-struct ToolTile: View {
-    let symbol: String
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(Theme.tint(Theme.accentFill))
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.45))
-                .foregroundStyle(Theme.accent)
-        }
-        .frame(width: size, height: size)
-    }
-}
-
 /// A pulsing accent dot: the tool is building or scanning.
 struct BusyDot: View {
     var body: some View {
@@ -77,25 +60,6 @@ struct BusyDot: View {
             .frame(width: 8, height: 8)
             .phaseAnimator([1.0, 0.35]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.8) }
             .help("Busy")
-    }
-}
-
-struct ToolRow: View {
-    let tool: Tool
-
-    var body: some View {
-        tool.status { status in
-            AnyView(HStack(spacing: 10) {
-                ToolTile(symbol: tool.symbol, size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tool.title).fontWeight(.medium).lineLimit(1)
-                    Text(status.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if status.running { BusyDot() }
-            }
-            .padding(.vertical, 2))
-        }
     }
 }
 

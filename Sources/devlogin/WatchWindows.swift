@@ -13,7 +13,6 @@ import Foundation
 /// of suspicious owners are opened with the Accessibility API, so in normal use (Apple, browser
 /// and other signed apps on screen) the poll does no Accessibility work at all.
 protocol WatchWindowSource {
-    /// On-screen windows: (window number, owner pid).
     func windows() -> [(number: Int, pid: Int32)]
     /// Whether a window of this app contains a password field.
     func hasSecureField(pid: Int32) -> Bool

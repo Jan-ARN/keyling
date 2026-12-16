@@ -110,7 +110,6 @@ enum WatchAutostart {
 
     static func lineHash(_ line: String) -> String { sha(Data(line.utf8)) }
 
-    /// The state to remember for one file.
     static func state(_ data: Data, isText: Bool) -> WatchBaseline.FileState {
         isText ? .init(hash: sha(data), lineHashes: lines(data).map(lineHash))
             : .init(hash: sha(data), program: programArguments(data).map(WatchRedact.arguments))
@@ -170,7 +169,6 @@ enum WatchAutostart {
         return (current, text, scope)
     }
 
-    /// Plain-language event for a change.
     static func describe(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
         let name = c.path == crontabKey ? "Your crontab" : (c.path as NSString).lastPathComponent
         if c.path.contains("/com.apple.backgroundtaskmanagementagent/") {

@@ -15,11 +15,6 @@ struct BrandIcon: View {
 
     init(_ brand: Brand) { self.brand = brand }
 
-    init?(slug: String) {
-        guard let brand = BrandIcons.brand(slug) else { return nil }
-        self.brand = brand
-    }
-
     var body: some View {
         BrandShape(brand: brand)
             .fill(.foreground, style: FillStyle(eoFill: brand.evenOdd))
