@@ -90,9 +90,9 @@ enum GitHubPolicy {
     /// both alike.
     static func segments(_ path: String) -> [String] {
         var s = RoutePattern.split(path.lowercased())
-        if s.count >= 2, s[0] == "repositories", s[1].allSatisfy(\.isASCIIDigitCharacter) {
+        if s.count >= 2, s[0] == "repositories", s[1].allSatisfy(\.isASCIIDigit) {
             s = ["repos", s[1], "_"] + s.dropFirst(2)
-        } else if s.count >= 2, s[0] == "organizations", s[1].allSatisfy(\.isASCIIDigitCharacter) {
+        } else if s.count >= 2, s[0] == "organizations", s[1].allSatisfy(\.isASCIIDigit) {
             s = ["orgs", s[1]] + s.dropFirst(2)
         }
         return s
@@ -232,10 +232,8 @@ enum GitHubPolicy {
     /// (a duplicate key can't say COMMENT to the check and APPROVE to GitHub).
     static func canonicalReview(_ body: [UInt8]) throws -> [UInt8] {
         guard !body.isEmpty else { return body }
-        guard let object = try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any] else {
-            throw GraphQLError("review body must be one object")
-        }
-        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        guard let reencoded = try ProxyBody.reencodedObject(body) else { throw GraphQLError("review body must be one object") }
+        return reencoded
     }
 
     static func canonicalBody(_ r: ProxyRequest) throws -> [UInt8] {

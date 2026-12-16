@@ -1,7 +1,5 @@
-import CryptoKit
 import Darwin
 import Foundation
-import Security
 
 /// The outside tools the fill commands run (xcrun, adb), with fixed paths and a minimal
 /// environment, so the caller's PATH, DEVELOPER_DIR or ADB_* can't swap the tool or the device.
@@ -40,10 +38,6 @@ enum FillTools {
         s == "booted" || s.range(of: #"^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$"#, options: .regularExpression) != nil
     }
 
-    static func sha256(_ s: String) -> String {
-        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
     /// What adb prints on its own when it starts or replaces its server. Not about the input.
     static func isHarmlessToolLine(_ line: String) -> Bool {
         let l = line.trimmingCharacters(in: .whitespaces)
@@ -56,22 +50,17 @@ enum FillTools {
     @discardableResult
     static func run(_ tool: String, _ args: [String], stdin input: String, secret: String?, expectSilence: Bool = false,
                     requirement: String? = nil, afterInput: String = "") throws -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
-        p.environment = environment()
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
-        p.standardInput = inPipe
-        p.standardOutput = outPipe
-        p.standardError = errPipe
-        try p.run()
-        // The kernel's view of the code now running in that pid, so a swapped file can't slip in
-        // between a check of the path and the exec.
-        if let requirement, !Callers.satisfies(pid: p.processIdentifier, requirement) {
-            p.terminate()
-            p.waitUntilExit()
+        let pid = try spawnSuspended(tool, args, stdin: inPipe, stdout: outPipe, stderr: errPipe)
+        // The kernel's view of the code in that pid, so a file swapped after a check of the path
+        // can't slip in. The child is still suspended: it can't exit before the check (a quick
+        // `adb version` used to, and then read as unsigned), and a refused tool never runs at all.
+        if let requirement, !CodeSigning.satisfies(pid: pid, requirement) {
+            kill(pid, SIGKILL)
+            _ = waitForExit(pid)
             throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
         }
+        kill(pid, SIGCONT)
         // Both pipes are drained at once, so a tool that fills one while we wait on the other can't stall.
         let errBox = DataBox()
         let reading = DispatchGroup()
@@ -84,7 +73,7 @@ enum FillTools {
         try inPipe.fileHandleForWriting.close()
         let output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         reading.wait()
-        p.waitUntilExit()
+        let exitStatus = waitForExit(pid)
         let errors = String(decoding: errBox.data, as: UTF8.self)
         // adb shell exits 0 even when `input` fails, so any output counts as a failure there,
         // except the lines adb prints about its own server.
@@ -93,13 +82,47 @@ enum FillTools {
         var said = complaints.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if let secret, !secret.isEmpty { said = said.replacingOccurrences(of: secret, with: "•••") }
         let name = URL(fileURLWithPath: tool).lastPathComponent
-        guard p.terminationStatus == 0, !expectSilence || said.isEmpty else {
-            throw CLIError("\(name) failed: \(said.isEmpty ? "exit \(p.terminationStatus)" : said)" + afterInput)
+        guard exitStatus == 0, !expectSilence || said.isEmpty else {
+            throw CLIError("\(name) failed: \(said.isEmpty ? "exit \(exitStatus)" : said)" + afterInput)
         }
         return output
     }
 
     private final class DataBox: @unchecked Sendable { var data = Data() }
+
+    /// Starts `tool` stopped before its first instruction; SIGCONT lets it run. Only the three
+    /// pipes reach it (POSIX_SPAWN_CLOEXEC_DEFAULT).
+    private static func spawnSuspended(_ tool: String, _ args: [String], stdin: Pipe, stdout: Pipe, stderr: Pipe) throws -> pid_t {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, stdin.fileHandleForReading.fileDescriptor, 0)
+        posix_spawn_file_actions_adddup2(&actions, stdout.fileHandleForWriting.fileDescriptor, 1)
+        posix_spawn_file_actions_adddup2(&actions, stderr.fileHandleForWriting.fileDescriptor, 2)
+        let cArgs = ([tool] + args).map { strdup($0) } + [nil]
+        let cEnv = environment().map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (cArgs + cEnv).forEach { free($0) } }
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, tool, &actions, &attributes, cArgs, cEnv)
+        // The child holds its own copies now; ours would keep the pipes from ever reaching EOF.
+        try? stdin.fileHandleForReading.close()
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
+        guard status == 0 else { throw CLIError("could not start \(tool): \(String(cString: strerror(status)))") }
+        return pid
+    }
+
+    /// The exit code, or 128 + the signal that killed it.
+    private static func waitForExit(_ pid: pid_t) -> Int32 {
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+    }
 
     // MARK: Android
 
@@ -193,25 +216,14 @@ enum FillTools {
     /// in a detached process so the CLI can return now. False when that process didn't start.
     @discardableResult
     static func clearLater(device: String, value: String) -> Bool {
-        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        for fd in Int32(0)...2 { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0) }
-        let argv = [executable, clearLaterCommand, device, sha256(value)].map { strdup($0) } + [nil]
-        let env = environment().map { strdup("\($0.key)=\($0.value)") } + [nil]
-        var pid: pid_t = 0
-        return posix_spawn(&pid, executable, &actions, &attributes, argv, env) == 0
+        let argv = [ChildProcess.ownExecutable, clearLaterCommand, device, Hex.sha256(value)]
+        return ChildProcess.spawnDetached(argv, env: environment().map { "\($0.key)=\($0.value)" }) == 0
     }
 
     static func clearLaterMain(_ args: [String]) -> Int32 {
         guard args.count == 2, isSimulator(args[0]), args[1].count == 64 else { return 2 }
         sleep(clearDelay)
-        if let current = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil), sha256(current) == args[1] {
+        if let current = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil), Hex.sha256(current) == args[1] {
             _ = try? run(xcrun, ["simctl", "pbcopy", args[0]], stdin: "", secret: nil)
         }
         let mac = Process()
@@ -221,7 +233,7 @@ enum FillTools {
         if (try? mac.run()) != nil {
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             mac.waitUntilExit()
-            if sha256(text) == args[1] { _ = try? run("/usr/bin/pbcopy", [], stdin: "", secret: nil) }
+            if Hex.sha256(text) == args[1] { _ = try? run("/usr/bin/pbcopy", [], stdin: "", secret: nil) }
         }
         return 0
     }
@@ -481,13 +493,5 @@ enum WebFillChecks {
         return String(cString: resolved)
     }
 
-    static func isFirefox(pid: pid_t) -> Bool {
-        var code: SecCode?
-        var requirement: SecRequirement?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(firefoxRequirement as CFString, [], &requirement) == errSecSuccess, let requirement
-        else { return false }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
-    }
+    static func isFirefox(pid: pid_t) -> Bool { CodeSigning.satisfies(pid: pid, firefoxRequirement) }
 }

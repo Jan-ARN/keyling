@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
@@ -207,15 +206,17 @@ enum ExitKind: Equatable {
     }
 }
 
-/// The login commands' arguments. Like SecretCLI's ArgList (private there), a misspelled option
-/// fails: `fill … --devcie X` would otherwise type into whichever device adb picks.
-struct LoginArgs {
+/// `--key value` options, bare `--flag`s and positional words. A misspelled option fails:
+/// `fill … --devcie X` would otherwise type into whichever device adb picks, and
+/// `repin gh --exce /path` would repin the default path. ExitKind.classify matches the
+/// "unknown option " and "missing value for " errors.
+struct CommandArgs {
     var positional: [String] = []
     var options: [String: String] = [:]
     var flags: Set<String> = []
 
     /// Which options (taking a value) and flags (taking none) each login command knows.
-    static let known: [String: (options: Set<String>, flags: Set<String>)] = [
+    static let login: [String: (options: Set<String>, flags: Set<String>)] = [
         "list": ([], ["json"]),
         "fill": (["target", "device"], []),
         "clear": (["device"], []),
@@ -227,8 +228,13 @@ struct LoginArgs {
 
     init() {}
 
-    init(command: String, _ raw: [String]) throws {
-        let (allowed, known) = Self.known[command] ?? ([], [])
+    init(login command: String, _ raw: [String]) throws {
+        let (options, flags) = Self.login[command] ?? ([], [])
+        try self.init(raw, options: options, flags: flags, command: command)
+    }
+
+    /// `command`, when given, is named in the unknown-option error.
+    init(_ raw: [String], options allowed: Set<String>, flags known: Set<String> = [], command: String? = nil) throws {
         var it = raw.makeIterator()
         while let arg = it.next() {
             if arg.hasPrefix("--") {
@@ -238,7 +244,8 @@ struct LoginArgs {
                 } else {
                     guard allowed.contains(key) else {
                         let all = allowed.union(known).sorted().map { "--" + $0 }
-                        throw CLIError("unknown option \(arg) for \(command)" + (all.isEmpty ? "" : " (known: " + all.joined(separator: ", ") + ")"))
+                        throw CLIError("unknown option \(arg)" + (command.map { " for \($0)" } ?? "")
+                                       + (all.isEmpty ? "" : " (known: " + all.joined(separator: ", ") + ")"))
                     }
                     guard let value = it.next() else { throw CLIError("missing value for \(arg)") }
                     options[key] = value
@@ -262,7 +269,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             return 0
         }
         // Unknown commands only print the usage, so their words are not checked.
-        let args = LoginArgs.known[command] == nil ? LoginArgs() : try LoginArgs(command: command, Array(raw.dropFirst()))
+        let args = CommandArgs.login[command] == nil ? CommandArgs() : try CommandArgs(login: command, Array(raw.dropFirst()))
         switch command {
         case "list": try list(json: args.flags.contains("json"))
         case "fill": try fill(args)
@@ -317,7 +324,7 @@ func listOutput(_ accounts: [Account], json: Bool) throws -> String {
     return out
 }
 
-private func fill(_ args: LoginArgs) throws {
+private func fill(_ args: CommandArgs) throws {
     guard args.positional.count == 2, let target = args.options["target"],
           ["email", "password"].contains(args.positional[1]), ["ios", "android", "web"].contains(target)
     else { throw CLIError("usage: keyling fill <id> <email|password> --target ios|android|web [--device <id>]") }
@@ -406,7 +413,7 @@ private func performFill(account: Account, id: String, field: String, target: St
     }
 }
 
-private func add(_ args: LoginArgs) throws {
+private func add(_ args: CommandArgs) throws {
     guard let id = args.positional.first, let email = args.options["email"] else {
         throw CLIError("usage: keyling add <id> --email <email> [...]  (password on stdin)")
     }
@@ -438,15 +445,13 @@ private func add(_ args: LoginArgs) throws {
 
 /// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
 /// to clear the Mac clipboard only if it still holds our value.
-/// Kept on purpose after the rename to Keyling: the cache path a pending clear may still use.
+/// A pending clear may still use this path.
 private let pasteboardStateURL = Home.caches
     .appendingPathComponent("devlogin/pasteboard-sha256")
 
-private func sha256(_ s: String) -> String { FillTools.sha256(s) }
-
 private func rememberPasteboard(_ value: String) throws {
     try FileManager.default.createDirectory(at: pasteboardStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try sha256(value).write(to: pasteboardStateURL, atomically: true, encoding: .utf8)
+    try Hex.sha256(value).write(to: pasteboardStateURL, atomically: true, encoding: .utf8)
 }
 
 /// Right away, after a failed fill: the simulator's pasteboard, and the Mac's if it holds the value.
@@ -460,7 +465,7 @@ private func clear(device: String?) throws {
     if let device, !FillTools.isSimulator(device) { throw CLIError("--device must be a simulator UDID or booted") }
     try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: "", secret: nil)
     if let hash = try? String(contentsOf: pasteboardStateURL, encoding: .utf8),
-       let current = NSPasteboard.general.string(forType: .string), sha256(current) == hash {
+       let current = NSPasteboard.general.string(forType: .string), Hex.sha256(current) == hash {
         NSPasteboard.general.clearContents()
     }
     try? FileManager.default.removeItem(at: pasteboardStateURL)

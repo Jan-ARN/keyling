@@ -437,3 +437,10 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertNil(ShellSandbox.evalPayload("~/.local/bin/keyling delete-guard"))
     }
 }
+
+extension ShellSandbox {
+    /// Takes the pass out of the folder (one use) and returns it if it belongs to this exact command.
+    static func redeem(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> Pass? {
+        redeemExplained(shellString, now: now, folder: folder).pass
+    }
+}

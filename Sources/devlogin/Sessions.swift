@@ -111,8 +111,6 @@ final class SessionTable {
         sessions.first { $0.key.pid == pid && (profile == nil || $0.value.policy.profile == profile) }?.key
     }
 
-    func session(pid: pid_t) -> Session? { lock.withLock { key(pid: pid, profile: nil).flatMap { sessions[$0] } } }
-
     /// The live sessions of one record, for the TCP peer check.
     func sessions(id: String) -> [Session] {
         drain()

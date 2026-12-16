@@ -52,23 +52,24 @@ enum LoginKeychain {
         _ = SecKeychainUnlock(keychain, 0, nil, false)
     }
 
-    static func pinned(_ query: [String: Any]) throws -> [String: Any] {
+    /// Opened fresh for every query, so the locked check runs before each one.
+    private static func openUnlocked() throws -> SecKeychain {
         var keychain: SecKeychain?
         let status = SecKeychainOpen(path, &keychain)
         guard status == errSecSuccess, let keychain else { throw KeychainError(status) }
         guard !isLocked(keychain) else { throw KeychainError(message: lockedMessage) }
+        return keychain
+    }
+
+    static func pinned(_ query: [String: Any]) throws -> [String: Any] {
         var q = query
-        q[kSecMatchSearchList as String] = [keychain]
+        q[kSecMatchSearchList as String] = [try openUnlocked()]
         return q
     }
 
     static func forAdding(_ query: [String: Any]) throws -> [String: Any] {
-        var keychain: SecKeychain?
-        let status = SecKeychainOpen(path, &keychain)
-        guard status == errSecSuccess, let keychain else { throw KeychainError(status) }
-        guard !isLocked(keychain) else { throw KeychainError(message: lockedMessage) }
         var q = query
-        q[kSecUseKeychain as String] = keychain
+        q[kSecUseKeychain as String] = try openUnlocked()
         return q
     }
 }
@@ -121,7 +122,7 @@ struct KeychainRecordStore: RecordStore {
         var q = try LoginKeychain.forAdding(query(id))
         q[kSecValueData as String] = data
         q[kSecAttrGeneric as String] = revision
-        // Kept on purpose after the rename to Keyling: matches the label of the items already there.
+        // Matches the label of the items already stored.
         q[kSecAttrLabel as String] = "Dev Login secret: \(id)"
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status) }
@@ -158,13 +159,4 @@ struct FileRecordStore: RecordStore {
     }
 
     func delete(_ id: String) throws { try? FileManager.default.removeItem(at: file(id)) }
-}
-
-final class MemoryRecordStore: RecordStore {
-    var records: [String: Data] = [:]
-    func ids() throws -> [String] { records.keys.sorted() }
-    func stamps() throws -> [String: RecordStamp] { records.mapValues(RecordStamp.content) }
-    func data(_ id: String) throws -> Data? { records[id] }
-    func save(_ data: Data, id: String) throws { records[id] = data }
-    func delete(_ id: String) throws { records[id] = nil }
 }

@@ -389,7 +389,7 @@ enum WatchDevHooks {
     // MARK: Describe
 
     static func describe(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
-        let where_ = c.path.hasPrefix(Home.path + "/") ? "~/" + c.path.dropFirst(Home.path.count + 1) : c.path
+        let where_ = Home.tilde(c.path)
         let added = c.shows.prefix(5).joined(separator: " ⏎ ") + (c.shows.count > 5 ? " (+\(c.shows.count - 5) more)" : "")
         if c.kind == .removed {
             switch kind(of: c.path) {

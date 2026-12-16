@@ -28,4 +28,11 @@ enum Home {
 
     /// `~/Library/Caches`.
     static var caches: URL { url.appendingPathComponent("Library/Caches", isDirectory: true) }
+
+    /// `path` with `home` shown as `~`, for display only.
+    static func tilde(_ path: String, home: String = Home.path) -> String {
+        let home = home.hasSuffix("/") ? String(home.dropLast()) : home
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
 }

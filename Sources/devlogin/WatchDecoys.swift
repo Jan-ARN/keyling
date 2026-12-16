@@ -138,7 +138,7 @@ enum WatchDecoys {
                 unlink(file)
                 return nil
             }
-            return Planted(path: decoy.path, inode: UInt64(info.st_ino), sha256: FillTools.sha256(text), createdFolders: created, app: decoy.app)
+            return Planted(path: decoy.path, inode: UInt64(info.st_ino), sha256: Hex.sha256(text), createdFolders: created, app: decoy.app)
         }
     }
 
@@ -164,7 +164,7 @@ enum WatchDecoys {
             let file = home + "/" + p.path
             var info = stat()
             guard lstat(file, &info) == 0, UInt64(info.st_ino) == p.inode,
-                  (try? Secrets.sha256(ofFile: file)) == p.sha256 else { continue }
+                  (try? Hex.sha256(ofFile: URL(fileURLWithPath: file))) == p.sha256 else { continue }
             unlink(file)
         }
         for folder in planted.flatMap(\.createdFolders).sorted(by: { $0.count > $1.count }) {

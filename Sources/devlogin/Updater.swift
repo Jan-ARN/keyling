@@ -75,7 +75,7 @@ struct BuildStamp: Equatable {
         lines.append(commitLine)
         if let baseVersion, version.flatMap(SemVer.init(tag:)) == nil { lines.append("based on \(baseVersion)") }
         if let builtAt { lines.append("built \(Self.format(builtAt, "yyyy-MM-dd HH:mm"))") }
-        lines.append("source \(Doctor.shortPath(sourcePath, home: home))")
+        lines.append("source \(Home.tilde(sourcePath, home: home))")
         return lines.joined(separator: "\n")
     }
 
@@ -91,7 +91,7 @@ struct BuildStamp: Equatable {
 
     /// The installed app's stamp; the CLI runs through a symlink in ~/.local/bin, so resolve it.
     static var current: BuildStamp {
-        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let executable = URL(fileURLWithPath: ChildProcess.ownExecutable)
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         guard contents.lastPathComponent == "Contents",
               let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist")) as? [String: Any]
@@ -123,7 +123,6 @@ struct IncomingCommit: Equatable, Identifiable {
     var short: String { String(id.prefix(7)) }
 }
 
-/// Where a release gets built.
 enum BuildPlace: Equatable {
     /// The checkout is on main, clean, and already at the release.
     case checkout
@@ -133,7 +132,6 @@ enum BuildPlace: Equatable {
     case worktree
 }
 
-/// What git says about the checkout.
 struct CheckoutFacts: Equatable {
     var exists = true
     var branch: String?
@@ -179,7 +177,7 @@ enum UpdateCheck {
     /// One git read in the checkout: trimmed stdout, or nil when git failed.
     typealias Git = ([String]) -> String?
 
-    // Parsing GitHub's answer
+    // MARK: - Parsing GitHub's answer
 
     /// `git ls-remote <url> refs/heads/main refs/tags/v*`: annotated tags appear twice, the `^{}`
     /// line naming the commit.
@@ -213,7 +211,7 @@ enum UpdateCheck {
         return top.version > have ? top : nil
     }
 
-    // The checkout
+    // MARK: - The checkout
 
     static func facts(exists: Bool, git: Git) -> CheckoutFacts {
         guard exists, git(["rev-parse", "--git-dir"]) != nil else { return CheckoutFacts(exists: false) }
@@ -280,7 +278,7 @@ enum UpdateCheck {
         var o = UpdateOffer(kind: .release(r), target: r.commit, signature: .unreadable)
         let f = facts(exists: exists, git: git)
         guard f.exists else {
-            o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
+            o.blockers = mainBlockers(f, path: Home.tilde(installed.sourcePath, home: Home.path))
             return o
         }
         o.signature = signature(r)
@@ -330,12 +328,13 @@ enum UpdateCheck {
         if let installed = installed.commit, git(["merge-base", "--is-ancestor", main, installed]) != nil { return nil }
         var o = UpdateOffer(kind: .latestMain, target: main, place: .checkout)
         (o.commits, o.more) = commits(from: installed.commit, to: main, git: git)
-        o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
+        o.blockers = mainBlockers(f, path: Home.tilde(installed.sourcePath, home: Home.path))
         return o
     }
 
-    // Network: ssh to GitHub only, outside the checkout where it can be
+    // MARK: - Network
 
+    /// Git may reach GitHub over ssh only.
     static let protocols = ["-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always"]
 
     static func environment(home: String, agentSocket: String?) -> [String: String] {
@@ -604,7 +603,7 @@ enum PrebuiltFetch {
         }
         if let refusal = get(Prebuilt.assetURL(assets.zip), octet, zip, Prebuilt.maxZipBytes, progress) { return .failure(refusal) }
         verifying()
-        guard (try? zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) == assets.zip.size, let sha = try? Prebuilt.sha256(ofFile: zip) else {
+        guard (try? zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) == assets.zip.size, let sha = try? Hex.sha256(ofFile: zip) else {
             return .failure(PrebuiltRefusal(reason: "The download is incomplete."))
         }
         let text = { (url: URL) in (try? String(contentsOf: url, encoding: .utf8)) ?? "" }

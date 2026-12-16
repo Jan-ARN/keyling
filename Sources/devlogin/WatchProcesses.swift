@@ -108,16 +108,16 @@ struct SystemProcessSource: WatchProcessSource {
     }
 
     func isKeyling(_ pid: Int32, path: String) -> Bool {
-        guard path == WatchSignature.ownPath else { return false }
+        guard path == ChildProcess.ownExecutable else { return false }
         guard let requirement = PeerCheck.ownRequirement else { return false }
-        return Callers.satisfies(pid: pid, requirement)
+        return CodeSigning.satisfies(pid: pid, requirement)
     }
 
     func isClaudeCode(_ pid: Int32) -> Bool { Callers.isClaudeCode(pid: pid) }
 
     func isBrowser(_ pid: Int32) -> Bool {
-        if Callers.satisfies(pid: pid, WatchBrowserFiles.browserRequirement) { return true }
-        guard Callers.satisfies(pid: pid, "anchor apple"), let identifier = WatchSignature.identifier(pid: pid) else { return false }
+        if CodeSigning.satisfies(pid: pid, WatchBrowserFiles.browserRequirement) { return true }
+        guard CodeSigning.satisfies(pid: pid, "anchor apple"), let identifier = WatchSignature.identifier(pid: pid) else { return false }
         return WatchBrowserFiles.isAppleBrowser(identifier: identifier)
     }
 }
@@ -142,16 +142,12 @@ enum WatchProcArgs {
 }
 
 enum WatchSignature {
-    static let ownPath: String = (Bundle.main.executablePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }) ?? ""
-
     private static let developerID = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
     private static let appStore = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] exists"
 
     /// The running code by pid (the kernel's view, so no file hashing), not the file on disk.
     static func of(pid: Int32) -> WatchSigner {
-        var code: SecCode?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code else { return .unknown }
+        guard let code = CodeSigning.guest(pid: pid) else { return .unknown }
         let status = SecCodeCheckValidity(code, [], nil)
         if status == errSecCSUnsigned { return .unsigned }
         guard status == errSecSuccess else { return .invalid }
@@ -163,30 +159,22 @@ enum WatchSignature {
            flags.uint32Value & 0x2 != 0 { // kSecCodeSignatureAdhoc
             return .adhoc
         }
-        if satisfies(code, "anchor apple") { return .apple }
-        if satisfies(code, developerID) { return .developerID }
-        if satisfies(code, appStore) { return .appStore }
-        if satisfies(code, "anchor apple generic") { return .development }
+        if CodeSigning.satisfies(code, "anchor apple") { return .apple }
+        if CodeSigning.satisfies(code, developerID) { return .developerID }
+        if CodeSigning.satisfies(code, appStore) { return .appStore }
+        if CodeSigning.satisfies(code, "anchor apple generic") { return .development }
         return .unknown
     }
 
     /// The signing identifier of the running code (e.g. com.apple.Safari). Check validity first.
     static func identifier(pid: Int32) -> String? {
-        var code: SecCode?
         var staticCode: SecStaticCode?
         var info: CFDictionary?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
+        guard let code = CodeSigning.guest(pid: pid),
               SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
               SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
         else { return nil }
         return (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String
-    }
-
-    private static func satisfies(_ code: SecCode, _ text: String) -> Bool {
-        var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else { return false }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 }
 

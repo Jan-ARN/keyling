@@ -49,7 +49,7 @@ struct KeychainError: Error, CustomStringConvertible {
 /// it. So after one successful read Keyling saves its own copy under `ownedService` and reads
 /// that from then on. The original is never deleted first: if the copy fails, nothing is lost.
 enum Keychain {
-    /// Kept on purpose after the rename to Keyling: the keychain service of every stored login.
+    /// The keychain service of every stored login; changing it orphans them.
     static let service = "dev-login"
     /// Copies this build owns of logins an older build saved. Preferred over the original.
     static let ownedService = "keyling-login"
@@ -325,7 +325,7 @@ enum Keychain {
     private static func attributes(_ account: Account) -> [String: Any] {
         [
             kSecAttrLabel as String: account.name.isEmpty ? account.id : account.name,
-            // Kept on purpose after the rename to Keyling, like the label of stored secrets: matches the items already there.
+            // Matches the description of the items already stored.
             kSecAttrDescription as String: "Dev Login account",
             kSecAttrGeneric as String: (try? JSONEncoder().encode(account.meta)) ?? Data(),
         ]

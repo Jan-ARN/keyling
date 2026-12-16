@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 // MARK: - The CI build of a release
@@ -83,14 +82,6 @@ enum Prebuilt {
         let parts = text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "*" }).map(String.init)
         guard parts.count == 2, parts[1] == zipName(tag), parts[0].wholeMatch(of: #/[0-9a-f]{64}/#) != nil else { return nil }
         return parts[0]
-    }
-
-    static func sha256(ofFile url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// The download's own files, in the order the app checks them. nil means the CI build can be used.

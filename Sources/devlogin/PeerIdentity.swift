@@ -25,12 +25,7 @@ struct PeerIdentity {
         return PeerIdentity(pid: pid_t(bitPattern: token.val.5), pidversion: token.val.7, code: guest)
     }
 
-    /// Checks the running code (not the file on disk) against a code requirement.
-    func satisfies(_ requirement: String) -> Bool {
-        var req: SecRequirement?
-        guard SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req else { return false }
-        return SecCodeCheckValidity(code, [], req) == errSecSuccess
-    }
+    func satisfies(_ requirement: String) -> Bool { CodeSigning.satisfies(code, requirement) }
 
     /// Signed and valid, and nothing has attached a debugger or patched it since it started.
     var isIntact: Bool {
@@ -43,6 +38,28 @@ struct PeerIdentity {
     }
 }
 
+/// Checks of the code the kernel is running, not the file on disk, so a file swapped after exec
+/// can't pass. Every failure (no such pid, bad requirement, invalid signature) is false.
+enum CodeSigning {
+    static func guest(pid: pid_t) -> SecCode? {
+        var code: SecCode?
+        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess else { return nil }
+        return code
+    }
+
+    static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
+        var req: SecRequirement?
+        guard SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req else { return false }
+        return SecCodeCheckValidity(code, [], req) == errSecSuccess
+    }
+
+    static func satisfies(pid: pid_t, _ requirement: String) -> Bool {
+        guard let code = guest(pid: pid) else { return false }
+        return satisfies(code, requirement)
+    }
+}
+
 /// Code-signature helpers shared by the agent socket check and binary pinning.
 enum CodeHash {
     /// The cdhash of the code directory the running process (or a file) was signed with, as hex.
@@ -51,7 +68,7 @@ enum CodeHash {
         guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let unique = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
         else { return nil }
-        return unique.map { String(format: "%02x", $0) }.joined()
+        return Hex.string(unique)
     }
 
     /// Every architecture slice of a file, joined by commas: which slice the kernel runs

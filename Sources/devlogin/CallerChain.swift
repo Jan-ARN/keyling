@@ -40,7 +40,7 @@ enum Callers {
         var current = first
         while ancestors.count < limit, let p = current, p > 1 {
             anySandboxed = anySandboxed || isSandboxed(pid: p)
-            ancestors.append(isClaudeCode(pid: p) ? .claudeCode : Link(name: name(of: p), verified: satisfies(pid: p, signedRequirement)))
+            ancestors.append(isClaudeCode(pid: p) ? .claudeCode : Link(name: name(of: p), verified: CodeSigning.satisfies(pid: p, signedRequirement)))
             pids.append(p)
             current = parent(of: p)
         }
@@ -177,15 +177,5 @@ enum Callers {
         return signed ? name : "\(PromptText.quoted(name, cap: 40)) (unverified)"
     }
 
-    static func isClaudeCode(pid: pid_t) -> Bool { satisfies(pid: pid, claudeRequirement) }
-
-    static func satisfies(pid: pid_t, _ requirementText: String) -> Bool {
-        var code: SecCode?
-        var requirement: SecRequirement?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess, let requirement
-        else { return false }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
-    }
+    static func isClaudeCode(pid: pid_t) -> Bool { CodeSigning.satisfies(pid: pid, claudeRequirement) }
 }
