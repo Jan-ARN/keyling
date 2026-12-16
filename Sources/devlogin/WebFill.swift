@@ -38,7 +38,7 @@ enum WebFill {
         let status = try WebFillChecks.newStatusPath()
         let bundle = URL(fileURLWithPath: ChildProcess.ownExecutable)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app") }
+        guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app", kind: .needsUser) }
 
         // Through LaunchServices, so macOS asks Accessibility about Keyling and not about the caller.
         let p = Process()
@@ -72,14 +72,28 @@ enum WebFill {
             // The helper is not our child and may still be waiting on a dialog: leave a note in
             // its answer file so it does not type after we have reported a failure.
             try? cancelNote.write(to: status, atomically: true, encoding: .utf8)
-            throw CLIError(waitingForUser
-                ? "macOS is asking the user for the keychain password and got no answer. Ask the user to answer the dialog (it may be behind the Firefox window), then run the fill again."
-                : "Keyling's helper did not answer in 30 s; nothing was typed. Run `keyling doctor --target web` once to see what it sees in Firefox, then fill again once. If that fails too, show the user both outputs.")
+            if waitingForUser {
+                throw CLIError("macOS is asking the user for the keychain password and got no answer. Ask the user to answer the dialog (it may be behind the Firefox window), then run the fill again.",
+                               kind: .needsUser)
+            }
+            throw CLIError("Keyling's helper did not answer in 30 s; nothing was typed. Run `keyling doctor --target web` once to see what it sees in Firefox, then fill again once. If that fails too, show the user both outputs.")
         }
         try? FileManager.default.removeItem(at: status)
         if answer.hasPrefix("ok\n") { return String(answer.dropFirst(3)) }
         if answer.hasPrefix("ok") { return answer }
-        throw CLIError(String(answer.dropFirst("error: ".count)))
+        throw failure(inAnswer: answer)
+    }
+
+    /// The helper's answer file holds "error <exit code>: <message>" on failure: the helper is
+    /// another process, and the code keeps the kind from depending on the message's wording.
+    static func failureAnswer(_ error: Error) -> String {
+        "error \(ExitKind.of(error).code): \(error)"
+    }
+
+    static func failure(inAnswer answer: String) -> CLIError {
+        let head = answer.prefix { $0 != ":" }
+        guard head.hasPrefix("error "), let code = Int32(head.dropFirst("error ".count)) else { return CLIError(answer) }
+        return CLIError(String(answer.dropFirst(head.count + 2)), kind: ExitKind(code: code))
     }
 
     /// The agent inherits the sandbox of the command that started it (an agent's gh call, say),
@@ -110,13 +124,14 @@ enum WebFill {
         defer { if lock >= 0 { close(lock) } }
         let result: String
         if lock >= 0, flock(lock, LOCK_EX | LOCK_NB) != 0 {
-            result = "error: another fill is still running (it may be waiting for the user). Wait for it to finish; do not start a second one."
+            result = failureAnswer(CLIError("another fill is still running (it may be waiting for the user). Wait for it to finish; do not start a second one.",
+                                            kind: .retryLater(seconds: nil)))
         } else {
             do {
                 let pid = args.count > 3 ? Int32(args[3]) : nil
                 result = field == probeField ? try probe(pid: pid, experiment: id == "experiment") : try type(id: id, field: field, pid: pid, statusPath: statusPath)
             } catch {
-                result = "error: \(error)"
+                result = failureAnswer(error)
             }
         }
         // A caller that gave up left its note here; then there is nobody to answer.
@@ -143,12 +158,12 @@ enum WebFill {
 
     private static func type(id: String, field: String, pid explicitPid: Int32?, statusPath: String) throws -> String {
         let account = try Keychain.get(id)
-        guard account.meta.agentAllowed else { throw CLIError("'\(id)' is not enabled for agents") }
+        guard account.meta.agentAllowed else { throw CLIError("'\(id)' is not enabled for agents", kind: .needsUser) }
         guard account.meta.platform.allows(target: "web") else { throw CLIError("'\(id)' is a mobile-only login") }
 
         guard accessibilityAllowed() else {
             throw CLIError("Keyling needs the Accessibility permission to type into Firefox. Ask the user to allow "
-                + "Keyling in System Settings > Privacy & Security > Accessibility, then try again.")
+                + "Keyling in System Settings > Privacy & Security > Accessibility, then try again.", kind: .needsUser)
         }
 
         let servers = account.meta.servers
@@ -158,7 +173,7 @@ enum WebFill {
         }
         let pid = try automatedFirefox(explicitPid)
         guard WebFillChecks.isFirefox(pid: pid), let app = NSRunningApplication(processIdentifier: pid) else {
-            throw CLIError("process \(pid) is not Firefox signed by Mozilla")
+            throw CLIError("process \(pid) is not Firefox signed by Mozilla", kind: .refused)
         }
 
         let appElement = AXUIElementCreateApplication(pid)

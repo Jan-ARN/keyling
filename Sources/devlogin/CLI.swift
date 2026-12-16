@@ -102,7 +102,7 @@ enum CLIHelp {
 
 struct CLIError: Error, CustomStringConvertible {
     let description: String
-    /// Who has to act. nil: classified by message (ExitKind.of), else "other".
+    /// Who has to act. nil: classified by message (ExitKind.of); Keyling's own errors set it.
     let kind: ExitKind?
     init(_ d: String, kind: ExitKind? = nil) {
         description = d
@@ -112,7 +112,7 @@ struct CLIError: Error, CustomStringConvertible {
 
 /// Exit codes for callers, mostly agents that retry blindly: the code and the first words of the
 /// message say who has to act and whether trying again can help.
-enum ExitKind: Equatable {
+enum ExitKind: Equatable, Codable {
     /// 64: wrong command or arguments.
     case usage
     /// 69: only the user can fix it (locked, Touch ID declined or timed out, keychain locked, a permission).
@@ -134,6 +134,17 @@ enum ExitKind: Equatable {
         }
     }
 
+    /// The kind behind an exit code, for answers that carry only the code (the web-fill helper's).
+    init(code: Int32) {
+        switch code {
+        case 64: self = .usage
+        case 69: self = .needsUser
+        case 75: self = .retryLater(seconds: nil)
+        case 77: self = .refused
+        default: self = .other
+        }
+    }
+
     /// The explicit kind, else a known message from code that throws plain errors.
     static func of(_ error: Error) -> ExitKind {
         if let kind = (error as? CLIError)?.kind { return kind }
@@ -141,8 +152,9 @@ enum ExitKind: Equatable {
         return classify(message: String(describing: error))
     }
 
-    /// Messages thrown without a kind, by the files that raise them. Order matters: the broker's
-    /// cooldown message also starts with "Touch ID was denied".
+    /// Fallback for text Keyling did not word itself: system errors (LocalAuthentication, the
+    /// keychain), tool output, and anything thrown without a kind. Keyling's own errors set `kind`
+    /// at the throw. Order matters: the broker's cooldown message also starts with "Touch ID was denied".
     static func classify(message: String) -> ExitKind {
         let m = message.lowercased()
         let has = { (needles: [String]) in needles.contains { m.contains($0) } }
@@ -208,8 +220,7 @@ enum ExitKind: Equatable {
 
 /// `--key value` options, bare `--flag`s and positional words. A misspelled option fails:
 /// `fill … --devcie X` would otherwise type into whichever device adb picks, and
-/// `repin gh --exce /path` would repin the default path. ExitKind.classify matches the
-/// "unknown option " and "missing value for " errors.
+/// `repin gh --exce /path` would repin the default path.
 struct CommandArgs {
     var positional: [String] = []
     var options: [String: String] = [:]
@@ -245,9 +256,9 @@ struct CommandArgs {
                     guard allowed.contains(key) else {
                         let all = allowed.union(known).sorted().map { "--" + $0 }
                         throw CLIError("unknown option \(arg)" + (command.map { " for \($0)" } ?? "")
-                                       + (all.isEmpty ? "" : " (known: " + all.joined(separator: ", ") + ")"))
+                                       + (all.isEmpty ? "" : " (known: " + all.joined(separator: ", ") + ")"), kind: .usage)
                     }
-                    guard let value = it.next() else { throw CLIError("missing value for \(arg)") }
+                    guard let value = it.next() else { throw CLIError("missing value for \(arg)", kind: .usage) }
                     options[key] = value
                 }
             } else {
@@ -276,7 +287,7 @@ func runCLI(_ raw: [String]) -> Int32 {
         case "clear": try clear(device: args.options["device"])
         case "add": try add(args)
         case "remove":
-            guard let id = args.positional.first else { throw CLIError("usage: keyling remove <id>") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling remove <id>", kind: .usage) }
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
@@ -327,12 +338,12 @@ func listOutput(_ accounts: [Account], json: Bool) throws -> String {
 private func fill(_ args: CommandArgs) throws {
     guard args.positional.count == 2, let target = args.options["target"],
           ["email", "password"].contains(args.positional[1]), ["ios", "android", "web"].contains(target)
-    else { throw CLIError("usage: keyling fill <id> <email|password> --target ios|android|web [--device <id>]") }
+    else { throw CLIError("usage: keyling fill <id> <email|password> --target ios|android|web [--device <id>]", kind: .usage) }
     let (id, field) = (args.positional[0], args.positional[1])
 
     let account = try Keychain.get(id)
     guard account.meta.agentAllowed else {
-        throw CLIError("'\(id)' is not enabled for agents. Ask the user to fill it in or to allow it in the Keyling app.")
+        throw CLIError("'\(id)' is not enabled for agents. Ask the user to fill it in or to allow it in the Keyling app.", kind: .needsUser)
     }
     guard account.meta.platform.allows(target: target) else {
         throw CLIError("'\(id)' is a \(account.meta.platform.label.lowercased()) login, so it can't be used with --target \(target). Pick another login.")
@@ -407,7 +418,7 @@ private func performFill(account: Account, id: String, field: String, target: St
         } catch {
             // Never leave a password on a pasteboard without its clean-up.
             clearPasteboards(device: simulator, value: value)
-            throw CLIError("\(error). The password was taken off the pasteboard again; nothing to paste.")
+            throw CLIError("\(error). The password was taken off the pasteboard again; nothing to paste.", kind: ExitKind.of(error))
         }
         print("ok: password of \(id) is on the simulator pasteboard for \(FillTools.clearDelay) s. Tap the focused field again, tap Paste now, then run `keyling clear`.")
     }
@@ -415,7 +426,7 @@ private func performFill(account: Account, id: String, field: String, target: St
 
 private func add(_ args: CommandArgs) throws {
     guard let id = args.positional.first, let email = args.options["email"] else {
-        throw CLIError("usage: keyling add <id> --email <email> [...]  (password on stdin)")
+        throw CLIError("usage: keyling add <id> --email <email> [...]  (password on stdin)", kind: .usage)
     }
     guard id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
     guard (try? Keychain.get(id)) == nil else { throw CLIError("'\(id)' already exists") }

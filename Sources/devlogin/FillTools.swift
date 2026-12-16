@@ -58,7 +58,7 @@ enum FillTools {
         if let requirement, !CodeSigning.satisfies(pid: pid, requirement) {
             kill(pid, SIGKILL)
             _ = waitForExit(pid)
-            throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
+            throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")", kind: .refused)
         }
         kill(pid, SIGCONT)
         // Both pipes are drained at once, so a tool that fills one while we wait on the other can't stall.
