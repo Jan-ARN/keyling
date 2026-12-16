@@ -117,11 +117,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
     }
 
-    static func long(_ seconds: TimeInterval) -> String {
-        let minutes = max(1, Int(ceil(seconds / 60)))
-        if minutes < 60 { return "\(minutes) min" }
-        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
-    }
+    static func long(_ seconds: TimeInterval) -> String { WindowText.short(max(1, Int(ceil(seconds / 60)))) }
 
     /// The Volt shield, 18 points: solid with a keyhole while locked, an outline while unlocked, and
     /// with Watch's alert a notched shield with "!" and a badge, drawn in system red instead of as a
@@ -164,8 +160,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             menu.addItem(.sectionHeader(title: "Unlocked"))
             let time = DateFormatter()
             time.timeStyle = .short
-            // Soonest to close first: that is the one the user is most likely to care about.
-            let sorted = windows.sorted { ($0.value ?? .distantFuture, $0.key) < ($1.value ?? .distantFuture, $1.key) }
+            let sorted = windows.sorted { UnlockMenu.closesFirst(($0.value, $0.key), ($1.value, $1.key)) }
             for (id, closes) in sorted {
                 let lock = action("Lock \(id)", #selector(lockOne(_:)))
                 lock.representedObject = id

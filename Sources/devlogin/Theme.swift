@@ -52,7 +52,6 @@ enum Theme {
     static let cardRadius: CGFloat = 16
     static let labelWidth: CGFloat = 112
     static let titleFont = Font.system(size: 26, weight: .bold, design: .rounded)
-    static let heroFont = Font.system(size: 30, weight: .heavy, design: .rounded)
     static let sectionFont = Font.system(size: 11, weight: .semibold, design: .monospaced)
     static let pageWidth: CGFloat = 700
     /// Tools have no list column, so their pages may use more of the window.
@@ -98,9 +97,14 @@ struct Palette {
     private static func ink(_ alpha: CGFloat) -> NSColor { NSColor(srgbRed: 10 / 255, green: 12 / 255, blue: 16 / 255, alpha: alpha) }
 }
 
-private func hex(_ value: UInt32) -> NSColor {
-    NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
-            blue: CGFloat(value & 0xff) / 255, alpha: 1)
+private func hex(_ value: UInt32) -> NSColor { NSColor(cgColor: .hex(value))! }
+
+extension CGColor {
+    /// 0xRRGGBB in sRGB.
+    static func hex(_ value: UInt32, alpha: CGFloat = 1) -> CGColor {
+        CGColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
+                blue: CGFloat(value & 0xff) / 255, alpha: alpha)
+    }
 }
 
 /// The accent the user picked in Settings. Stored in UserDefaults; Electric blue until they pick.
@@ -166,22 +170,13 @@ enum AppearanceChoice: String, CaseIterable, Identifiable {
     }
 }
 
-/// The mascot's and app icon's colors, as CGColors for the pixel renderer (PixelArt.swift).
+/// The mascot's colors, as CGColors for the pixel renderer (PixelArt.swift).
 enum MascotColors {
     /// Tile behind the mascot: a warm amber, darker than the key's own gold so the key still reads.
-    static let tileTop = hex(0xf29a1e)
-    static let tileBottom = hex(0xc4620a)
-    /// The app icon's black body and the amber glow behind the mascot.
-    static let iconTop = hex(0x26211b)
-    static let iconBottom = hex(0x050505)
-    static let glow = hex(0xffb020)
+    static let tileTop = CGColor.hex(0xf29a1e)
+    static let tileBottom = CGColor.hex(0xc4620a)
     /// The z's of a sleeping Keyling: its own outline colour.
-    static let snooze = hex(0x2a1a0e)
-
-    private static func hex(_ value: UInt32) -> CGColor {
-        CGColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
-                blue: CGFloat(value & 0xff) / 255, alpha: 1)
-    }
+    static let snooze = CGColor.hex(0x2a1a0e)
 }
 
 extension AccountEnvironment {

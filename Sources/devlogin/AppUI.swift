@@ -45,7 +45,6 @@ struct SettingsTabs: View {
     }
 }
 
-/// How the app looks.
 struct AppearanceSettings: View {
     @AppStorage(AccentChoice.key) private var accent = AccentChoice.blue
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.dark
@@ -182,16 +181,16 @@ struct ContentView: View {
     @State private var space: Space = .home
     /// The last pick in each list, so going back to a space shows what was open there.
     @State private var lastPick: [Space: String] = [:]
-    @State private var creating = false
-    @State private var creatingSecret = false
-    /// Help has no list row (it opens from the rail's ?), so it is its own state, not a selection.
-    @State private var showingHelp = false
+    /// Help and the new-item forms have no list row, so they are their own state, not a selection.
+    @State private var page: Page = .browse
     @State private var showingPalette = false
     @State private var search = ""
     @State private var toast: String?
     @State private var windowWidth: CGFloat = 0
     @ObservedObject private var watch = WatchCenter.shared
     @Environment(\.openSettings) private var openSettings
+
+    enum Page { case browse, newLogin, newSecret, help }
 
     init() {}
 
@@ -200,9 +199,7 @@ struct ContentView: View {
     init(selection: String?, space: Space? = nil, creating: Bool = false, creatingSecret: Bool = false, help: Bool = false, palette: Bool = false) {
         _selection = State(initialValue: selection)
         _space = State(initialValue: space ?? selection.map(Space.init(tag:)) ?? (creating ? .logins : creatingSecret ? .secrets : .home))
-        _showingHelp = State(initialValue: help)
-        _creating = State(initialValue: creating)
-        _creatingSecret = State(initialValue: creatingSecret)
+        _page = State(initialValue: help ? .help : creating ? .newLogin : creatingSecret ? .newSecret : .browse)
         _showingPalette = State(initialValue: palette)
     }
     #endif
@@ -222,18 +219,18 @@ struct ContentView: View {
     }
 
     private var backdropTint: Color? {
-        if creating || creatingSecret { return nil }
+        if page == .newLogin || page == .newSecret { return nil }
         if let selectedSecret { return selectedSecret.unlocked ? Theme.accent : nil }
         return selected?.meta.environment.tint
     }
 
     private var selected: Account? { store.accounts.first { $0.id == selection } }
-    private var selectedSecret: SecretOps.Info? { store.secrets.first { "secret:\($0.id)" == selection } }
+    private var selectedSecret: SecretOps.Info? { store.secrets.first { $0.tag == selection } }
 
     var body: some View {
         HStack(spacing: 0) {
-            Rail(space: showingHelp ? nil : space, watchAlert: watch.snapshot.unseenAlerts > 0,
-                 anyOpen: store.secrets.contains(where: \.unlocked), helpOpen: showingHelp,
+            Rail(space: page == .help ? nil : space, watchAlert: watch.snapshot.unseenAlerts > 0,
+                 anyOpen: store.secrets.contains(where: \.unlocked), helpOpen: page == .help,
                  onSelect: go, onPalette: { showingPalette.toggle() }, onHelp: openHelp)
             VStack(spacing: 0) {
                 VaultStrip(secrets: store.secrets, alerts: watch.snapshot.unseenAlerts, unlocking: store.unlocking,
@@ -241,7 +238,7 @@ struct ContentView: View {
                            onOpenWatch: { go(.watch) }, onPalette: { showingPalette = true })
                 if store.keychainLocked { keychainBanner }
                 HStack(spacing: 0) {
-                    if space.hasList && !showingHelp { list }
+                    if space.hasList && page != .help { list }
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background { Backdrop(tint: backdropTint) }
@@ -255,9 +252,7 @@ struct ContentView: View {
         .background { shortcuts }
         .onChange(of: selection) { _, new in
             guard let new else { return }
-            creating = false
-            creatingSecret = false
-            showingHelp = false
+            page = .browse
             let owner = Space(tag: new)
             space = owner
             lastPick[owner] = new
@@ -268,13 +263,7 @@ struct ContentView: View {
             openSecurityIfAsked()
         }
         .onChange(of: watch.openRequests) { openSecurityIfAsked() }
-        .task {
-            // Keeps the locked/unlocked state of secrets current.
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                store.reload()
-            }
-        }
+        .task { await pollSecretStates() }
         .overlay {
             if showingPalette {
                 CommandPalette(items: paletteItems) { showingPalette = false }
@@ -338,8 +327,7 @@ struct ContentView: View {
             SpaceList(title: "Secrets", count: store.secrets.count, search: $search, prompt: "Search secrets",
                       addTitle: "Add secret", onAdd: startCreatingSecret, width: listWidth) {
                 ForEach(filteredSecrets) { secret in
-                    let tag = "secret:\(secret.id)"
-                    SpaceRow(selected: selection == tag) { pick(tag) } content: { SecretRow(secret: secret) }
+                    SpaceRow(selected: selection == secret.tag) { pick(secret.tag) } content: { SecretRow(secret: secret) }
                 }
                 if !search.isEmpty && filteredSecrets.isEmpty { noMatch }
             }
@@ -365,18 +353,16 @@ struct ContentView: View {
     /// A rail button: the space, on what was picked there last (or its first entry).
     private func go(_ target: Space) {
         withAnimation(.easeOut(duration: 0.2)) {
-            showingHelp = false
-            creating = false
-            creatingSecret = false
+            page = .browse
             switch target {
             case .home:
                 selection = nil
             case .watch:
                 selection = Self.security
             case .logins:
-                selection = valid(lastPick[.logins]) ?? store.accounts.first?.id
+                selection = stillExisting(lastPick[.logins]) ?? store.accounts.first?.id
             case .secrets:
-                selection = valid(lastPick[.secrets]) ?? store.secrets.first.map { "secret:\($0.id)" }
+                selection = stillExisting(lastPick[.secrets]) ?? store.secrets.first?.tag
             case .tools:
                 selection = lastPick[.tools] ?? Tool.tabOrder.first?.tag
             }
@@ -386,26 +372,19 @@ struct ContentView: View {
 
     /// A list row, a Home tile or ⌘K: that entry, wherever the window was (Help, a new login form).
     private func pick(_ tag: String) {
-        creating = false
-        creatingSecret = false
-        showingHelp = false
+        page = .browse
         selection = tag
         space = Space(tag: tag)
     }
 
-    /// A remembered pick that still exists.
-    private func valid(_ tag: String?) -> String? {
+    private func stillExisting(_ tag: String?) -> String? {
         guard let tag else { return nil }
-        let exists = store.accounts.contains { $0.id == tag } || store.secrets.contains { "secret:\($0.id)" == tag }
+        let exists = store.accounts.contains { $0.id == tag } || store.secrets.contains { $0.tag == tag }
         return exists ? tag : nil
     }
 
     private func openHelp() {
-        withAnimation(.easeOut(duration: 0.2)) {
-            creating = false
-            creatingSecret = false
-            showingHelp = true
-        }
+        withAnimation(.easeOut(duration: 0.2)) { page = .help }
     }
 
     /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
@@ -413,16 +392,14 @@ struct ContentView: View {
     private func openSecurityIfAsked() {
         guard watch.openRequests > 0 else { return }
         watch.openRequests = 0
-        creating = false
-        creatingSecret = false
-        showingHelp = false
+        page = .browse
         selection = Self.security
         space = .watch
     }
 
     @ViewBuilder
     private var detail: some View {
-        if showingHelp {
+        if page == .help {
             HelpView()
                 .id("help")
                 .transition(.opacity)
@@ -454,11 +431,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private var secretDetail: some View {
-        if creatingSecret {
+        if page == .newSecret {
             NewSecretView(toast: showToast) { id in
-                creatingSecret = false
+                page = .browse
                 store.reload()
-                selection = id.map { "secret:\($0)" }
+                selection = id.map(SecretOps.Info.tag)
             }
             .id("new-secret")
             .transition(.opacity)
@@ -475,9 +452,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private var loginDetail: some View {
-        if creating {
+        if page == .newLogin {
             AccountDetail(original: nil, toast: showToast) { id in
-                creating = false
+                page = .browse
                 selection = id
             }
             .id("new")
@@ -496,9 +473,7 @@ struct ContentView: View {
     private func startCreating() {
         withAnimation(.easeOut(duration: 0.2)) {
             selection = nil
-            showingHelp = false
-            creatingSecret = false
-            creating = true
+            page = .newLogin
             space = .logins
         }
     }
@@ -506,10 +481,15 @@ struct ContentView: View {
     private func startCreatingSecret() {
         withAnimation(.easeOut(duration: 0.2)) {
             selection = nil
-            showingHelp = false
-            creating = false
-            creatingSecret = true
+            page = .newSecret
             space = .secrets
+        }
+    }
+
+    private func pollSecretStates() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(5))
+            store.reload()
         }
     }
 
@@ -562,9 +542,9 @@ struct ContentView: View {
                                tile: ItemTile(icon: account.meta.icon, name: account.name, size: 20)) { pick(account.id) })
         }
         for secret in store.secrets {
-            items.append(.init(id: "secret:\(secret.id)", symbol: "key", title: secret.id, detail: secret.programName, kind: "Secret",
+            items.append(.init(id: secret.tag, symbol: "key", title: secret.id, detail: secret.programName, kind: "Secret",
                                tile: ItemTile(icon: secret.icon, name: secret.id, size: 20, unlocked: secret.unlocked,
-                                              placeholder: "key.fill")) { pick("secret:\(secret.id)") })
+                                              placeholder: "key.fill")) { pick(secret.tag) })
         }
         for tool in Tool.tabOrder {
             items.append(.init(id: tool.tag, symbol: tool.symbol, title: tool.title, kind: "Tool") { pick(tool.tag) })

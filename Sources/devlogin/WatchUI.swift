@@ -33,41 +33,33 @@ struct SecurityView: View {
 
     var body: some View {
         ScrollViewReader { scroller in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch page {
-                    case .log:
-                        if snapshot.events.isEmpty { quiet } else { header }
-                        if claude.target == .log, let state = claude.state {
-                            ClaudeAnswerBox(state: state, onClose: claude.dismiss)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        if let paused = center.snoozeText {
-                            Banner(text: paused, systemImage: "bell.slash", color: .orange)
-                        }
-                        WatchChecksStrip(snapshot: snapshot, open: openPage)
-                        if !snapshot.events.isEmpty {
-                            WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
-                                     unseen: snapshot.unseenAlerts, claude: claude, toast: toast)
-                        }
-                    case .checks:
-                        back
-                        WatchingList(snapshot: snapshot, focus: focus)
-                    case .activity:
-                        back
-                        ActivityList(events: snapshot.events)
-                    case .allowlist:
-                        back
-                        AllowlistList(rules: snapshot.rules)
+            DetailPage(spacing: 16, width: Theme.widePageWidth) {
+                switch page {
+                case .log:
+                    if snapshot.events.isEmpty { quiet } else { header }
+                    if claude.target == .log, let state = claude.state {
+                        ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+                    if let paused = center.snoozeText {
+                        Banner(text: paused, systemImage: "bell.slash", color: .orange)
+                    }
+                    WatchChecksStrip(snapshot: snapshot, open: openPage)
+                    if !snapshot.events.isEmpty {
+                        WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
+                                 unseen: snapshot.unseenAlerts, claude: claude, toast: toast)
+                    }
+                case .checks:
+                    back
+                    WatchingList(snapshot: snapshot, focus: focus)
+                case .activity:
+                    back
+                    ActivityList(events: snapshot.events)
+                case .allowlist:
+                    back
+                    AllowlistList(rules: snapshot.rules)
                 }
-                .padding(.horizontal, Theme.pagePadding)
-                .padding(.top, 24)
-                .padding(.bottom, 40)
-                .frame(maxWidth: Theme.widePageWidth)
-                .frame(maxWidth: .infinity)
             }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .task(id: page) {
                 guard page == .checks, let focus else { return }
                 try? await Task.sleep(for: .milliseconds(80))
@@ -98,7 +90,7 @@ struct SecurityView: View {
                 .frame(width: 96, height: 96)
                 .padding(.vertical, -8)
             VStack(alignment: .leading, spacing: 4) {
-                Text("WATCH").font(Theme.sectionFont).tracking(1.1).foregroundStyle(Theme.muted)
+                Eyebrow(text: "Watch")
                 Text(center.summary)
                     .font(Theme.titleFont)
                     .foregroundStyle(warnings > 0 ? AnyShapeStyle(Theme.warning) : AnyShapeStyle(.primary))
@@ -144,11 +136,10 @@ struct SecurityView: View {
 /// while a warning waits.
 struct WatchShield: View {
     let alerting: Bool
-    var still: TimeInterval?
 
     var body: some View {
         FieldArt(.shield, state: alerting ? .alert : .locked, breath: Theme.ok,
-                 label: alerting ? "Watch has warnings" : "Watch is quiet", still: still)
+                 label: alerting ? "Watch has warnings" : "Watch is quiet")
     }
 }
 
@@ -158,7 +149,8 @@ private let relative: RelativeDateTimeFormatter = {
     return f
 }()
 
-private func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
+/// "3 min. ago".
+func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
 
 // MARK: Checks strip
 
@@ -744,13 +736,7 @@ struct NotificationBell: View {
     let setMuted: (NotifyKind, Bool) -> Void
     let snooze: (WatchSnooze.Choice?) -> Void
 
-    private var mutedUntil: String? {
-        guard let until = settings.snoozedUntil, until > Date() else { return nil }
-        let f = DateFormatter()
-        f.dateStyle = Calendar.current.isDate(until, inSameDayAs: Date()) ? .none : .short
-        f.timeStyle = .short
-        return f.string(from: until)
-    }
+    private var mutedUntil: String? { WatchSnooze.untilText(settings) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -782,10 +768,7 @@ struct NotificationBell: View {
                 .background(Theme.tint(Theme.warning), in: .rect(cornerRadius: 10))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text("NOTIFY ME ABOUT")
-                    .font(Theme.sectionFont)
-                    .tracking(1.1)
-                    .foregroundStyle(Theme.muted)
+                Eyebrow(text: "Notify me about")
                     .padding(.bottom, 4)
                 ForEach(NotifyKind.allCases) { kind in
                     HStack {

@@ -48,12 +48,7 @@ struct EnvironmentCard: View {
                     footer: "Switching asks for Touch ID. The Touch ID tier stays as it is.") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    PillPicker(options: AccountEnvironment.allCases, selection: $draft) { env in
-                        HStack(spacing: 6) {
-                            Circle().fill(env.tint).frame(width: 7, height: 7)
-                            Text(env.label)
-                        }
-                    }
+                    EnvironmentPicker(selection: $draft)
                     Spacer()
                     if draft != current {
                         Button("Switch to \(draft.label)…") { apply(draft) }

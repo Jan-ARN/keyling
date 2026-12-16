@@ -82,17 +82,28 @@ struct UnlockCountdown: View {
     let until: Date?
 
     var body: some View {
-        // One clock read for both checks: a second read could land past `until` and trap the range.
-        let now = Date.now
-        if let until, until > now {
-            Text(timerInterval: now...until, countsDown: true)
+        if let left = Self.remaining(until: until) {
+            Text(timerInterval: left, countsDown: true)
         } else {
             Text("Open")
         }
     }
+
+    /// From now to `until`, or nil once it has passed.
+    static func remaining(until: Date?) -> ClosedRange<Date>? {
+        // One clock read for both: a second read could land past `until` and trap the range.
+        let now = Date.now
+        guard let until, until > now else { return nil }
+        return now...until
+    }
 }
 
 extension SecretOps.Info {
+    /// The selection tag, like `Tool.tag` for tools.
+    static func tag(_ id: String) -> String { tagPrefix + id }
+    static let tagPrefix = "secret:"
+    var tag: String { Self.tag(id) }
+
     var programName: String { URL(fileURLWithPath: policy.requestedPath).lastPathComponent }
 
     var expiryNeedsAttention: Bool {

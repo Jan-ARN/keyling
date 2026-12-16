@@ -36,7 +36,7 @@ struct SecretHero: View {
     }
 
     private func art(size: CGFloat) -> some View {
-        KeyholeArt(state: secret.unlocked ? .unlocked : .locked)
+        FieldArt(.keyhole, state: secret.unlocked ? .unlocked : .locked)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
