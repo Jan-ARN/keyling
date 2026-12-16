@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="Keyling: agent guardrails, a secrets vault and a stealer watch for your Mac" width="100%">
+  <img src="docs/assets/banner.svg" alt="Keyling: agent guardrails, guarded tokens and a stealer watch for your Mac" width="100%">
 </p>
 
 <p align="center">
@@ -11,6 +11,9 @@
 
 **Keyling lets Claude Code work on your Mac without handing it your files, keys and tokens.** It
 is a macOS menu bar app and a `keyling` command.
+
+It is not a password manager. It holds a few developer tokens and test logins, never shows them,
+and decides which program may use them for what, with your Touch ID for the risky parts.
 
 <p align="center">
   <img src="docs/assets/diagrams/overview.svg" alt="Keyling sits between Claude Code and your Mac. Every Bash call runs in a macOS sandbox, and deletes in your home folder ask you first. gh and API clients hold only a stand-in token; Keyling's local proxy checks the caller and the request, asks for Touch ID when needed and adds the real token, which stays sealed by the Secure Enclave. Test logins are filled into the app under test without the agent seeing the password. Beside this, Watch warns when something acts like an infostealer or a worm." width="100%">

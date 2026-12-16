@@ -1,6 +1,6 @@
 # Keyling docs
 
-Keyling puts guardrails around AI coding agents, keeps your secrets in a Touch ID vault, and
+Keyling puts guardrails around AI coding agents, guards your developer tokens behind Touch ID, and
 watches your Mac for what stealers and worms do. Start with the [main README](../README.md).
 
 <p align="center">
