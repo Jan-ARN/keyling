@@ -437,6 +437,7 @@ enum ShellSandbox {
 
     private static func rewritesPlainly(_ sub: String, _ rest: [String], dir: String) -> Bool {
         guard rest.allSatisfy({ !forcingGitWords.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
+        if sub == "rebase" && rest.contains(where: runsCommands) { return false }
         if sub == "worktree" && rest.first != "add" { return false }
         if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return false }
         if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
@@ -445,6 +446,13 @@ enum ShellSandbox {
            rest.contains(where: { $0 == "." || (!$0.hasPrefix("-") && FileManager.default.fileExists(atPath: dir + "/" + $0)) }) { return false }
         if sub == "rm" && !rest.contains("--cached") { return false }
         return true
+    }
+
+    /// `rebase -x <cmd>` in all its spellings: glued (`-xmake`), in a cluster (`-ix make`), or as an
+    /// abbreviated long option (`--exe=make`), which git accepts.
+    private static func runsCommands(_ word: String) -> Bool {
+        if word.hasPrefix("--") { return word.count >= 4 && "--exec".hasPrefix(word.prefix { $0 != "=" }) }
+        return word.hasPrefix("-") && word.dropFirst().contains("x")
     }
 
     /// git commands that may share a Bash call with a working-tree command.
