@@ -2,11 +2,12 @@
 
 Keyling is one Swift package. The product and binary are `keyling`; the module is still called
 `devlogin`, and stored names keep the old DevLogin name on purpose (see [Old names](#old-names)).
+New here? Start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Build
 
 ```sh
-swift build                       # debug build
+swift build                       # debug build; no signing identity needed
 ./build.sh                        # build/Keyling.app, signed, not installed
 ./build.sh install                # build, sign, install in ~/Applications, link the CLI
 ./build.sh bundle                 # build/Keyling.app, not signed (what CI runs)
@@ -18,22 +19,25 @@ swift build                       # debug build
 
 ```sh
 swift build --build-tests
-swift test --skip-build [--filter <Suite>]
-Tests/integration/proxy.sh        # gh proxy end to end, fake token and upstream
+scripts/test.sh [--filter <Suite>]   # what CI runs; extra arguments go to swift test
+Tests/integration/proxy.sh           # gh proxy end to end, fake token and upstream
 ```
 
-Inside Keyling's own sandbox (an agent's Bash call), add `--disable-sandbox`: sandboxes can't
-nest. There the `DeleteGuard` and `ShellSandbox` suites fail, as expected. CI skips
-the same suites plus tests that need Touch ID or adb.
+`scripts/test.sh` skips what a CI runner can't do: the `DeleteGuard` and `ShellSandbox` suites
+(they nest sandboxes or need the real home folder) and tests that need Touch ID or read real
+machine state, like the installed adb. Inside Keyling's own sandbox (an agent's Bash call) it adds
+`--disable-sandbox` by itself, because sandboxes can't nest.
 
 `swift test` covers the request parser, policies, the GraphQL scanner, the prompt broker, sessions
 (real fork and exec), peer identity and argument rules. `Tests/integration/proxy.sh` runs the
-debug build against a fake upstream with the real gh.
+debug build against a fake upstream with the real gh; it needs gh, python3 and clang. Set
+`GH_REAL` to pick another gh binary.
 
 ## Render checks
 
-Render tests draw app pages into PNGs. They run only with `KEYLING_RENDER=1` and `KEYLING_RENDER_DIR` set and need the
-fake-data seams:
+Render tests draw app pages into PNGs. Without `KEYLING_RENDER=1` they are skipped. With it, set
+`KEYLING_RENDER_DIR` to the output folder; the page tests also need the fake-data seams. Run them
+with `swift test`, not `scripts/test.sh`, whose skip list drops `DeleteGuardRenderTests`:
 
 ```sh
 KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k \

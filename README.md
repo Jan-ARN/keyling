@@ -59,7 +59,7 @@ The full threat model: [SECURITY.md](SECURITY.md).
 
 ## Install
 
-You need macOS 26, Xcode 26 or later and an Apple Development signing identity. Keyling signs itself with it.
+You need macOS 26, Xcode (built and tested with Xcode 27.2) and an Apple Development signing identity. Keyling signs itself with it.
 
 ```sh
 export KEYLING_SIGN_IDENTITY=<SHA-1 of the identity>   # put this in ~/.zshrc too
@@ -80,6 +80,7 @@ Then connect it to Claude Code and gh: [Set up](docs/setup.md). Later updates co
 - [For agents](docs/agents.md): what an agent should do when Keyling blocks it
 - [Add-ons](docs/add-ons.md): your own API rules and tools, without changing Keyling's code
 - [Development](docs/development.md): build, test and render checks
+- [Contributing](CONTRIBUTING.md): build and test without a signing certificate, pull request rules
 
 Keyling is one Swift package with no third-party dependencies. CI builds and tests every pull
 request.
