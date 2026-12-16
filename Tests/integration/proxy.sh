@@ -39,7 +39,7 @@ for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
 
 export KEYLING_DEBUG_FAKE_TOKEN=REALFAKE KEYLING_DEBUG_SUPPORT_DIR=$S
 export KEYLING_DEBUG_UPSTREAM=http://127.0.0.1:$(cat "$T/port")
-unset GH_TOKEN GITHUB_TOKEN KEYLING_NO_PROMPT
+unset GH_TOKEN GITHUB_TOKEN KEYLING_NO_PROMPT DEVLOGIN_NO_PROMPT
 
 fails=0
 pass() { echo "ok    $1"; }

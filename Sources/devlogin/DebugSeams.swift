@@ -93,9 +93,13 @@ enum Support {
 /// was ~/Library/Logs/DevLogin; the first use in a process moves what is still there.
 enum LogFolder {
     static let url: URL = {
-        if DebugSeams.harness { return Support.folder }
+        if DebugSeams.harness {
+            try? Support.ensureFolder()
+            return Support.folder
+        }
         let logs = Home.url.appendingPathComponent("Library/Logs", isDirectory: true)
         let folder = logs.appendingPathComponent("Keyling", isDirectory: true)
+        makePrivateFolder(folder)
         moveOldLogs(from: logs.appendingPathComponent("DevLogin", isDirectory: true), to: folder)
         return folder
     }()
@@ -105,10 +109,7 @@ enum LogFolder {
     /// Moves each plain file the new folder doesn't have yet, keeping its mode. Links, folders and
     /// files already in the new folder stay where they are; the old folder goes once it is empty.
     static func moveOldLogs(from old: URL, to new: URL) {
-        guard isRealFolder(old.path) else { return }
-        try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard isRealFolder(new.path) else { return }
-        chmod(new.path, 0o700)
+        guard isRealFolder(old.path), makePrivateFolder(new) else { return }
         for name in (try? FileManager.default.contentsOfDirectory(atPath: old.path)) ?? [] {
             let from = old.appendingPathComponent(name).path
             var info = stat()
@@ -116,6 +117,15 @@ enum LogFolder {
             _ = renamex_np(from, new.appendingPathComponent(name).path, UInt32(RENAME_EXCL))
         }
         rmdir(old.path)
+    }
+
+    /// Creates the folder if needed and makes it 0700. False if it is a link or not a folder.
+    @discardableResult
+    static func makePrivateFolder(_ folder: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard isRealFolder(folder.path) else { return false }
+        chmod(folder.path, 0o700)
+        return true
     }
 
     private static func isRealFolder(_ path: String) -> Bool {

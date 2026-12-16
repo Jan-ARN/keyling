@@ -598,7 +598,6 @@ enum BrewReceipt {
 /// One line per use in ~/Library/Logs/Keyling/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
-        try? FileManager.default.createDirectory(at: LogFolder.url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let line = "\(ISO8601DateFormatter().string(from: Date()))  \(id)  \(PromptText.clean(action))  by: \(Callers.chain())\n"
         AppendLog.write(line, to: LogFolder.path("secrets.log"))
     }
