@@ -142,7 +142,7 @@ enum KeyScan {
     static func run(roots: [String], include: [String]?) throws -> [Located] {
         guard !roots.isEmpty else { return [] }
         guard let binary = trufflehog() else {
-            throw CLIError("trufflehog is not installed (brew install trufflehog)")
+            throw CLIError("trufflehog is not installed (brew install trufflehog)", kind: .needsUser)
         }
         let dir = Home.temporary.appendingPathComponent("keyling-scan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

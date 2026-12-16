@@ -52,7 +52,7 @@ if let first = arguments.first, cliCommands.contains(first) {
         // What the fill helper sees in the MCP's Firefox: front app, page, focused element. No values.
         do {
             guard let i = arguments.firstIndex(of: "--target"), i + 1 < arguments.count, arguments[i + 1] == "web" else {
-                throw CLIError("usage: keyling doctor --target web [--device <firefox pid>]")
+                throw CLIError("usage: keyling doctor --target web [--device <firefox pid>]", kind: .usage)
             }
             let device = arguments.firstIndex(of: "--device").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
             try WebFill.run(id: arguments.contains("--experiment") ? "experiment" : "-", field: WebFill.probeField, pid: device)

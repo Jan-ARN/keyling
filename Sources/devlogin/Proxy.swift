@@ -140,7 +140,7 @@ enum Proxy {
                 AgentServer.alerts.end(waiting, approved: true)
             } catch {
                 AgentServer.alerts.end(waiting, approved: false)
-                throw ProxyRefusal(403, "\(rule):not-confirmed", "blocked by Keyling: \(rule) needs Touch ID (\(error))")
+                throw ProxyRefusal(403, "\(rule):not-confirmed", "blocked by Keyling: \(rule) needs Touch ID (\(error))", cause: error)
             }
         }
 
@@ -202,7 +202,7 @@ enum Proxy {
                                          opener: session.caller.group)
             }
         } catch {
-            throw ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))")
+            throw ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))", cause: error)
         }
         guard let value = AgentServer.windows.use(key) else { throw locked }
         // Another session's Touch ID may have opened it while this one waited.
@@ -261,24 +261,28 @@ struct ProxyRefusal: Error {
     let status: Int
     let rule: String
     let message: String
-    init(_ status: Int, _ rule: String, _ message: String) {
+    /// The kind of the error that made a prompt fail, when one did.
+    let cause: ExitKind?
+    init(_ status: Int, _ rule: String, _ message: String, cause: Error? = nil) {
         self.status = status
         self.rule = rule
         self.message = message
+        self.cause = cause.map(ExitKind.of)
     }
 
     /// What the client shows (gh prints it after "HTTP 403:"): "blocked by Keyling: " stays first,
     /// then who has to act, worded like the CLI's errors. Rules from the policies are refusals.
-    var clientMessage: String { Self.clientMessage(status: status, rule: rule, message: message) }
+    var clientMessage: String { Self.clientMessage(status: status, rule: rule, message: message, cause: cause) }
 
-    static func clientMessage(status: Int, rule: String, message: String) -> String {
+    /// A prompt that failed because of the broker (cooldown, another prompt) can be retried;
+    /// any other locked or unconfirmed request needs the user.
+    static func clientMessage(status: Int, rule: String, message: String, cause: ExitKind? = nil) -> String {
         let prefix = "blocked by Keyling: "
         guard message.hasPrefix(prefix), (400..<500).contains(status) else { return message }
         let body = String(message.dropFirst(prefix.count))
         let kind: ExitKind
         if rule == "locked" || rule == "cdhash" || rule.hasSuffix(":background") || rule.hasSuffix(":not-confirmed") {
-            let classified = ExitKind.classify(message: body)
-            if case .retryLater = classified { kind = classified } else { kind = .needsUser }
+            if let cause, case .retryLater = cause { kind = cause } else { kind = .needsUser }
         } else {
             kind = .refused
         }

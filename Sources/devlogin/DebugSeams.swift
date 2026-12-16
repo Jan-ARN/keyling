@@ -29,6 +29,10 @@ enum DebugSeams {
     /// Stands in for /opt/homebrew/Cellar, so the harness can fake a gh upgrade.
     static let cellar: String? = KeylingEnv.value("DEBUG_CELLAR", in: env)
     static var harness: Bool { fakeToken != nil }
+    /// The harness's stand-in for a Touch ID prompt: one line in prompts.log, so it can count them.
+    static func notePrompt(_ reason: String) {
+        AppendLog.write(PromptText.clean(reason) + "\n", to: Support.path("prompts.log"))
+    }
 
     /// Plain HTTP upstream that every proxied host is sent to (KEYLING_DEBUG_UPSTREAM, e.g.
     /// http://127.0.0.1:8123). Inside the harness a missing or unreadable
@@ -62,6 +66,7 @@ enum DebugSeams {
     static let harness = false
     static let forwardedEnvironment: [String] = []
     static func refuseHalfConfigured() {}
+    static func notePrompt(_ reason: String) {}
     #endif
 }
 

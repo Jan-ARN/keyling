@@ -141,7 +141,7 @@ enum Expiry {
         guard let date = record.effectiveExpiry else { return nil }
         let renew = record.effectiveRenewURL.map { " Make a new one at \($0), then `keyling secret add \(id)` again." } ?? ""
         let days = daysLeft(date)
-        if days < 0 { throw CLIError("the \(id) token expired on \(describe(date)).\(renew)") }
+        if days < 0 { throw CLIError("the \(id) token expired on \(describe(date)).\(renew)", kind: .needsUser) }
         guard days <= warnDays else { return nil }
         return "the \(id) token \(days == 0 ? "expires today" : "expires in \(days) days").\(renew)"
     }
@@ -229,7 +229,8 @@ enum Secrets {
     static func open(_ record: SecretRecord, reason: String, timeout: TimeInterval = 60) throws -> String {
         if DebugSeams.harness {
             let silent = (try? record.decodedPolicy())?.tierValue == .c
-            guard silent || DebugSeams.promptApproves else { throw CLIError("Touch ID was denied") }
+            if !silent { DebugSeams.notePrompt(reason) }
+            guard silent || DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: record.enclaveKey)
             return try SecretCrypto.open(record) { try key.sharedSecretFromKeyAgreement(with: $0) }
         }
@@ -247,12 +248,12 @@ enum Secrets {
             return try SecretCrypto.open(record) { try enclave.sharedSecretFromKeyAgreement(with: $0) }
         } catch let error as NSError where error.domain == LAErrorDomain {
             let timedOut = error.code == LAError.appCancel.rawValue
-            throw CLIError(timedOut ? "nobody confirmed Touch ID within \(Int(timeout)) s" : "Touch ID was denied")
+            throw CLIError(timedOut ? "nobody confirmed Touch ID within \(Int(timeout)) s" : "Touch ID was denied", kind: .needsUser)
         } catch let error as CLIError {
             throw error
         } catch {
             throw CLIError("Touch ID was not confirmed (\(error.localizedDescription)). If you added or removed "
-                + "a fingerprint, the secret is locked for good: remove it and add it again from your password manager.")
+                + "a fingerprint, the secret is locked for good: remove it and add it again from your password manager.", kind: .needsUser)
         }
     }
 
@@ -361,24 +362,25 @@ enum TouchID {
     /// A Touch ID confirmation that decrypts nothing (for deletes and step-up writes).
     static func confirm(_ reason: String) throws {
         if DebugSeams.harness {
-            guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied") }
+            DebugSeams.notePrompt(reason)
+            guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             return
         }
         let context = LAContext()
         context.localizedCancelTitle = "Deny"
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
-            throw CLIError("Touch ID is not available (\(authError?.localizedDescription ?? "unknown"))")
+            throw CLIError("Touch ID is not available (\(authError?.localizedDescription ?? "unknown"))", kind: .needsUser)
         }
         let done = DispatchSemaphore(value: 0)
-        var result: Error? = CLIError("Touch ID was denied")
+        var result: Error? = CLIError("Touch ID was denied", kind: .needsUser)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
-            result = ok ? nil : CLIError(error.map { "Touch ID was not confirmed (\($0.localizedDescription))" } ?? "Touch ID was denied")
+            result = ok ? nil : CLIError(error.map { "Touch ID was not confirmed (\($0.localizedDescription))" } ?? "Touch ID was denied", kind: .needsUser)
             done.signal()
         }
         if done.wait(timeout: .now() + 60) == .timedOut {
             context.invalidate()
-            throw CLIError("nobody confirmed Touch ID within 60 s")
+            throw CLIError("nobody confirmed Touch ID within 60 s", kind: .needsUser)
         }
         if let result { throw result }
     }
@@ -513,7 +515,7 @@ enum SecretOps {
     static func repin(_ id: String, program: String?, presence: Presence = .touchID,
                       reason: ((SecretPolicy) -> String)? = nil, context: String? = nil,
                       window: Bool = false) throws -> (SecretPolicy, SecretRecord, String) {
-        // The repin caller opens the window itself (one notification), so change() doesn't.
+        // The repin caller opens the window itself, so change() doesn't.
         try change(id, presence: presence, keepOpen: false, window: window, context: context,
                    reason: reason ?? { "trust \($0.binary) with the \(id) token" }) {
             if isGh($0.binary), $0.mode == nil {
@@ -548,7 +550,7 @@ enum SecretOps {
         let pattern = try RoutePattern.parseExtra(rule)
         let policy = try Secrets.load(id).decodedPolicy()
         if let profile = policy.profile.flatMap(ProxyProfile.named), let deny = profile.shadowsExtra(pattern) {
-            throw CLIError("Keyling never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open")
+            throw CLIError("Keyling never allows \(rule): it is covered by the hard deny \(deny), which no extra rule can open", kind: .refused)
         }
         let canonical = "\(pattern.methods.sorted().joined(separator: "|")) /\(pattern.segments.joined(separator: "/"))"
         return try change(id, presence: presence, reason: { _ in "let \(id) also send \(PromptText.quoted(canonical, cap: 88))" }) {
