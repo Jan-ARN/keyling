@@ -99,7 +99,8 @@ enum PromptText {
         case "pr-approve": return pr.map { "approve a review of pull request \($0)" } ?? fallback
         case "workflow-dispatch":
             guard let repo else { return fallback }
-            return after("workflows").map { "run workflow \($0) in \(repo)" } ?? "run a workflow in \(repo)"
+            let run = after("workflows").map { "run workflow \($0) in \(repo)" } ?? "run a workflow in \(repo)"
+            return run + (target.map { " (\(clean($0, cap: 80)))" } ?? "")
         case "release-create": return repo.map { "publish a release in \($0)" } ?? fallback
         case "release-update": return repo.map { "edit a release in \($0)" } ?? fallback
         case "release-upload": return repo.map { "upload a release file to \($0)" } ?? fallback

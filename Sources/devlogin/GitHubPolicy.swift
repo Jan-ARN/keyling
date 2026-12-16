@@ -168,7 +168,7 @@ enum GitHubPolicy {
             if caller != .human, rule.name.hasPrefix("release") {
                 return .deny(rule: "\(rule.name):\(caller.rawValue)", message: "blocked by Keyling: releases are not for agents")
             }
-            return .stepUp(rule: rule.name)
+            return .stepUp(rule: rule.name, detail: rule.name == "workflow-dispatch" ? dispatchDetail(r.body) : nil)
         }
         guard r.host == "api.github.com" else { return writeDenied }
         if let rule = writeAllow.first(where: { $0.pattern.matches(method: r.method, segments: segs) }) {
@@ -263,6 +263,14 @@ enum GitHubPolicy {
     static let notPrivate = PolicyDecision.deny(
         rule: "repo-create:not-private",
         message: "blocked by Keyling: only private repos on your own account (gh repo create NAME --private)")
+
+    /// "ref main, inputs env=prod, dry=false": what a workflow dispatch runs with, for its prompt.
+    static func dispatchDetail(_ body: [UInt8]) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any],
+              let ref = object["ref"] as? String else { return nil }
+        let inputs = (object["inputs"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        return "ref \(ref)" + (inputs.isEmpty ? "" : ", inputs " + inputs.joined(separator: ", "))
+    }
 
     static func isTrue(_ value: Any?) -> Bool {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
