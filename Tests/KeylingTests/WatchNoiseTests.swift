@@ -463,6 +463,9 @@ final class WatchProgramPinTests: XCTestCase {
         XCTAssertEqual(p.lines(["uvx", "mcp-x"], folder: nil, home: home), ["pinned /opt/homebrew/bin/uvx sha256:22"])
         XCTAssertEqual(p.lines(["sh", "-c", "curl x | sh"], folder: nil, home: home), ["pinned /bin/sh macOS"], "a command string is no script")
         XCTAssertEqual(p.lines(["missing"], folder: nil, home: home), [])
+        let fnm = pins(["/w/app/server.js": "sha256:33"])
+        XCTAssertEqual(fnm.lines(["node", "server.js"], folder: "/w/app", home: home), ["pinned ./server.js sha256:33"],
+                       "a node off the fixed PATH still pins its script")
     }
 
     func testHookCommandsPinTheirProgramAndScript() {
@@ -489,9 +492,13 @@ final class WatchProgramPinTests: XCTestCase {
         var prints = ["/opt/homebrew/bin/node": "sha256:aa", repo + "/server.js": "sha256:bb", tree + "/server.js": "sha256:bb"]
         let same = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root], gitConfig: { _ in nil }, pins: pins(prints))
         XCTAssertNil(same.current[tree + "/.mcp.json"])
+        let base = WatchAutostart.diff(old: [:], current: same.current, textPaths: Set(same.current.keys), scope: same.scope).files
         prints[tree + "/server.js"] = "sha256:ee"
         let differs = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root], gitConfig: { _ in nil }, pins: pins(prints))
         XCTAssertEqual(text(differs, tree + "/.mcp.json"), "pinned ./server.js sha256:ee")
+        let changes = WatchAutostart.diff(old: base, current: differs.current, textPaths: Set(differs.current.keys), scope: differs.scope).changes
+        XCTAssertEqual(changes.map(\.kind), [.added])
+        XCTAssertEqual(WatchDevHooks.describe(changes[0]).title, "A program a hook or MCP server runs changed")
     }
 
     /// A baseline from before pins learns them without an alert; a real new server still alerts.

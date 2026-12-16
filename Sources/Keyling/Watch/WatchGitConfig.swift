@@ -17,7 +17,14 @@ enum WatchGitConfig {
         if let cached, now.timeIntervalSince(cached.date) < 290, WatchStat.signature(cached.files) == cached.signature {
             return cached.lines
         }
-        guard let output = run(checkout) else { return nil }
+        // A failure is remembered too: an include that names a FIFO would hold up every look by the timeout.
+        guard let output = run(checkout) else {
+            let files = [checkout + "/.git", checkout + "/.git/config", checkout + "/.git/config.worktree"]
+            cache.lock.lock()
+            cache.entries[checkout] = .init(date: now, files: files, signature: WatchStat.signature(files), lines: nil)
+            cache.lock.unlock()
+            return nil
+        }
         let records = parse(output)
         // An included file can change without `.git/config` changing; the next run sees it by its stat.
         let files = Array(Set([checkout + "/.git", checkout + "/.git/config", checkout + "/.git/config.worktree"]
@@ -30,7 +37,7 @@ enum WatchGitConfig {
     }
 
     private final class Cache: @unchecked Sendable {
-        struct Entry { var date: Date; var files: [String]; var signature: [String]; var lines: [String] }
+        struct Entry { var date: Date; var files: [String]; var signature: [String]; var lines: [String]? }
         let lock = NSLock()
         var entries: [String: Entry] = [:]
     }

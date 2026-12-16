@@ -163,8 +163,9 @@ enum WatchDevHooks {
     }
 
     /// A change that only re-pins programs: the commands are the same, a file they run is not.
+    /// A worktree whose script differs from its repo's shows this as added.
     static func onlyPinsChanged(_ c: WatchAutostartChange) -> Bool {
-        c.kind == .changed && !c.shows.isEmpty && c.shows.allSatisfy { $0.hasPrefix(WatchProgramPins.prefix) }
+        c.kind != .removed && !c.shows.isEmpty && c.shows.allSatisfy { $0.hasPrefix(WatchProgramPins.prefix) }
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]

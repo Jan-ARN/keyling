@@ -20,10 +20,13 @@ struct WatchProgramPins {
     /// `folder` is where the command runs (the checkout), when known; paths inside it are written
     /// relative, so a worktree with the same files has the same lines as its repo.
     func lines(_ argv: [String], folder: String?, home: String) -> [String] {
-        guard let first = argv.first, let program = resolveProgram(first, folder: folder, home: home),
-              let print = fingerprint(program) else { return [] }
-        var out = [line(program, print, folder: folder)]
-        if WatchRules.isInterpreter((program as NSString).lastPathComponent), !WatchRules.runsCommandString(argv),
+        guard let first = argv.first else { return [] }
+        var out: [String] = []
+        if let program = resolveProgram(first, folder: folder, home: home), let print = fingerprint(program) {
+            out.append(line(program, print, folder: folder))
+        }
+        // By its name, not where it was found: a node from fnm or nvm is off the fixed PATH, its script still counts.
+        if WatchRules.isInterpreter((first as NSString).lastPathComponent), !WatchRules.runsCommandString(argv),
            let operand = argv.dropFirst().first(where: { !$0.hasPrefix("-") }),
            let script = expand(operand, folder: folder, home: home), let scriptPrint = fingerprint(script) {
             out.append(line(script, scriptPrint, folder: folder))
@@ -103,6 +106,8 @@ final class WatchFileFingerprints: @unchecked Sendable {
         var info = stat()
         guard stat(real, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         if Self.systemFolders.contains(where: real.hasPrefix) { return "macOS" }
+        // Keyling's own hooks: it changes with every update, which the updater already checks by signature.
+        if real.hasPrefix(Bundle.main.bundlePath + "/") { return "Keyling" }
         let stamp = "\(info.st_ino)/\(info.st_size)/\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)/\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
         lock.lock()
         let cached = cache[real]
