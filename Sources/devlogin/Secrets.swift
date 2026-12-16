@@ -229,6 +229,7 @@ enum Secrets {
     static func open(_ record: SecretRecord, reason: String, timeout: TimeInterval = 60) throws -> String {
         if DebugSeams.harness {
             let silent = (try? record.decodedPolicy())?.tierValue == .c
+            if !silent { DebugSeams.notePrompt(reason) }
             guard silent || DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: record.enclaveKey)
             return try SecretCrypto.open(record) { try key.sharedSecretFromKeyAgreement(with: $0) }
@@ -361,6 +362,7 @@ enum TouchID {
     /// A Touch ID confirmation that decrypts nothing (for deletes and step-up writes).
     static func confirm(_ reason: String) throws {
         if DebugSeams.harness {
+            DebugSeams.notePrompt(reason)
             guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             return
         }
@@ -513,7 +515,7 @@ enum SecretOps {
     static func repin(_ id: String, program: String?, presence: Presence = .touchID,
                       reason: ((SecretPolicy) -> String)? = nil, context: String? = nil,
                       window: Bool = false) throws -> (SecretPolicy, SecretRecord, String) {
-        // The repin caller opens the window itself (one notification), so change() doesn't.
+        // The repin caller opens the window itself, so change() doesn't.
         try change(id, presence: presence, keepOpen: false, window: window, context: context,
                    reason: reason ?? { "trust \($0.binary) with the \(id) token" }) {
             if isGh($0.binary), $0.mode == nil {
