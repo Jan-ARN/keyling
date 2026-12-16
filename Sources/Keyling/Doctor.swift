@@ -90,17 +90,49 @@ enum Doctor {
         return Check(.ok, "gh wrapper", "\(short) runs gh through Keyling and comes first on PATH")
     }
 
+    /// Keyling's hook commands that Claude Code's settings may name.
+    static let hookCommands: Set = [DeleteGuard.command, SandboxHint.command, PromptGuard.command]
+
+    /// The hook a Claude Code command runs when its program is keyling (or devlogin, the old
+    /// name) and its first argument one of `hookCommands`; else nil. Shared with uninstall, so
+    /// doctor and uninstall agree on which entries are Keyling's.
+    static func keylingHook(_ command: String) -> String? {
+        let words = hookWords(command)
+        guard words.count >= 2, ["keyling", "devlogin"].contains((words[0] as NSString).lastPathComponent),
+              hookCommands.contains(words[1]) else { return nil }
+        return words[1]
+    }
+
+    /// The program (unquoted, so a path with spaces stays one word) and the words after it.
+    static func hookWords(_ command: String) -> [String] {
+        let text = command.trimmingCharacters(in: .whitespaces)
+        if let quote = text.first, quote == "\"" || quote == "'",
+           let close = text.dropFirst().firstIndex(of: quote) {
+            let program = String(text[text.index(after: text.startIndex)..<close])
+            return [program] + text[text.index(after: close)...].split(separator: " ").map(String.init)
+        }
+        return text.split(separator: " ").map(String.init)
+    }
+
+    /// Claude Code's hook entries for `event`: each group's matcher with each command in it.
+    static func hookEntries(_ settings: [String: Any], event: String) -> [(matcher: String?, command: String)] {
+        let groups = ((settings["hooks"] as? [String: Any])?[event] as? [[String: Any]]) ?? []
+        return groups.flatMap { group in
+            ((group["hooks"] as? [[String: Any]]) ?? []).compactMap { hook in
+                (hook["command"] as? String).map { (group["matcher"] as? String, $0) }
+            }
+        }
+    }
+
+    static func settingsObject(_ settings: Data?) -> [String: Any]? {
+        settings.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
     /// Whether Claude Code's settings run `keyling prompt-check` on UserPromptSubmit. nil when the
     /// file is missing or not JSON. Looks at hook commands only.
     static func promptHookInstalled(_ settings: Data?) -> Bool? {
-        guard let settings, let object = try? JSONSerialization.jsonObject(with: settings) as? [String: Any] else { return nil }
-        let groups = ((object["hooks"] as? [String: Any])?["UserPromptSubmit"] as? [[String: Any]]) ?? []
-        return groups.contains { group in
-            ((group["hooks"] as? [[String: Any]]) ?? []).contains { hook in
-                guard let command = hook["command"] as? String else { return false }
-                return command.contains(PromptGuard.command) && (command.contains("keyling") || command.contains("devlogin"))
-            }
-        }
+        guard let object = settingsObject(settings) else { return nil }
+        return hookEntries(object, event: "UserPromptSubmit").contains { keylingHook($0.command) == PromptGuard.command }
     }
 
     static func promptHookCheck(_ installed: Bool?) -> Check {
@@ -109,6 +141,74 @@ enum Doctor {
         default: Check(.fix, "Prompt hook", "not in ~/.claude/settings.json; the user adds `keyling prompt-check` "
             + "as a UserPromptSubmit hook command")
         }
+    }
+
+    static let shellPrefixKey = "CLAUDE_CODE_SHELL_PREFIX"
+
+    /// `path` with every link resolved; nil when it, or a link on the way, leads nowhere.
+    static func resolvedPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// `env.CLAUDE_CODE_SHELL_PREFIX`: unset is popup-only mode (setup.md), a choice, not a fault.
+    /// Set, it must be the full path of a keyling-shell that leads to the installed, validly signed
+    /// app binary. `resolve` follows links (nil: missing); `isSigned` checks the code signature.
+    static func shellPrefixCheck(_ value: String?, home: String, installed: String,
+                                 resolve: (String) -> String?, isSigned: (String) -> Bool) -> Check {
+        let name = "Shell sandbox", link = home + "/.local/bin/" + ShellSandbox.executableName
+        let setIt = "the user sets env.CLAUDE_CODE_SHELL_PREFIX to \(link) in ~/.claude/settings.json, outside Claude Code"
+        guard let value else {
+            return Check(.info, name, "off (popup only): CLAUDE_CODE_SHELL_PREFIX is not set; to turn it on, \(setIt)")
+        }
+        guard value.hasPrefix("/"), (value as NSString).lastPathComponent == ShellSandbox.executableName else {
+            return Check(.fix, name, "CLAUDE_CODE_SHELL_PREFIX is \(value), not a full path to keyling-shell; \(setIt)")
+        }
+        guard let target = resolve(value) else {
+            return Check(.fix, name, "\(Home.tilde(value, home: home)) is missing; the user runs ./build.sh install")
+        }
+        guard target == resolve(installed) else {
+            return Check(.fix, name, "\(Home.tilde(value, home: home)) leads to \(Home.tilde(target, home: home)), not the installed "
+                + "Keyling; the user runs ./build.sh install")
+        }
+        guard isSigned(target) else {
+            return Check(.fix, name, "\(Home.tilde(target, home: home)) has no valid code signature; the user runs ./build.sh install")
+        }
+        return Check(.ok, name, "Claude Code runs Bash through \(Home.tilde(value, home: home))")
+    }
+
+    /// The PreToolUse `keyling delete-guard` hook: present, covering Bash, and running a full path
+    /// that leads to the installed app (hooks run with a fixed PATH).
+    static func deleteHookCheck(_ settings: [String: Any]?, home: String, installed: String,
+                                resolve: (String) -> String?) -> Check {
+        let name = "Delete hook", link = home + "/.local/bin/keyling"
+        let addIt = "the user adds `\(link) \(DeleteGuard.command)` as a PreToolUse hook (matcher "
+            + "Bash|Write|Edit|MultiEdit|NotebookEdit) in ~/.claude/settings.json, outside Claude Code"
+        guard let settings else { return Check(.fix, name, "~/.claude/settings.json is missing or not JSON; " + addIt) }
+        let hooks = hookEntries(settings, event: "PreToolUse").filter { keylingHook($0.command) == DeleteGuard.command }
+        guard let hook = hooks.first(where: { matches($0.matcher, tool: "Bash") }) else {
+            return Check(.fix, name, (hooks.isEmpty ? "not registered; " : "its matcher leaves out Bash; ") + addIt)
+        }
+        let program = hookWords(hook.command)[0]
+        let path = program.hasPrefix("~/") ? home + program.dropFirst() : program
+        guard path.hasPrefix("/") else {
+            return Check(.fix, name, "runs `\(program)` without a full path, which a hook's PATH may not find; use \(link)")
+        }
+        guard let target = resolve(path) else {
+            return Check(.fix, name, "\(Home.tilde(path, home: home)) is missing; the user runs ./build.sh install")
+        }
+        guard target == resolve(installed) else {
+            return Check(.fix, name, "\(Home.tilde(path, home: home)) leads to \(Home.tilde(target, home: home)), not the installed "
+                + "Keyling; the user runs ./build.sh install")
+        }
+        return Check(.ok, name, "Claude Code asks before deletes (\(Home.tilde(path, home: home)) \(DeleteGuard.command))")
+    }
+
+    /// Claude Code's matcher: empty or "*" is every tool, else a regular expression over the tool name.
+    static func matches(_ matcher: String?, tool: String) -> Bool {
+        guard let matcher, !matcher.isEmpty, matcher != "*" else { return true }
+        return tool.range(of: "^(?:\(matcher))$", options: .regularExpression) != nil
     }
 
     static func toolCheck(_ name: String, path: String?, missing: String) -> Check {
@@ -192,7 +292,14 @@ enum Doctor {
         let ids = keychainLocked ? nil : try? Secrets.ids()
         checks += secretChecks(ids: ids, unlocked: Set(unlocked), keychainLocked: keychainLocked)
         checks.append(lazyUnlockCheck(SecretCLI.lazyUnlock))
-        checks.append(promptHookCheck(promptHookInstalled(FileManager.default.contents(atPath: home + "/.claude/settings.json"))))
+        let settings = FileManager.default.contents(atPath: home + "/.claude/settings.json")
+        let installed = home + "/Applications/Keyling.app/Contents/MacOS/keyling"
+        checks.append(promptHookCheck(promptHookInstalled(settings)))
+        let settingsObject = settingsObject(settings)
+        checks.append(shellPrefixCheck((settingsObject?["env"] as? [String: Any])?[shellPrefixKey] as? String,
+                                       home: home, installed: installed, resolve: resolvedPath,
+                                       isSigned: { CodeHash.ofFile($0) != nil }))
+        checks.append(deleteHookCheck(settingsObject, home: home, installed: installed, resolve: resolvedPath))
         checks.append(toolCheck("trufflehog", path: KeyScan.trufflehog(), missing: "not installed; `keyling scan` and Watch's daily scan need it"))
         checks.append(toolCheck("adb", path: FillTools.adbCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
                                 missing: "not found; Android fill needs it"))

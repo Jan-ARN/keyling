@@ -22,7 +22,7 @@ usage:
       Password is read from stdin.
   keyling remove <id>
   keyling doctor
-      Checks the setup (agent, keychain, permissions, gh wrapper, hook, tools, Watch). Never prompts.
+      Checks the setup (agent, keychain, permissions, gh wrapper, Claude Code hooks and shell sandbox, tools, Watch). Never prompts.
   keyling doctor --target web [--device <firefox pid>]
       What web fill sees in the MCP's Firefox: front app, page, focused element. Never a value.
   keyling status
