@@ -178,3 +178,27 @@ struct LineSplitter {
         return pending.isEmpty ? [] : [String(decoding: pending, as: UTF8.self)]
     }
 }
+
+enum ChildProcess {
+    /// Keyling's own binary, symlinks resolved: the CLI runs through ~/.local/bin/keyling.
+    static let ownExecutable: String =
+        URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
+
+    /// Starts `argv` in its own session with stdin, stdout and stderr on /dev/null, and does not
+    /// wait for it. `env` is the child's whole environment. Returns posix_spawn's status (0 = started).
+    static func spawnDetached(_ argv: [String], env: [String]) -> Int32 {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        for fd in Int32(0)...2 { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_RDWR, 0) }
+        let cArgs = argv.map { strdup($0) } + [nil]
+        let cEnv = env.map { strdup($0) } + [nil]
+        defer { (cArgs + cEnv).forEach { free($0) } }
+        var pid: pid_t = 0
+        return posix_spawn(&pid, argv[0], &actions, &attributes, cArgs, cEnv)
+    }
+}

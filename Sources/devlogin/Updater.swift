@@ -91,7 +91,7 @@ struct BuildStamp: Equatable {
 
     /// The installed app's stamp; the CLI runs through a symlink in ~/.local/bin, so resolve it.
     static var current: BuildStamp {
-        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let executable = URL(fileURLWithPath: ChildProcess.ownExecutable)
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         guard contents.lastPathComponent == "Contents",
               let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist")) as? [String: Any]

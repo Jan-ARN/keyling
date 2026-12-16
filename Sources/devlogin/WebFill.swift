@@ -36,8 +36,7 @@ enum WebFill {
     static func fill(id: String, field: String, requested: Int32?, caller: pid_t, inAgent: Bool = false) throws -> String {
         let pid = try chooseFirefox(requested, caller: caller)
         let status = try WebFillChecks.newStatusPath()
-        let bundle = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
-            .resolvingSymlinksInPath()
+        let bundle = URL(fileURLWithPath: ChildProcess.ownExecutable)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app") }
 

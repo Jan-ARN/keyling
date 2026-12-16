@@ -152,7 +152,7 @@ enum Doctor {
 
     /// The installed app's version from its Info.plist, else "dev".
     static var version: String {
-        let executable = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
+        let executable = URL(fileURLWithPath: ChildProcess.ownExecutable)
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         guard contents.lastPathComponent == "Contents",
               let info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist")) as? [String: Any]
