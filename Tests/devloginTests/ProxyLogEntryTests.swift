@@ -43,7 +43,7 @@ final class ProxyLogEntryTests: XCTestCase {
         let e = try XCTUnwrap(ProxyLog.tail(1, path: path).first.flatMap(ProxyLogEntry.parse))
         XCTAssertEqual(e.id, "gh")
         XCTAssertEqual(e.caller, "claude-code")
-        // The Security screen's parser still reads the longer line.
+        // The Watch screen's parser still reads the longer line.
         XCTAssertEqual(ActivityLog.parseProxyLine(ProxyLog.tail(1, path: path)[0], index: 0)?.title, "GET /user")
     }
 

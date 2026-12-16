@@ -338,7 +338,7 @@ private func fill(_ args: CommandArgs) throws {
         throw CLIError("'\(id)' is a \(account.meta.platform.label.lowercased()) login, so it can't be used with --target \(target). Pick another login.")
     }
     // One line per fill in secrets.log (id, field, target and how it ended; never the value), for
-    // the Security screen. Written afterwards, so a failed fill doesn't show as done.
+    // the Watch screen. Written afterwards, so a failed fill doesn't show as done.
     let action = "fill \(field) → \(target)"
     do {
         try performFill(account: account, id: id, field: field, target: target, device: args.options["device"])

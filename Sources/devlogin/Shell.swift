@@ -34,9 +34,9 @@ enum Space: String, CaseIterable, Identifiable {
     /// The spaces on the rail and in ⌘K: Tools only when an add-on brings one.
     static var shown: [Space] { allCases.filter { $0 != .tools || !Tool.tabOrder.isEmpty } }
 
-    /// The space a selection tag ("secret:<id>", "tool:<name>", "security" or a login id) belongs to.
+    /// The space a selection tag ("secret:<id>", "tool:<name>", "space:watch" or a login id) belongs to.
     init(tag: String) {
-        if tag == ContentView.security {
+        if tag == ContentView.watchTag {
             self = .watch
         } else if tag.hasPrefix(SecretOps.Info.tagPrefix) {
             self = .secrets

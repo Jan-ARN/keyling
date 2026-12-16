@@ -7,7 +7,7 @@ import XCTest
 /// size, for a look by eye. Skipped unless KEYLING_RENDER_DIR names a folder. Fixture data only;
 /// run it with the harness variables so Recent requests and Activity read fixture logs, not yours:
 ///
-///     KEYLING_RENDER_DIR=/tmp/k DEVLOGIN_DEBUG_FAKE_TOKEN=x DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
+///     KEYLING_RENDER_DIR=/tmp/k KEYLING_DEBUG_FAKE_TOKEN=x KEYLING_DEBUG_SUPPORT_DIR=/tmp/k/support \
 ///       swift test --filter RenderPages
 ///
 /// KEYLING_RENDER_ONLY=<page> draws one window page. The action bar's glass doesn't draw offscreen.
@@ -19,7 +19,7 @@ final class RenderPagesTests: XCTestCase {
     private func folder() throws -> URL {
         guard let path = ProcessInfo.processInfo.environment["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER_DIR") }
         guard DebugSeams.harness, let support = DebugSeams.supportDir else {
-            throw XCTSkip("set DEVLOGIN_DEBUG_FAKE_TOKEN and DEVLOGIN_DEBUG_SUPPORT_DIR too, so no real log is drawn")
+            throw XCTSkip("set KEYLING_DEBUG_FAKE_TOKEN and KEYLING_DEBUG_SUPPORT_DIR too, so no real log is drawn")
         }
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -51,10 +51,10 @@ final class RenderPagesTests: XCTestCase {
             try render(view, store: store, name: name, tall: tall, dir: dir)
         }
         guard only == nil else { return }
-        for page in SecurityView.Page.allCases {
-            try render(Self.security(page: page), store: store, name: "security-\(page.rawValue)", tall: true, dir: dir)
+        for page in WatchView.Page.allCases {
+            try render(Self.watchPage(page: page), store: store, name: "watch-\(page.rawValue)", tall: true, dir: dir)
         }
-        try render(Self.security(page: .log, expanded: alert), store: store, name: "security-alert-detail", tall: true, dir: dir)
+        try render(Self.watchPage(page: .log, expanded: alert), store: store, name: "watch-alert-detail", tall: true, dir: dir)
         // A narrow pane: the hero stacks its Lock button.
         let hero = VStack(spacing: 16) {
             SecretHero(secret: Self.secrets[0]) {}
@@ -66,8 +66,8 @@ final class RenderPagesTests: XCTestCase {
     }
 
     /// The Security page in the window's shell, opened on a page (ContentView can only open the log).
-    private static func security(page: SecurityView.Page, expanded: UUID? = nil) -> AnyView {
-        shell(list: false) { SecurityView(toast: { _ in }, page: page, expanded: expanded) }
+    private static func watchPage(page: WatchView.Page, expanded: UUID? = nil) -> AnyView {
+        shell(list: false) { WatchView(toast: { _ in }, page: page, expanded: expanded) }
     }
 
     /// Stand-ins for the rail, the vault strip and the list column, so a page gets the width it has in the app.

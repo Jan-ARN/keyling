@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The Watch log first, the checks as one strip of chips above it. Checks, Activity and the
 /// allowlist open as pages of their own with a way back to the log.
-struct SecurityView: View {
+struct WatchView: View {
     enum Page: String, CaseIterable { case log, checks, activity, allowlist }
 
     @ObservedObject var center = WatchCenter.shared
@@ -157,7 +157,7 @@ func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeT
 /// The nine checks as chips: green on, grey off, red with an unseen alert. A chip opens its check.
 struct WatchChecksStrip: View {
     let snapshot: Watcher.Snapshot
-    let open: (SecurityView.Page, WatchDetector?) -> Void
+    let open: (WatchView.Page, WatchDetector?) -> Void
 
     private var onCount: Int { WatchDetector.allCases.filter(snapshot.settings.isOn).count }
 

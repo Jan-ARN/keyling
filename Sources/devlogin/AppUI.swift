@@ -260,9 +260,9 @@ struct ContentView: View {
         .onChange(of: space) { search = "" }
         .onAppear {
             store.reload()
-            openSecurityIfAsked()
+            openWatchIfAsked()
         }
-        .onChange(of: watch.openRequests) { openSecurityIfAsked() }
+        .onChange(of: watch.openRequests) { openWatchIfAsked() }
         .task { await pollSecretStates() }
         .overlay {
             if showingPalette {
@@ -348,7 +348,7 @@ struct ContentView: View {
 
     // MARK: Navigation
 
-    static let security = "security"
+    static let watchTag = "space:watch"
 
     /// A rail button: the space, on what was picked there last (or its first entry).
     private func go(_ target: Space) {
@@ -358,7 +358,7 @@ struct ContentView: View {
             case .home:
                 selection = nil
             case .watch:
-                selection = Self.security
+                selection = Self.watchTag
             case .logins:
                 selection = stillExisting(lastPick[.logins]) ?? store.accounts.first?.id
             case .secrets:
@@ -387,13 +387,13 @@ struct ContentView: View {
         withAnimation(.easeOut(duration: 0.2)) { page = .help }
     }
 
-    /// The menu bar's "Open Watch…" and a tapped alert ask for the Security screen. The window may be
+    /// The menu bar's "Open Watch…" and a tapped alert ask for the Watch screen. The window may be
     /// created after the request, so this also runs on appear.
-    private func openSecurityIfAsked() {
+    private func openWatchIfAsked() {
         guard watch.openRequests > 0 else { return }
         watch.openRequests = 0
         page = .browse
-        selection = Self.security
+        selection = Self.watchTag
         space = .watch
     }
 
@@ -412,8 +412,8 @@ struct ContentView: View {
                     .id("home")
                     .transition(.opacity)
             case .watch:
-                SecurityView(toast: showToast)
-                    .id(Self.security)
+                WatchView(toast: showToast)
+                    .id(Self.watchTag)
                     .transition(.opacity)
             case .tools:
                 if let tool = Tool(tag: selection) ?? Tool.tabOrder.first {

@@ -6,7 +6,7 @@ import XCTest
 /// Draws the window's shell (rail, list column, vault strip, Home) at the minimum and a usual size,
 /// dark and light, with 0, 1 and 3 secrets unlocked and with a Watch alert. Fixture data only:
 ///
-///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k DEVLOGIN_DEBUG_FAKE_TOKEN=x DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
+///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k KEYLING_DEBUG_FAKE_TOKEN=x KEYLING_DEBUG_SUPPORT_DIR=/tmp/k/support \
 ///       swift test --filter ShellRenderTests
 @MainActor
 final class ShellRenderTests: XCTestCase {
@@ -16,7 +16,7 @@ final class ShellRenderTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }
         guard DebugSeams.harness, DebugSeams.supportDir != nil else {
-            throw XCTSkip("set DEVLOGIN_DEBUG_FAKE_TOKEN and DEVLOGIN_DEBUG_SUPPORT_DIR too, so no real log is drawn")
+            throw XCTSkip("set KEYLING_DEBUG_FAKE_TOKEN and KEYLING_DEBUG_SUPPORT_DIR too, so no real log is drawn")
         }
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -61,12 +61,12 @@ final class ShellRenderTests: XCTestCase {
             WatchCenter.shared.preview(alert ? Self.alertSnapshot : Self.quietSnapshot)
             let store = Store(preview: RenderPagesTests.accounts, secrets: Self.secrets(open: ids))
             var pages: [(String, ContentView)] = [("home", ContentView(selection: nil))]
-            if alert { pages.append(("watch", ContentView(selection: ContentView.security))) }
+            if alert { pages.append(("watch", ContentView(selection: ContentView.watchTag))) }
             if state == "open1" || state == "open3" {
                 pages += [
                     ("logins", ContentView(selection: "dev-owner")),
                     ("secrets", ContentView(selection: "secret:gh")),
-                    ("watch", ContentView(selection: ContentView.security)),
+                    ("watch", ContentView(selection: ContentView.watchTag)),
                     ("palette", ContentView(selection: nil, palette: true)),
                 ]
             }
@@ -99,7 +99,7 @@ final class ShellRenderTests: XCTestCase {
         if only == nil || only == "empty" {
             WatchCenter.shared.preview(Watcher.Snapshot())
             for dark in [true, false] {
-                try WindowRenderer.render(AnyView(ContentView(selection: ContentView.security)), store: Store(preview: [], secrets: []),
+                try WindowRenderer.render(AnyView(ContentView(selection: ContentView.watchTag)), store: Store(preview: [], secrets: []),
                                           size: Self.sizes[0].1, dark: dark,
                                           to: dir.appendingPathComponent("empty-watch-min-\(dark ? "dark" : "light").png"))
             }
