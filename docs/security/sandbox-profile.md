@@ -32,6 +32,10 @@ delete passes and update-build folder. It refuses `osascript`, `open`, Apple eve
 `tmux` and ssh to this Mac. When a plain git checkout, switch, merge, rebase, cherry-pick or pull
 would change one of these files in its repo (diffed against the target commit as it is now), the
 delete guard asks you, and its one-time pass lets that command write exactly those files.
+These files and the folders holding them (`.claude`, `.husky`, `.git/hooks`, ...) can't be deleted
+or renamed either, not even by git or inside `.git/`, unless a delete or git pass you approved
+names them. A git call that wanted to change one fails with `unable to unlink old` and leaves the
+old file. Inside rebuildable folders repo configs (a package's `.husky/`) aren't protected.
 
 Hooks that exactly match a command in your Claude Code settings run outside the sandbox, with
 `zsh -f`, a fixed `PATH` and no code-loading variables (`DYLD_*`, `NODE_OPTIONS`, ...).

@@ -168,6 +168,8 @@ enum ShellSandbox {
     /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
+    /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
+    static let protectedPatternFolders = [#"/\.git/hooks$"#, #"/\.git/modules/.*/hooks$"#, #"/\.(claude|husky|cursor|gemini)$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
@@ -220,7 +222,8 @@ enum ShellSandbox {
         ]
         var allow: [String] = []
         let names = rebuildableNames.map(escapeRegex).joined(separator: "|")
-        allow.append("(regex \(re("^" + escapeRegex(h) + "/.*/(" + names + ")(/|$)")))")
+        let rebuildable = "(regex \(re("^" + escapeRegex(h) + "/.*/(" + names + ")(/|$)")))"
+        allow.append(rebuildable)
         allow += rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }
         allow.append("(regex \(re(#"/[^/]*(\.tmp|\.temp|\.swp|\.swx|\.orig|\.rej|~|~[0-9]+)$"#)))")
         allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.![0-9]+![^/]*$|/\.tmp[^/]*$|/tmp$|/tmp[-_.][^/]*$"#)))")
@@ -236,6 +239,12 @@ enum ShellSandbox {
             let keep = git.keep.map { $0.hasSuffix("/") ? "(subpath \(q(String($0.dropLast()))))" : "(literal \(q($0)))" }
             lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
         }
+        // Without this the unlink allows above would let safety files be deleted, though not written.
+        let folders = protectedPatternFolders.map { "(regex \(re($0)))" }
+        let patterns = (protectedPatterns.map { "(regex \(re($0)))" } + folders).joined(separator: " ")
+        lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
+        // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
+        lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")
         if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }

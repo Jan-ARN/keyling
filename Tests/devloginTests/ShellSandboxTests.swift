@@ -207,14 +207,58 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     /// Unsandboxed, for setting up a repo.
-    private func git(_ args: String...) {
-        let p = Process()
+    private func git(_ args: String...) { _ = gitOutput(args) }
+
+    private func gitOutput(_ args: String...) -> String { gitOutput(args) }
+
+    private func gitOutput(_ args: [String]) -> String {
+        let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = ["-C", home + "/workspace/app", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
-        p.standardOutput = FileHandle.nullDevice
+        p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         try! p.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    /// The repo allowance, `.git/` and build folders let things be unlinked; safety files stay anyway.
+    func testSafetyFilesCannotBeDeletedWithoutApproval() throws {
+        let app = home + "/workspace/app"
+        let fm = FileManager.default
+        for dir in ["/.claude", "/.husky", "/.git/hooks"] { try fm.createDirectory(atPath: app + dir, withIntermediateDirectories: true) }
+        let files = ["/.mcp.json", "/.claude/settings.json", "/.husky/pre-commit", "/.git/hooks/pre-commit"]
+        for file in files { fm.createFile(atPath: app + file, contents: Data("x".utf8)) }
+        git("init", "-q", "-b", "master")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        let allowance = try XCTUnwrap(ShellSandbox.plainGitAllowance("git checkout two", cwd: app, home: DeleteGuard.canonical(home)))
+
+        run("cd app && rm -f .mcp.json .claude/settings.json .husky/pre-commit .git/hooks/pre-commit", git: allowance)
+        run("cd app && mv .git/hooks .git/h; mv .claude c; mv .husky h", git: allowance)
+        run("cd app && git mv .claude c", git: allowance)
+        for file in files { XCTAssertTrue(exists("/workspace/app" + file), file) }
+
+        let plugin = "/.claude/plugins/cache/m/p/1/node_modules/x"
+        try fm.createDirectory(atPath: home + plugin, withIntermediateDirectories: true)
+        fm.createFile(atPath: home + plugin + "/index.js", contents: Data("x".utf8))
+        run("rm -rf \(home!)\(plugin)")
+        XCTAssertTrue(exists(plugin + "/index.js"), "a build folder inside a protected folder stays protected")
+
+        XCTAssertEqual(run("rm -rf \(app)", allowed: [app]), 0, "approved")
+        XCTAssertFalse(exists("/workspace/app"))
+    }
+
+    /// Packages ship their own repo configs; they only count at a project root.
+    func testBuildFoldersWithRepoConfigsCanGo() throws {
+        let pkg = home + "/workspace/app/node_modules/pkg"
+        for dir in ["/.husky/_", "/.claude", "/.git/hooks"] { try FileManager.default.createDirectory(atPath: pkg + dir, withIntermediateDirectories: true) }
+        for file in ["/.husky/_/h", "/.mcp.json", "/.claude/settings.json", "/.git/hooks/pre-commit"] {
+            FileManager.default.createFile(atPath: pkg + file, contents: Data("x".utf8))
+        }
+        XCTAssertEqual(run("rm -rf app/node_modules"), 0)
+        XCTAssertFalse(exists("/workspace/app/node_modules"))
     }
 
     /// A real checkout works, and whatever else runs under the allowance, only what git can
@@ -264,10 +308,11 @@ final class ShellSandboxTests: XCTestCase {
         let merge = "git merge -q --no-edit two"
         let allowance = try XCTUnwrap(ShellSandbox.plainGitAllowance(merge, cwd: app, home: DeleteGuard.canonical(home)))
 
-        // Unapproved, git can still unlink the old file (the repo allowance), but never write the new one.
+        // Unapproved, git can neither unlink the old file nor write the new one, so nothing moves.
+        let head = gitOutput("rev-parse", "HEAD")
         XCTAssertNotEqual(run("cd app && " + merge, git: allowance), 0, "unapproved")
-        XCTAssertNotEqual(try? String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
-        git("reset", "-q", "--hard")
+        XCTAssertEqual(try? String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), old)
+        XCTAssertEqual(gitOutput("rev-parse", "HEAD"), head)
 
         XCTAssertEqual(run("cd app && " + merge, writes: [top + "/.mcp.json"], git: allowance), 0)
         XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)

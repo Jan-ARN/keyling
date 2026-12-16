@@ -9,7 +9,9 @@ enum SandboxHint {
         Keyling's sandbox caused the "Operation not permitted" above. It refuses deletes and renames in the home folder, \
         reads of secret files and some programs inside Bash calls. Do not retry it or work around it. A plain `rm` with the \
         real paths gets the user a popup; git that changes checked-out files must be a plain git call. If git stopped half-way, \
-        tell the user before doing anything else.
+        tell the user before doing anything else. "unable to unlink old" means git wanted to change a file that controls \
+        Claude's safety checks and kept the old one: name it to the user, who can approve it when you run the same git \
+        command again, or run it in their own terminal (after a checkout or switch, `git checkout -- <file>`).
         """ + AgentRules.hint
 
     static func context(for data: Data) -> String? {
