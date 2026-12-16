@@ -19,7 +19,7 @@ final class ReleaseProcess: @unchecked Sendable {
     }
 
     private(set) var pid: pid_t = 0
-    private let queue = DispatchQueue(label: "keyling.tools.release-output")
+    private let queue = DispatchQueue(label: "keyling.child-process.output")
     private var source: DispatchSourceRead?
     private var splitter = LineSplitter()
     private var readFD: Int32 = -1

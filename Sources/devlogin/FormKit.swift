@@ -415,7 +415,7 @@ struct QuietDeleteButton: View {
     }
 }
 
-/// `▍DISK SPACE`: the small label above a big title.
+/// `▍WATCH`: the small label above a big title.
 struct Eyebrow: View {
     let text: String
 

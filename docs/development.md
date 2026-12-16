@@ -32,7 +32,7 @@ debug build against a fake upstream with the real gh.
 
 ## Render checks
 
-Render tests draw app pages into PNGs. They run only with `KEYLING_RENDER_DIR` set and need the
+Render tests draw app pages into PNGs. They run only with `KEYLING_RENDER=1` and `KEYLING_RENDER_DIR` set and need the
 fake-data seams:
 
 ```sh
@@ -53,4 +53,4 @@ Brand icons are path data from Simple Icons (CC0); the trademarks belong to thei
 
 Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
 and `dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and
-the `DEVLOGIN_*` variables.
+the `DEVLOGIN_*` variables. Update logs already use the new name, `~/Library/Logs/Keyling`.

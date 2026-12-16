@@ -93,6 +93,7 @@ if [[ $SWAPS == YES ]]; then
     mkdir -p "$LOGS"
     LOG=$LOGS/update.log
     : >"$LOG"
+    chmod 600 "$LOG"
     stage() { printf '::stage %s\n' "$1"; }
     progress() { printf '::progress %s\n' "$1"; }
 else

@@ -19,7 +19,9 @@ Rebuildable folders (`node_modules`, `build`, caches) and temp files are the exc
 
 When an agent runs `rm`, the delete guard shows what would go, its size, and any work that exists
 only on this Mac. **Don't Delete** is the default and the answer after 110 s. Approving needs
-Touch ID and lets exactly that command delete exactly those paths, once.
+Touch ID and lets exactly that command delete exactly those paths, once. If more is chained to
+the delete (`rm -rf x; …`), Claude Code's own permission prompt still asks about the whole
+command.
 
 <p align="center">
   <img src="assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="420">

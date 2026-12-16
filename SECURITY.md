@@ -16,7 +16,7 @@ reproduce it and which version (`keyling version`) you ran.
 |---|---|---|
 | A prompt-injected or careless AI agent | delete a folder, read `~/.ssh` or a `.env`, push to a repo, change its own hooks | sandbox, delete guard, secret-file rules, gh policy |
 | A malicious package or worm | steal tokens, create public repos, add hooks and autostart entries | stand-in tokens, write policy, Watch |
-| An infostealer | fake password dialog, keychain dump, cookie theft | Watch alerts, Touch ID on every secret |
+| An infostealer | fake password dialog, keychain dump, cookie theft | Watch alerts, Touch ID on sealed secrets |
 | Someone with your GitHub account | swap a release build | signed release tags, a signature on every download |
 
 ## The layers
@@ -25,7 +25,8 @@ reproduce it and which version (`keyling version`) you ran.
    it and nothing inside can lift it. [Sandbox profile](docs/security/sandbox-profile.md)
 2. **Delete guard.** A hook previews each delete and asks you in plain words. Approving needs
    Touch ID and gives a one-time pass for exactly those paths.
-3. **Secret files.** The sandbox refuses to read private keys, cloud credentials and `.env` files.
+3. **Secret files.** The sandbox refuses to read private keys, AWS credentials and `.env` files in
+   your code folders.
 4. **Prompt check.** A hook stops a prompt that contains a key before it reaches the model.
 5. **Sealed secrets and the proxy.** Tokens are sealed to a Secure Enclave key that needs your
    fingerprint. The program gets a random stand-in; Keyling checks who is calling and what is
@@ -41,10 +42,10 @@ itself from Bash. When Claude Code's Write or Edit tools try, the delete guard a
 ## What gh may do
 
 Reads pass. Common writes pass: issues, comments, labels, pull requests, reviews, reruns. Merging,
-approving, workflow dispatch and releases ask for Touch ID each time; Claude Code may not touch
-releases at all. Repo settings, deploy keys,
-contents and refs, public repos, secrets, runners and webhooks are refused for agents. When you
-run gh yourself, the same calls ask for Touch ID and name what they do ("delete the repository
+approving, workflow dispatch and releases ask for Touch ID each time; only you, at a terminal,
+may make releases. Repo settings, deploy keys,
+contents and refs, public repos, secrets, runners and webhooks are refused for agents and for any
+caller Keyling can't trace to your terminal. When you run gh from your terminal, the same calls ask for Touch ID and name what they do ("delete the repository
 a/b"). The full list:
 [GitHub policy](docs/security/secrets-and-proxy.md#github-policy).
 
@@ -69,7 +70,8 @@ a/b"). The full list:
 - **Secrets** stay in your login keychain, sealed to this Mac's Secure Enclave.
 - **Logins** are items in your login keychain. They are not sealed to the Secure Enclave.
 - **Settings, allowlists and logs** live in `~/Library/Application Support/DevLogin` and
-  `~/Library/Logs/DevLogin` (Keyling's old name). The support folder is 0700 and the logs 0600.
+  `~/Library/Logs/DevLogin` (Keyling's old name); update logs in `~/Library/Logs/Keyling`. The
+  support folder is 0700 and the logs 0600.
   Logs never hold a token, header or body.
 - **What leaves your Mac:** the requests the proxy forwards, the Discord alerts you switch on,
   update checks against GitHub, and, only when you click **Ask Claude**, the findings you picked
