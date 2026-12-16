@@ -1,7 +1,5 @@
-import CryptoKit
 import Darwin
 import Foundation
-import Security
 
 /// The outside tools the fill commands run (xcrun, adb), with fixed paths and a minimal
 /// environment, so the caller's PATH, DEVELOPER_DIR or ADB_* can't swap the tool or the device.
@@ -63,7 +61,7 @@ enum FillTools {
         try p.run()
         // The kernel's view of the code now running in that pid, so a swapped file can't slip in
         // between a check of the path and the exec.
-        if let requirement, !Callers.satisfies(pid: p.processIdentifier, requirement) {
+        if let requirement, !CodeSigning.satisfies(pid: p.processIdentifier, requirement) {
             p.terminate()
             p.waitUntilExit()
             throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
@@ -466,13 +464,5 @@ enum WebFillChecks {
         return String(cString: resolved)
     }
 
-    static func isFirefox(pid: pid_t) -> Bool {
-        var code: SecCode?
-        var requirement: SecRequirement?
-        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(firefoxRequirement as CFString, [], &requirement) == errSecSuccess, let requirement
-        else { return false }
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
-    }
+    static func isFirefox(pid: pid_t) -> Bool { CodeSigning.satisfies(pid: pid, firefoxRequirement) }
 }
