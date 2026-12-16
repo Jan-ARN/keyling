@@ -24,7 +24,6 @@ struct ProxyRequest {
     var host: String
     var path: String
     var body: [UInt8]
-    /// The query string without `?`, or nil when there is none.
     var query: String? = nil
 }
 
@@ -71,7 +70,7 @@ struct RoutePattern: Equatable {
         return zip(segments, path).allSatisfy { pattern, segment in
             switch pattern {
             case "*": !segment.isEmpty
-            case "{n}": !segment.isEmpty && segment.allSatisfy(\.isASCIIDigitCharacter)
+            case "{n}": !segment.isEmpty && segment.allSatisfy(\.isASCIIDigit)
             default: pattern == segment
             }
         }
@@ -218,7 +217,6 @@ struct ProxyProfile {
         return decide(request, context)
     }
 
-    /// Every profile Keyling knows, by name.
     static let all: [ProxyProfile] = [.github, .posthog, .discord] + AddOns.profiles
 
     static func named(_ name: String) -> ProxyProfile? {
@@ -229,6 +227,12 @@ struct ProxyProfile {
     static var addable: [String] { all.map(\.name).filter { $0 != github.name } }
 }
 
-extension Character {
-    var isASCIIDigitCharacter: Bool { ("0"..."9").contains(self) }
+enum ProxyBody {
+    /// A body that is one JSON object, re-encoded with sorted keys, so the upstream reads the
+    /// fields that were checked (a duplicate key can't say one thing to the check and another to
+    /// the server). nil when the body is valid JSON but not an object.
+    static func reencodedObject(_ body: [UInt8]) throws -> [UInt8]? {
+        guard let object = try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any] else { return nil }
+        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+    }
 }

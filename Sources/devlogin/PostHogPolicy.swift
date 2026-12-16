@@ -38,10 +38,8 @@ enum PostHogPolicy {
             guard r.body.isEmpty else { throw CLIError("a body on \(r.method)") }
             return r.body
         }
-        guard let object = try JSONSerialization.jsonObject(with: Data(r.body)) as? [String: Any] else {
-            throw CLIError("body must be one JSON object")
-        }
-        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        guard let reencoded = try ProxyBody.reencodedObject(r.body) else { throw CLIError("body must be one JSON object") }
+        return reencoded
     }
 
     static func configure(_ policy: inout SecretPolicy, _ options: ProfileOptions) throws {

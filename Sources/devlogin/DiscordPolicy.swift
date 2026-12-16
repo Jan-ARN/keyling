@@ -29,10 +29,8 @@ enum DiscordPolicy {
     /// One JSON object, re-encoded.
     static func canonicalBody(_ r: ProxyRequest) throws -> [UInt8] {
         guard r.method == "POST" else { return r.body }
-        guard let object = try JSONSerialization.jsonObject(with: Data(r.body)) as? [String: Any] else {
-            throw CLIError("body must be one JSON object")
-        }
-        return Array(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        guard let reencoded = try ProxyBody.reencodedObject(r.body) else { throw CLIError("body must be one JSON object") }
+        return reencoded
     }
 
     /// `/hook/<event>` becomes the webhook's own path; the event was checked by the policy.

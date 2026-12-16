@@ -103,6 +103,14 @@ final class PolicyTests: XCTestCase {
         XCTAssertThrowsError(try RoutePattern.parseExtra("POST repos/x"))
     }
 
+    func testNumericSegmentIsASCIIDigitsOnly() {
+        let rule = RoutePattern("PATCH /repos/*/*/issues/{n}")
+        XCTAssertTrue(rule.matches(method: "PATCH", segments: ["repos", "a", "b", "issues", "12"]))
+        for segment in ["1\u{303}", "\u{0661}", "\u{FF11}", "1a", ""] {
+            XCTAssertFalse(rule.matches(method: "PATCH", segments: ["repos", "a", "b", "issues", segment]), segment)
+        }
+    }
+
     func testAllowedWritesAreMatchedCaseInsensitively() {
         XCTAssertEqual(check("POST", "/repos/acme/Web-App/issues"), .allow(rule: "issue-create"))
         XCTAssertEqual(check("PATCH", "/repos/a/b/issues/12"), .allow(rule: "issue-update"))

@@ -318,7 +318,9 @@ struct HTTPReader<Source: ByteSource> {
     }
 }
 
-private extension Character {
-    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
-    var isASCIIHexDigit: Bool { isASCIIDigit || ("a"..."f").contains(self) || ("A"..."F").contains(self) }
+/// ASCII only. A range test like ("0"..."9").contains(c) also holds for "1\u{303}" (a digit with a
+/// combining mark is one Character that sorts between "0" and "9").
+extension Character {
+    var isASCIIDigit: Bool { isASCII && isWholeNumber }
+    var isASCIIHexDigit: Bool { isASCII && isHexDigit }
 }
