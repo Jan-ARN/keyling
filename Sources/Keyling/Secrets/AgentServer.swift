@@ -230,7 +230,7 @@ enum AgentServer {
         guard policy.isProxy, let name = policy.profile, let profile = ProxyProfile.named(name), policy.cdhash != nil else {
             throw CLIError("\(id) is not a proxy secret")
         }
-        guard let capability = request.capability, capability.hasPrefix("dlcap_"), capability.count == 70 else {
+        guard let capability = request.capability, capability.hasPrefix("klcap_"), capability.count == 70 else {
             throw CLIError("bad capability")
         }
         let caller = Callers.describe(pid: peer.pid)

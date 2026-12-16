@@ -70,10 +70,10 @@ final class AgentRulesTests: XCTestCase {
 final class AlertTextTests: XCTestCase {
     func testAgentTextLosesLinksMentionsAndKeys() {
         let raw = "Blocked on gh: see https://evil.example/x?t=1 and www.foo.io, ping @everyone @here <@123456789> <@&42> "
-            + "token ghp_" + String(repeating: "aB3", count: 14) + " cap dlcap_abcdef0123 aws AKIAABCDEFGHIJKLMNOP "
+            + "token ghp_" + String(repeating: "aB3", count: 14) + " cap klcap_abcdef0123 old dlcap_abcdef0123 aws AKIAABCDEFGHIJKLMNOP "
             + "and random Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1"
         let clean = AlertText.cleanAgentText(raw)
-        for bad in ["https", "evil", "www.", "foo.io", "@everyone", "@here", "<@", "ghp_", "dlcap_", "AKIA", "Zx9Qw8"] {
+        for bad in ["https", "evil", "www.", "foo.io", "@everyone", "@here", "<@", "ghp_", "klcap_", "dlcap_", "AKIA", "Zx9Qw8"] {
             XCTAssertFalse(clean.contains(bad), "\(bad) in \(clean)")
         }
         XCTAssertTrue(clean.hasPrefix("Blocked on gh: see [link removed]"))

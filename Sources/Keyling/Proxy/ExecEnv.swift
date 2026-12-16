@@ -14,7 +14,7 @@ enum ExecEnv {
 
     /// Stands in for the capability when no session is needed, so gh never falls back to a
     /// token of its own (an old keyring entry) for calls that need none.
-    static let noSessionToken = "dlcap_none"
+    static let noSessionToken = "klcap_none"
 
     /// For gh in proxy mode. `capability` is nil for calls that need no session (--version, help).
     static func gh(_ base: [String: String], capability: String?, stdinIsTTY: Bool) -> [String: String] {

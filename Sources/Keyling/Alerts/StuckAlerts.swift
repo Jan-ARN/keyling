@@ -245,7 +245,7 @@ enum AlertText {
     static func cleanAgentText(_ raw: String) -> String {
         var text = PromptText.clean(raw, cap: 2000)
         for (_, regex) in PromptGuard.patterns { text = replace(regex, in: text, with: "[key removed]") }
-        text = replace(try! NSRegularExpression(pattern: #"dlcap_[A-Za-z0-9]+"#), in: text, with: "[key removed]")
+        text = replace(try! NSRegularExpression(pattern: #"(kl|dl)cap_[A-Za-z0-9]+"#), in: text, with: "[key removed]")
         text = replace(urlPattern, in: text, with: "[link removed]")
         for regex in mentionPatterns { text = replace(regex, in: text, with: "[mention removed]") }
         text = replaceMatches(tokenLike, in: text) { match in

@@ -87,8 +87,8 @@ final class ProfileTests: XCTestCase {
                     "HTTPS_PROXY": "http://evil", "HOME": "/Users/x"]
         var policy = SecretPolicy(id: "p", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "KEYLING_X", windowSeconds: 0)
         policy.profile = "github"
-        let env = ExecEnv.proxied(base, grants: [.init(profile: .github, policy: policy, capability: "dlcap_1", port: nil)])
-        XCTAssertEqual(env["KEYLING_X"], "dlcap_1")
+        let env = ExecEnv.proxied(base, grants: [.init(profile: .github, policy: policy, capability: "klcap_1", port: nil)])
+        XCTAssertEqual(env["KEYLING_X"], "klcap_1")
         XCTAssertEqual(env["PATH"], "/usr/bin")
         for gone in ["NODE_OPTIONS", "node_extra_ca_certs", "DYLD_INSERT_LIBRARIES", "HTTPS_PROXY"] { XCTAssertNil(env[gone], gone) }
     }

@@ -11,14 +11,14 @@ final class HTTPHeadTests: XCTestCase {
     }
 
     private let ghGet = ["GET /user HTTP/1.1", "Host: api.github.com", "User-Agent: GitHub CLI 2.97.0",
-                         "Authorization: token dlcap_x", "Accept-Encoding: gzip", "Connection: close"]
+                         "Authorization: token klcap_x", "Accept-Encoding: gzip", "Connection: close"]
 
     func testParsesWhatGhSends() throws {
         let h = try parse(ghGet)
         XCTAssertEqual(h.method, "GET")
         XCTAssertEqual(h.host, "api.github.com")
         XCTAssertEqual(h.body, .none)
-        XCTAssertEqual(h.header("authorization"), "token dlcap_x")
+        XCTAssertEqual(h.header("authorization"), "token klcap_x")
     }
 
     func testKeepsQueryOutOfPathChecks() throws {
@@ -103,7 +103,7 @@ final class HTTPHeadTests: XCTestCase {
     }
 
     func testRewriteHasExactlyOneAuthorization() throws {
-        let h = try parse(["POST /repos/a/b/issues HTTP/1.1", "Host: api.github.com", "aUtHoRiZaTiOn: token dlcap_x",
+        let h = try parse(["POST /repos/a/b/issues HTTP/1.1", "Host: api.github.com", "aUtHoRiZaTiOn: token klcap_x",
                            "Proxy-Authorization: x", "proxy-connection: keep-alive", "Keep-Alive: 5",
                            "Connection: keep-alive", "Content-Length: 2"])
         let out = String(decoding: HTTPHead.upstreamHead(h, authorization: "token REAL", bodyLength: 2), as: UTF8.self)
@@ -116,7 +116,7 @@ final class HTTPHeadTests: XCTestCase {
     }
 
     func testPassHostGetsNoAuthorization() throws {
-        let h = try parse(["GET /x HTTP/1.1", "Host: codeload.github.com", "Authorization: token dlcap_x"])
+        let h = try parse(["GET /x HTTP/1.1", "Host: codeload.github.com", "Authorization: token klcap_x"])
         let out = String(decoding: HTTPHead.upstreamHead(h, authorization: nil, bodyLength: 0), as: UTF8.self)
         XCTAssertFalse(out.lowercased().contains("authorization"))
     }

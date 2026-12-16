@@ -549,7 +549,7 @@ enum SecretCLI {
 enum Capability {
     static func make() -> String {
         guard let token = Hex.random(byteCount: 32) else { fatalError("no randomness") }
-        return "dlcap_" + token
+        return "klcap_" + token
     }
 }
 

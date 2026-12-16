@@ -299,7 +299,7 @@ final class CallerWhoTests: XCTestCase {
 final class CapabilityTests: XCTestCase {
     func testShapeAndConstantTimeCompare() {
         let a = Capability.make(), b = Capability.make()
-        XCTAssertTrue(a.hasPrefix("dlcap_"))
+        XCTAssertTrue(a.hasPrefix("klcap_"))
         XCTAssertEqual(a.count, 70)
         XCTAssertNotEqual(a, b)
         XCTAssertTrue(Proxy.constantTimeEqual("token \(a)", "token \(a)"))
