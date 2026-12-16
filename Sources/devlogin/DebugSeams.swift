@@ -3,7 +3,7 @@ import Foundation
 /// Test hooks for the proxy harness (Tests/integration). Compiled into DEBUG builds only: in a
 /// release binary an upstream override would be a switch that sends the token anywhere.
 enum DebugSeams {
-    // Kept on purpose after the rename to Keyling: the DEVLOGIN_* variable names, which the harness and scripts set.
+    // The harness and scripts set these DEVLOGIN_* names.
     #if DEBUG
     private static let env = ProcessInfo.processInfo.environment
     /// Turns on the harness: records live as files, sealing uses a software key, nothing prompts.
@@ -55,8 +55,8 @@ enum DebugSeams {
 /// Where Keyling keeps its sockets, logs and gh config. DEBUG builds use their own folder, so
 /// developing Keyling never closes or reuses the installed app's unlock window.
 enum Support {
-    /// Kept on purpose after the rename to Keyling: the folder still says DevLogin because the user's lazy-unlock flag, cooldown, logs,
-    /// gh config and the sockets (agent.sock, gh.sock) live there.
+    /// Named DevLogin because the user's lazy-unlock flag, cooldown, logs, gh config and the
+    /// sockets (agent.sock, gh.sock) already live there.
     static let folder: URL = {
         if let dir = DebugSeams.supportDir { return URL(fileURLWithPath: dir, isDirectory: true) }
         let home = Home.url

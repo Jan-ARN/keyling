@@ -122,7 +122,7 @@ struct KeychainRecordStore: RecordStore {
         var q = try LoginKeychain.forAdding(query(id))
         q[kSecValueData as String] = data
         q[kSecAttrGeneric as String] = revision
-        // Kept on purpose after the rename to Keyling: matches the label of the items already there.
+        // Matches the label of the items already stored.
         q[kSecAttrLabel as String] = "Dev Login secret: \(id)"
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status) }

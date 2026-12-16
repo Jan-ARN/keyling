@@ -215,9 +215,8 @@ enum KeyScan {
         if !codeFolders.isEmpty {
             all += try run(roots: codeFolders, include: workspaceIncludePatterns)
         }
-        // Same key, same file, same line once.
-        var seen = Set<Finding>()
-        return all.filter { seen.insert($0.finding).inserted }
+        var reportedFindings = Set<Finding>()
+        return all.filter { reportedFindings.insert($0.finding).inserted }
     }
 
     static func report(_ located: [Located], date: Date = Date(), denied: [String] = []) -> Report {

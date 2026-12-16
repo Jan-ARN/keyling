@@ -445,7 +445,7 @@ private func add(_ args: CommandArgs) throws {
 
 /// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
 /// to clear the Mac clipboard only if it still holds our value.
-/// Kept on purpose after the rename to Keyling: the cache path a pending clear may still use.
+/// A pending clear may still use this path.
 private let pasteboardStateURL = Home.caches
     .appendingPathComponent("devlogin/pasteboard-sha256")
 

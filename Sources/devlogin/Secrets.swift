@@ -160,7 +160,7 @@ enum Expiry {
 /// ECIES to a Secure Enclave key: a fresh ephemeral key agrees with the recipient, HKDF makes
 /// the AES-GCM key, and the policy bytes are the associated data.
 enum SecretCrypto {
-    /// Kept on purpose after the rename to Keyling: the HKDF info of every sealed secret; changing it breaks decryption.
+    /// The HKDF info of every sealed secret; changing it breaks decryption.
     private static let info = Data("devlogin secret v1".utf8)
 
     static func seal(_ value: String, policy: Data, recipient: P256.KeyAgreement.PublicKey) throws
@@ -190,7 +190,7 @@ enum SecretCrypto {
 }
 
 enum Secrets {
-    /// Kept on purpose after the rename to Keyling: the keychain service of every stored secret.
+    /// The keychain service of every stored secret; changing it orphans them.
     static let service = "dev-login-secret"
     /// Swapped for a file store in the DEBUG harness and a memory store in tests.
     static var store: RecordStore = DebugSeams.harness ? FileRecordStore() : KeychainRecordStore() {

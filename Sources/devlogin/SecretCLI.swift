@@ -60,7 +60,7 @@ enum SecretCLI {
 
     static var lazyUnlockPath: String { Support.path("lazy-unlock") }
 
-    // DEVLOGIN_NO_PROMPT is kept after the rename to Keyling: background jobs already set it.
+    // Background jobs already set DEVLOGIN_NO_PROMPT.
     private static var noPrompt: Bool {
         let env = ProcessInfo.processInfo.environment
         return env["KEYLING_NO_PROMPT"] == "1" || env["DEVLOGIN_NO_PROMPT"] == "1"
@@ -602,7 +602,7 @@ enum BrewReceipt {
 /// One line per use in ~/Library/Logs/DevLogin/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
-        // Kept on purpose after the rename to Keyling: the existing log folder.
+        // Where existing secrets.log files are.
         let folder = DebugSeams.harness ? Support.folder
             : Home.url.appendingPathComponent("Library/Logs/DevLogin")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

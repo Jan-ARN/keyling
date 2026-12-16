@@ -19,7 +19,6 @@ enum ReleaseSigners {
 /// What a release tag's signature says.
 enum TagSignature: Equatable {
     case valid
-    /// No signature at all.
     case unsigned
     /// Signed, but not by a key in ReleaseSigners, or the tag does not name the release GitHub listed.
     case wrongKey

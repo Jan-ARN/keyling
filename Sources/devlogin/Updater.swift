@@ -123,7 +123,6 @@ struct IncomingCommit: Equatable, Identifiable {
     var short: String { String(id.prefix(7)) }
 }
 
-/// Where a release gets built.
 enum BuildPlace: Equatable {
     /// The checkout is on main, clean, and already at the release.
     case checkout
@@ -133,7 +132,6 @@ enum BuildPlace: Equatable {
     case worktree
 }
 
-/// What git says about the checkout.
 struct CheckoutFacts: Equatable {
     var exists = true
     var branch: String?
@@ -179,7 +177,7 @@ enum UpdateCheck {
     /// One git read in the checkout: trimmed stdout, or nil when git failed.
     typealias Git = ([String]) -> String?
 
-    // Parsing GitHub's answer
+    // MARK: - Parsing GitHub's answer
 
     /// `git ls-remote <url> refs/heads/main refs/tags/v*`: annotated tags appear twice, the `^{}`
     /// line naming the commit.
@@ -213,7 +211,7 @@ enum UpdateCheck {
         return top.version > have ? top : nil
     }
 
-    // The checkout
+    // MARK: - The checkout
 
     static func facts(exists: Bool, git: Git) -> CheckoutFacts {
         guard exists, git(["rev-parse", "--git-dir"]) != nil else { return CheckoutFacts(exists: false) }
@@ -334,8 +332,9 @@ enum UpdateCheck {
         return o
     }
 
-    // Network: ssh to GitHub only, outside the checkout where it can be
+    // MARK: - Network
 
+    /// Git may reach GitHub over ssh only.
     static let protocols = ["-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always"]
 
     static func environment(home: String, agentSocket: String?) -> [String: String] {
