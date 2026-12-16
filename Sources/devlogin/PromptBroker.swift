@@ -9,7 +9,7 @@ final class PromptBroker {
         case go
         /// Someone else is asking, or the last prompt was too recent. Check again after this.
         case wait(until: Date)
-        case refuse(String)
+        case refuse(String, kind: ExitKind)
     }
 
     static let spacing: TimeInterval = 10
@@ -84,8 +84,9 @@ final class PromptBroker {
             let t = now()
             prunePending(t)
             if let until = cooldownUntil, until > t {
-                return .refuse("Touch ID was denied \(denials) times in a row; not asking again for "
-                    + "\(Int(until.timeIntervalSince(t).rounded(.up))) s")
+                let seconds = Int(until.timeIntervalSince(t).rounded(.up))
+                return .refuse("Touch ID was denied \(denials) times in a row; not asking again for \(seconds) s",
+                               kind: .retryLater(seconds: seconds))
             }
             if !pending.isEmpty { return .wait(until: t.addingTimeInterval(0.25)) }
             if let last = lastPromptEnd, t.timeIntervalSince(last) < Self.spacing {
@@ -130,10 +131,10 @@ final class PromptBroker {
                 }
             case .wait(let until):
                 sleep(min(max(until.timeIntervalSince(now()), 0.05), 0.25))
-            case .refuse(let message):
-                throw CLIError(message)
+            case .refuse(let message, let kind):
+                throw CLIError(message, kind: kind)
             }
         }
-        throw CLIError("timed out waiting for another Touch ID prompt")
+        throw CLIError("timed out waiting for another Touch ID prompt", kind: .retryLater(seconds: nil))
     }
 }

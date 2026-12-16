@@ -35,6 +35,8 @@ enum Agent {
         var waitSeconds: Double?
         /// For `session-open` of a TCP profile: the loopback port its listener has.
         var port: Int?
+        /// With `error`: who has to act, so the CLI's exit code does not depend on the wording.
+        var kind: ExitKind?
     }
 
     // MARK: Client
@@ -47,7 +49,7 @@ enum Agent {
     /// Opens the window after the CLI's own Touch ID, starting the agent when needed.
     static func remember(_ id: String, digest: String, value: String, note: String) throws {
         let response = try send(Request(op: "put", id: id, value: value, note: note, digest: digest), startIfNeeded: true)
-        if !response.ok { throw CLIError(response.error ?? "agent refused") }
+        if !response.ok { throw CLIError(response.error ?? "agent refused", kind: response.kind) }
     }
 
     @discardableResult
@@ -76,7 +78,7 @@ enum Agent {
     static func openSession(id: String, digest: String, capability: String, noPrompt: Bool) throws -> (open: Bool, port: Int?) {
         let response = try send(Request(op: "session-open", id: id, digest: digest, capability: capability, noPrompt: noPrompt),
                                 startIfNeeded: true)
-        guard response.ok else { throw CLIError(response.error ?? "the agent refused the session") }
+        guard response.ok else { throw CLIError(response.error ?? "the agent refused the session", kind: response.kind) }
         return (response.windowOpen ?? false, response.port)
     }
 
@@ -90,7 +92,9 @@ enum Agent {
         switch r.admission {
         case "go": return .go
         case "wait": return .wait(until: Date().addingTimeInterval(r.waitSeconds ?? 0.25))
-        default: return .refuse(r.error ?? "the agent refused to prompt")
+        case "refuse": return .refuse(r.error ?? "the agent refused to prompt", kind: r.kind ?? .needsUser)
+        // A failed request, not the broker's cooldown: only the user can look into it.
+        default: return .refuse(r.error ?? "the agent refused to prompt", kind: .needsUser)
         }
     }
 
@@ -100,10 +104,10 @@ enum Agent {
 
     /// `keyling notify`: the agent cleans, limits and delivers it; the answer says where it went.
     static func notify(_ message: String) throws -> String {
-        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CLIError("usage: keyling notify \"<message>\"") }
-        guard message.count <= AlertText.maxMessage else { throw CLIError("usage: keyling notify \"<message>\" (at most \(AlertText.maxMessage) characters)") }
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CLIError("usage: keyling notify \"<message>\"", kind: .usage) }
+        guard message.count <= AlertText.maxMessage else { throw CLIError("usage: keyling notify \"<message>\" (at most \(AlertText.maxMessage) characters)", kind: .usage) }
         let r = try send(Request(op: "notify", note: message), startIfNeeded: true, timeout: 60)
-        guard r.ok else { throw CLIError(r.error ?? "the agent did not take the message") }
+        guard r.ok else { throw CLIError(r.error ?? "the agent did not take the message", kind: r.kind) }
         return r.value ?? "ok"
     }
 
@@ -121,7 +125,7 @@ enum Agent {
     static func webFill(id: String, field: String, pid: Int32?) throws -> String {
         let timeout = Int(WebFill.helperWait + WebFill.keychainWait) + 30
         let r = try send(Request(op: "web-fill", id: id, field: field, pid: pid), startIfNeeded: true, timeout: timeout)
-        guard r.ok, let value = r.value else { throw CLIError(r.error ?? "the Keyling agent did not answer") }
+        guard r.ok, let value = r.value else { throw CLIError(r.error ?? "the Keyling agent did not answer", kind: r.kind) }
         return value
     }
 
@@ -131,13 +135,13 @@ enum Agent {
 
     static func checkTouchID() throws {
         let r = try send(Request(op: "check-touch-id"), startIfNeeded: true, timeout: 120)
-        if !r.ok { throw CLIError(r.error ?? "no prompt") }
+        if !r.ok { throw CLIError(r.error ?? "no prompt", kind: r.kind) }
     }
 
     #if DEBUG
     static func debugPrompt() throws {
         let r = try send(Request(op: "debug-prompt"), startIfNeeded: true, timeout: 90)
-        if !r.ok { throw CLIError(r.error ?? "no prompt") }
+        if !r.ok { throw CLIError(r.error ?? "no prompt", kind: r.kind) }
     }
     #endif
 
@@ -152,7 +156,7 @@ enum Agent {
         }
         guard fd >= 0 else { throw CLIError("the Keyling agent is not running") }
         defer { close(fd) }
-        guard PeerCheck.isKeyling(socket: fd) else { throw CLIError("the agent socket is not Keyling; refusing to use it") }
+        guard PeerCheck.isKeyling(socket: fd) else { throw CLIError("the agent socket is not Keyling; refusing to use it", kind: .refused) }
         try UnixSocket.writeLine(fd, JSONEncoder().encode(request))
         guard let line = UnixSocket.readLine(fd, timeout: timeout) else { throw CLIError("no answer from the Keyling agent") }
         return try JSONDecoder().decode(Response.self, from: line)
@@ -164,10 +168,18 @@ enum Agent {
     private static func launch() throws {
         let executable = ChildProcess.ownExecutable
         #if !DEBUG
-        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed Keyling.app") }
+        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed Keyling.app", kind: .needsUser) }
         #endif
         let env = ["PATH=/usr/bin:/bin", "HOME=\(Home.path)"] + DebugSeams.forwardedEnvironment
         let status = ChildProcess.spawnDetached([executable, command], env: env)
         guard status == 0 else { throw CLIError("could not start the Keyling agent: \(String(cString: strerror(status)))") }
+    }
+}
+
+extension Agent.Response {
+    /// The answer for a request that threw. Both ends are the same build, so the kind decided
+    /// here, where the error's type is known, is the one the CLI exits with.
+    init(failure error: Error) {
+        self.init(ok: false, error: "\(error)", kind: ExitKind.of(error))
     }
 }

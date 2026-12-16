@@ -88,7 +88,7 @@ enum AgentServer {
         do {
             response = try respond(to: request, peer: peer)
         } catch {
-            response = Agent.Response(ok: false, error: "\(error)")
+            response = Agent.Response(failure: error)
         }
         if let data = try? JSONEncoder().encode(response) { try? UnixSocket.writeLine(fd, data) }
         if request.op == "shutdown", response.ok { stop() }
@@ -99,7 +99,7 @@ enum AgentServer {
     private static func record(_ request: Agent.Request) throws -> (String, SecretRecord, SecretPolicy) {
         guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
         let record = try Secrets.load(id)
-        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again") }
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again", kind: .retryLater(seconds: nil)) }
         return (id, record, try record.decodedPolicy())
     }
 
@@ -109,7 +109,7 @@ enum AgentServer {
     private static func cachedDigest(_ request: Agent.Request) throws -> (String, String) {
         guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
         let record = try Secrets.cachedLoad(id)
-        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again") }
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again", kind: .retryLater(seconds: nil)) }
         return (id, digest)
     }
 
@@ -159,9 +159,10 @@ enum AgentServer {
             case .wait(let until):
                 response.admission = "wait"
                 response.waitSeconds = max(until.timeIntervalSinceNow, 0.05)
-            case .refuse(let message):
+            case .refuse(let message, let kind):
                 response.admission = "refuse"
                 response.error = message
+                response.kind = kind
             }
         case "prompt-end":
             if let id = request.id {
@@ -190,7 +191,7 @@ enum AgentServer {
             response.ids = request.id.map { windows.close(id: $0) } ?? windows.closeAll()
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only the user's pkill stops it.
-            if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown") }
+            if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown", kind: .retryLater(seconds: nil)) }
         case "web-fill":
             // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.
             let (id, field) = try webFillRequest(request)
