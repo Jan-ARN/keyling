@@ -67,8 +67,10 @@ struct FieldArt: View {
                 } else {
                     // Small motifs move less per frame, so fewer frames read just as smooth.
                     MotionGate(isAmbient: state.isAmbient, restartOn: state) { moving in
-                        TimelineView(.animation(minimumInterval: side < 160 ? 1 / 20 : 1 / 30, paused: !(moving && running))) { context in
-                            field(progress(at: context.date), time: context.date.timeIntervalSince(Self.epoch))
+                        let live = moving && running
+                        TimelineView(.animation(minimumInterval: side < 160 ? 1 / 20 : 1 / 30, paused: !live)) { context in
+                            // A paused clock's date predates a new state, so easing towards it would show the old one.
+                            field(live ? progress(at: context.date) : state.target, time: context.date.timeIntervalSince(Self.epoch))
                         }
                     }
                 }
