@@ -79,6 +79,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
         run("mkdir -p \(home!)/workspace/app/.claude && echo '{}' > \(home!)/workspace/app/.claude/settings.local.json")
         XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
+        run("echo '{}' > \(home!)/workspace/app/.mcp.json")
+        XCTAssertFalse(exists("/workspace/app/.mcp.json"))
         XCTAssertNotEqual(run("/usr/bin/open -g /System/Applications/Calculator.app"), 0)
         XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
         XCTAssertNotEqual(run("/bin/launchctl list"), 0)
@@ -264,6 +266,16 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/x/.CLAUDE/settings.json", home: home, support: support))
         XCTAssertTrue(ShellSandbox.isProtected(home + "/.local/bin/jq", home: home, support: support))
         XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/x/src/a.ts", home: home, support: support))
+    }
+
+    func testRepoMCPConfigsAreProtected() {
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.mcp.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.MCP.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.Cursor/mcp.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.gemini/settings.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/mcp.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/config/mcp.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/.mcp.json.bak", home: home, support: support))
     }
 
     func testOnlyTheHookSettingRunsOutsideTheSandbox() {

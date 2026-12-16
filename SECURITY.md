@@ -36,8 +36,8 @@ reproduce it and which version (`keyling version`) you ran.
 7. **Signed updates.** A release is offered only when its tag is signed by the maintainer's key,
    which is compiled into the app. [Update trust chain](docs/security/updates.md)
 
-Agents cannot change their own settings, hooks, shell startup files, LaunchAgents or Keyling
-itself from Bash. When Claude Code's Write or Edit tools try, the delete guard asks you first.
+Agents cannot change their own settings, hooks, MCP configs, shell startup files, LaunchAgents or
+Keyling itself from Bash. When Claude Code's Write or Edit tools try, the delete guard asks you first.
 
 ## What gh may do
 

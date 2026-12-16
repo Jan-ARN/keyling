@@ -25,7 +25,8 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
 
 The sandbox refuses writes to Claude Code settings and hooks, `~/.claude.json`, Keyling itself,
 shell startup files, `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks (also in submodules and
-`.husky/`), the bin folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings,
+`.husky/`), repo MCP configs (`.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`), the bin
+folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings,
 delete passes and update-build folder. It refuses `osascript`, `open`, Apple events, `launchctl`,
 `crontab`, `at`, `batch`, `shortcuts`, `automator`, `sudo`, `su`, `login`, `sfltool`, `screen`,
 `tmux` and ssh to this Mac.

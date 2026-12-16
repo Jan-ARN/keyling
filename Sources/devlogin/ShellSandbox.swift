@@ -161,7 +161,9 @@ enum ShellSandbox {
                                    ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
-    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
+    /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
+    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
+                                    #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
