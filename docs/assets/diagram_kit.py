@@ -1,4 +1,4 @@
-"""Shared style for gen-diagrams.py: Keyling's dark theme tokens (Sources/devlogin/Theme.swift),
+"""Shared style for gen-diagrams.py: Keyling's dark theme tokens (Sources/Keyling/UI/Theme.swift),
 cards, chips, glyphs and the line-field art, as SVG strings.
 
 GitHub shows these through <img>, so each file is one self-contained dark card that reads the

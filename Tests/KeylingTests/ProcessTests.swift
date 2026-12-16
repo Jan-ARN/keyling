@@ -113,8 +113,9 @@ final class HomeTests: XCTestCase {
     /// `CFFIXED_USER_HOME`, `HOME` and `TMPDIR` are set by the caller; trusted paths must not follow them.
     func testNoTrustedPathFollowsTheEnvironment() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Keyling")
-        let files = try FileManager.default.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") && $0 != "AppUI.swift" }
-        XCTAssertFalse(files.isEmpty)
+        let files = try FileManager.default.subpathsOfDirectory(atPath: sources.path)
+            .filter { $0.hasSuffix(".swift") && ($0 as NSString).lastPathComponent != "AppUI.swift" }
+        XCTAssertGreaterThan(files.count, 50, "the scan must reach the subfolders")
         for file in files {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             for banned in ["homeDirectoryForCurrentUser", "NSHomeDirectory(", "NSTemporaryDirectory(", "urls(for:"] {

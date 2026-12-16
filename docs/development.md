@@ -1,6 +1,7 @@
 # Development
 
-Keyling is one Swift package: the module `Keyling` in `Sources/Keyling`, its tests in
+Keyling is one Swift package: the module `Keyling` in `Sources/Keyling` (in folders by area:
+`Proxy`, `Watch`, `Sandbox`, `Secrets`, `Fill`, `Alerts`, `Updates`, `UI`), its tests in
 `Tests/KeylingTests`, and the product and binary `keyling`. Some stored names keep the old
 DevLogin name on purpose (see [Old names](#old-names)).
 New here? Start with [CONTRIBUTING.md](../CONTRIBUTING.md).

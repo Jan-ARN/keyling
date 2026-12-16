@@ -1,7 +1,7 @@
 """Writes the diagrams in docs/assets/diagrams/: python3 docs/assets/gen-diagrams.py
 
 Each part of Keyling gets a simple diagram and a detailed one, drawn in the app's own dark theme
-(diagram_kit.py). Facts come from Sources/devlogin; keep them in step when the code changes.
+(diagram_kit.py). Facts come from Sources/Keyling; keep them in step when the code changes.
 The script fails when a text would run past its box, so a wider fallback font still fits.
 """
 

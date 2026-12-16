@@ -149,7 +149,9 @@ final class ExitKindPathTests: XCTestCase {
     func testNoOwnMessageReliesOnClassify() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Keyling")
         let literal = try NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
-        for file in try FileManager.default.contentsOfDirectory(atPath: sources.path) where file.hasSuffix(".swift") {
+        let files = try FileManager.default.subpathsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
+        XCTAssertGreaterThan(files.count, 50, "the scan must reach the subfolders")
+        for file in files {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             var rest = text[...]
             while let start = rest.range(of: "CLIError(") {
