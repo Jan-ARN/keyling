@@ -13,7 +13,7 @@ built-in rules.
 
 ## How it plugs in
 
-An add-on is a folder of Swift files that you copy over `Sources/devlogin/` before building:
+An add-on is a folder of Swift files that you copy over `Sources/Keyling/` before building:
 
 - **`AddOns.swift`** replaces the public, empty one. It lists what the add-on brings:
   - `profiles`: proxy profiles (`ProxyProfile`), with their policy, how `keyling exec` sets the
@@ -32,7 +32,15 @@ An add-on is a folder of Swift files that you copy over `Sources/devlogin/` befo
   are only offered for tags signed by the key in `ReleaseSigning.swift`; a fork that signs its own
   tags replaces that key and `release-signers` too.
 
-Tests go in `Tests/devloginTests/` the same way.
+Keyling's own files sit in folders by area (`Proxy/`, `Watch/`, `Sandbox/`, `Secrets/`, `Fill/`,
+`Alerts/`, `Updates/`, `UI/`). `AddOns.swift`, `BuildIdentity.swift` and `ReleaseSigning.swift`
+stay at the top of `Sources/Keyling/`, so copying the add-on over it replaces them. Swift refuses
+two files of the same name in one module, so to replace any other Keyling file, copy it into its
+own folder, not to the top.
+
+Tests go in `Tests/KeylingTests/` the same way and start with `@testable import Keyling`. Before
+the module was renamed these were `Sources/devlogin/`, `Tests/devloginTests/` and
+`@testable import devlogin`; an add-on made for those moves its files and changes the import.
 
 ## Keeping it up to date
 
