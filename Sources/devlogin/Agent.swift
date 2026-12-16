@@ -6,7 +6,6 @@ import Foundation
 /// Keyling build (PeerCheck), so no other program can read the cache or pose as the agent.
 enum Agent {
     static let command = "__agent"
-    static var folder: URL { Support.folder }
     static var socketPath: String { Support.path("agent.sock") }
 
     struct Request: Codable {
@@ -61,8 +60,6 @@ enum Agent {
     static func lock(id: String) -> [String] {
         (try? send(Request(op: "lock", id: id), startIfNeeded: false))?.ids ?? []
     }
-
-    static func unlockedIDs() -> [String] { Array(unlockedWindows().keys).sorted() }
 
     /// Unlocked ids with the time each window closes when unused.
     static func unlockedWindows() -> [String: Date?] {

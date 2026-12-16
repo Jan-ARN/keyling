@@ -84,11 +84,6 @@ enum ShellSandbox {
         return payload
     }
 
-    /// Takes the pass out of the folder (one use) and returns it if it belongs to this exact command.
-    static func redeem(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> Pass? {
-        redeemExplained(shellString, now: now, folder: folder).pass
-    }
-
     /// The pass, or why there is none: an approved delete that still fails must say which check refused it.
     static func redeemExplained(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> (pass: Pass?, why: String?) {
         let re = try! NSRegularExpression(pattern: #"KEYLING_DELETE_PASS=([0-9a-f]{32});"#)

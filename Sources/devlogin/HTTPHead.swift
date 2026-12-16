@@ -318,18 +318,6 @@ struct HTTPReader<Source: ByteSource> {
     }
 }
 
-/// In-memory source for tests and for already-read bytes.
-struct BufferSource: ByteSource {
-    var bytes: [UInt8]
-    var step: Int = 7
-
-    mutating func read(max: Int) throws -> [UInt8] {
-        let n = min(max, step, bytes.count)
-        defer { bytes.removeFirst(n) }
-        return Array(bytes.prefix(n))
-    }
-}
-
 private extension Character {
     var isASCIIDigit: Bool { ("0"..."9").contains(self) }
     var isASCIIHexDigit: Bool { isASCIIDigit || ("a"..."f").contains(self) || ("A"..."F").contains(self) }

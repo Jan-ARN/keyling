@@ -159,12 +159,3 @@ struct FileRecordStore: RecordStore {
 
     func delete(_ id: String) throws { try? FileManager.default.removeItem(at: file(id)) }
 }
-
-final class MemoryRecordStore: RecordStore {
-    var records: [String: Data] = [:]
-    func ids() throws -> [String] { records.keys.sorted() }
-    func stamps() throws -> [String: RecordStamp] { records.mapValues(RecordStamp.content) }
-    func data(_ id: String) throws -> Data? { records[id] }
-    func save(_ data: Data, id: String) throws { records[id] = data }
-    func delete(_ id: String) throws { records[id] = nil }
-}
