@@ -22,9 +22,11 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   10 s) and the crontab (every 5 min).
 - **Dev-tool hooks.** Claude Code hooks, plugins and MCP servers, editor tasks and extensions,
   `~/.gitconfig`, command lines in `~/.ssh/config`, new `authorized_keys`, and the same files in
-  each repo in the code folders, plus each repo's `.git/config` keys that make git run a program
-  (fsmonitor, pager, editor, filters, hooksPath, `!` aliases). Remotes and branch tracking stay
-  quiet. Claude Code skills and commands, at home and in each repo: a new skill, and in a skill
+  each repo in the code folders, plus each repo's git config keys that make git run a program
+  (fsmonitor, pager, editor, filters, hooksPath, `!` aliases), as git itself reads them: with
+  includes and `config.worktree`. Remotes and branch tracking stay quiet. Each hook and MCP server
+  command is also pinned to the program it starts and, for an interpreter, its script: the path
+  found on a fixed PATH and the file's SHA-256. The same command running a changed file alerts. Claude Code skills and commands, at home and in each repo: a new skill, and in a skill
   what can run (`` !`cmd` `` lines, ` ```! ` blocks, `allowed-tools`, `hooks`, scripts it ships).
   Edits to a skill's text stay quiet. Known worm loader files and token-monitor LaunchAgents get a
   specific warning.

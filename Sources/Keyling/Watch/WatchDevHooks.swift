@@ -17,8 +17,9 @@ enum WatchDevHooks {
     static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill]
     /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
     /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands, v5 reads the
-    /// repos' git config through git (values unquoted, includes followed).
-    static let baselineVersion = 5
+    /// repos' git config through git (values unquoted, includes followed), v6 pins the programs
+    /// hooks and MCP servers start (`WatchProgramPins`).
+    static let baselineVersion = 6
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
@@ -128,6 +129,42 @@ enum WatchDevHooks {
         guard files.entry(checkout + "/.git") != .missing else { return [] }
         // Empty would read as "removed" now and alert as "added" on the next good run.
         return git(checkout) ?? files.read(checkout + "/.git/config").map(repoGitConfigLines) ?? []
+    }
+
+    /// The `pinned` lines for what a Claude Code settings or MCP file starts, each once.
+    static func pinnedLines(_ data: Data, path: String, checkout: String?, home: String, pins: WatchProgramPins) -> [String] {
+        var seen = Set<String>()
+        return launchCommands(data, path: path).flatMap { pins.lines($0.argv, folder: $0.folder ?? checkout, home: home) }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// The commands a file starts, with the folder they run in when the file says: Claude Code
+    /// starts a project's MCP servers in that project.
+    static func launchCommands(_ data: Data, path: String) -> [(argv: [String], folder: String?)] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        switch kind(of: path) {
+        case .mcp:
+            func servers(_ value: Any?, folder: String?) -> [(argv: [String], folder: String?)] {
+                ((value as? [String: Any]) ?? [:]).sorted { $0.key < $1.key }.compactMap { _, server in
+                    guard let s = server as? [String: Any], let command = s["command"] as? String else { return nil }
+                    return ([command] + ((s["args"] as? [Any])?.map { "\($0)" } ?? []), folder)
+                }
+            }
+            let projects = (json["projects"] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }
+            return servers(json["mcpServers"], folder: nil) + projects.flatMap { servers(($0.value as? [String: Any])?["mcpServers"], folder: $0.key) }
+        case .claudeSettings:
+            var strings = commands(in: json["hooks"] ?? [:])
+            if let command = (json["statusLine"] as? [String: Any])?["command"] as? String { strings.append(command) }
+            strings += claudeHelperKeys.compactMap { json[$0] as? String }
+            return strings.map { (WatchProgramPins.words($0), nil) }
+        default:
+            return []
+        }
+    }
+
+    /// A change that only re-pins programs: the commands are the same, a file they run is not.
+    static func onlyPinsChanged(_ c: WatchAutostartChange) -> Bool {
+        c.kind == .changed && !c.shows.isEmpty && c.shows.allSatisfy { $0.hasPrefix(WatchProgramPins.prefix) }
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]
@@ -344,7 +381,8 @@ enum WatchDevHooks {
     /// Path → the lines that matter, joined. A file with nothing that runs anything is left out,
     /// so adding its first hook reads as "added". `codeRoots` are the folders holding the repos.
     static func collect(files: WatchFileSource, home: String, codeRoots: [String],
-                        gitConfig: @escaping (String) -> [String]? = WatchGitConfig.lines(checkout:)) -> (current: [String: Data], scope: (String) -> Bool) {
+                        gitConfig: @escaping (String) -> [String]? = WatchGitConfig.lines(checkout:),
+                        pins: WatchProgramPins = .system) -> (current: [String: Data], scope: (String) -> Bool) {
         // Each path with the repo file a worktree's copy is compared against.
         var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)
                                                         + skillPaths(home, files: files)).map { ($0, nil) }
@@ -361,6 +399,7 @@ enum WatchDevHooks {
                 }
             }
         }
+        let homeFiles = Set(homePaths(home: home))
         var current: [String: Data] = [:]
         var linesOf: [String: [String]] = [:]
         let lines = { (path: String) -> [String] in
@@ -368,7 +407,10 @@ enum WatchDevHooks {
             // A skill folder is often a link to a checkout, so it is not told apart by its entry.
             let found = path.contains("/.claude/skills/") ? skillLines(folder: path, files: files)
                 : kind(of: path) == .repoGitConfig ? repoGitConfigLines(checkout: String(path.dropLast("/.git/config".count)), files: files, git: gitConfig)
-                : files.read(path).map { extract($0, path: path) } ?? []
+                : files.read(path).map { data in
+                    let checkout = homeFiles.contains(path) ? nil : repoFiles.first { path.hasSuffix("/" + $0) }.map { String(path.dropLast($0.count + 1)) }
+                    return extract(data, path: path) + pinnedLines(data, path: path, checkout: checkout, home: home, pins: pins)
+                } ?? []
             linesOf[path] = found
             return found
         }
@@ -408,6 +450,10 @@ enum WatchDevHooks {
             case .brewTaps: return (.info, "No more Homebrew taps", "All non-official taps were removed.")
             default: return (.info, "\(where_) no longer starts anything", "Hooks, servers or tasks there were removed.")
             }
+        }
+        if onlyPinsChanged(c) {
+            return (.alert, "A program a hook or MCP server runs changed",
+                    "In \(where_): \(added). The command is the same, the file it starts is not. An update does this (brew upgrade, npm install -g), and so does someone replacing it. If you didn't update it, look at that file before the next Claude Code session.")
         }
         if isOnlyUpdate(c) {
             return (.info, "Editor extension updated", "In \(where_): \(added). Updates of extensions you have are not announced.")

@@ -520,6 +520,8 @@ final class Watcher {
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
             if quietKinds.contains(kind) { continue }
+            // A baseline from before v6 has no pins: learn them without an alert.
+            if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
             if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill { continue }
