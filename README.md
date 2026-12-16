@@ -68,6 +68,7 @@ keyling doctor                                         # lists the missing setup
 ```
 
 Then connect it to Claude Code and gh: [Set up](docs/setup.md). Later updates come from the app.
+To remove it, run `keyling uninstall` in Terminal; it keeps your stored secrets and settings unless you add `--purge`.
 
 ## More
 
