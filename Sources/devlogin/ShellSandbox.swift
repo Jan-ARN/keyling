@@ -241,7 +241,11 @@ enum ShellSandbox {
         }
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
         if !writes.isEmpty {
-            lines.append("(allow file-write* " + writes.map { "(literal \(q($0)))" }.joined(separator: " ") + ")")
+            let literals = writes.map { "(literal \(q($0)))" }.joined(separator: " ")
+            // A rule for one operation beats a file-write* rule whatever their order, so the unlink
+            // git does before writing the new version needs its own allow over the denies above.
+            lines.append("(allow file-write* " + literals + ")")
+            lines.append("(allow file-write-unlink " + literals + ")")
         }
         // Renaming the folder away, editing a copy and renaming it back would forge its files.
         lines.append("(deny file-write-unlink (literal \(q(support))))")

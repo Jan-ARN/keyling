@@ -271,10 +271,16 @@ final class ShellSandboxTests: XCTestCase {
 
         XCTAssertEqual(run("cd app && " + merge, writes: [top + "/.mcp.json"], git: allowance), 0)
         XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
-        run("mkdir -p app/.gemini && echo '{}' > app/.gemini/settings.json && echo '{}' > app/.claude/settings.local.json",
+        run("mkdir -p app/.gemini app/.claude; echo '{}' > app/.gemini/settings.json; echo '{}' > app/.claude/settings.local.json",
             writes: [top + "/.mcp.json"], git: allowance)
+        XCTAssertTrue(exists("/workspace/app/.claude"))
         XCTAssertFalse(exists("/workspace/app/.gemini/settings.json"))
         XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
+
+        git("reset", "-q", "--hard", "HEAD~1")
+        let kept = ShellSandbox.GitAllowance(repo: allowance.repo, keep: allowance.keep + [top + "/.mcp.json"])
+        XCTAssertEqual(run("cd app && " + merge, writes: [top + "/.mcp.json"], git: kept), 0, "the approval beats the keep list")
+        XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
     }
 
     /// keyling-shell sees the approved command with the pass marker in front; that is still plain git.
