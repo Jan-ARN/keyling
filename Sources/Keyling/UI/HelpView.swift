@@ -54,7 +54,7 @@ struct HelpView: View {
                 RowDivider()
                 HelpTerm("Web and iOS fill", "Need the Accessibility permission for Keyling (System Settings › Privacy & Security › Accessibility).")
                 RowDivider()
-                HelpTerm("iOS typing", "US keyboard layout, ASCII only. The simulator must pass the Mac keyboard on (Simulator: I/O › Keyboard › Connect Hardware Keyboard).")
+                HelpTerm("iOS typing", "US keyboard layout, ASCII only. The simulator must pass the Mac keyboard on (Simulator: I/O › Keyboard › Connect Hardware Keyboard; DeviceHub has no such setting).")
             }
             FormSection("Watch", symbol: "checkmark.shield") {
                 RowText("""

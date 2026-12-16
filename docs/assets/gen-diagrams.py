@@ -566,8 +566,8 @@ def watch_detail():
 def logins_simple():
     h = 680
     cv = Canvas("logins-simple", h, "Test logins. The agent runs keyling fill with a login's name and a target. Keyling "
-                "reads the stored test password from your keychain and puts it into the iOS Simulator, types it with adb "
-                "on Android, or types it into Firefox. The agent only gets back ok, never the password.",
+                "reads the stored test password from your keychain and types it into the iOS Simulator window, types it "
+                "with adb on Android, or types it into Firefox. The agent only gets back ok, never the password.",
                 [(600, 380, 300, 0.4)])
     cv.add(field(person_distance, 600, 372, 0.62, (440, 170, 760, 620), 420, opacity=0.6))
     cv.add(outline(PERSON_PATH, 600, 372, 0.62, ACCENT2, 0.7))
@@ -592,7 +592,7 @@ def logins_simple():
     centered_chip(cv, 600, 536, "login keychain", ACCENT_TEXT, glyph_name="lock")
 
     rx, rw = 800, 360
-    targets = [("phone", "iOS Simulator", "on its pasteboard; a password", "is cleared after 120 s"),
+    targets = [("phone", "iOS Simulator", "typed by Keyling.app into that", "device's simulator window"),
                ("android", "Android", "typed with adb into one", "ready device"),
                ("globe", "Firefox", "typed into the page, only on", "the login's own servers")]
     for i, (icon, title, a, b) in enumerate(targets):
@@ -611,8 +611,8 @@ def logins_simple():
 def logins_detail():
     h = 1050
     cv = Canvas("logins-detail", h, "Test logins in detail. Each login is one item in your login keychain; listing reads only "
-                "its metadata. A fill checks the login is allowed for agents and for that platform. iOS: xcrun simctl "
-                "pbcopy, cleared after 120 seconds. Android: adb signed by Google, one ready device, not on the lock "
+                "its metadata. A fill checks the login is allowed for agents and for that platform. iOS: typed by "
+                "Keyling.app into the simulator window of that device, US keys, ASCII only. Android: adb signed by Google, one ready device, not on the lock "
                 "screen. Firefox: a Mozilla-signed Firefox started by WebDriver, only on the login's servers, typed by "
                 "Keyling.app. What code running as you can still read.", [(600, 120, 520, 0.2)])
     cv.header("TEST LOGINS · IN DETAIL", "Where a fill goes, and what each step checks")
@@ -636,12 +636,12 @@ def logins_detail():
         cv.bullet(634, 256 + i * 30, s, 15, cw - 48, TEXT)
 
     cols = [
-        ("phone", "iOS Simulator", "/usr/bin/xcrun simctl pbcopy", [
-            "Fixed tool path, PATH=/usr/bin:/bin, so nothing can swap the tool",
-            "The value goes on stdin, never into argv",
-            "Only a simulator UDID or booted",
-            "A password is cleared after 120 s, here and on the Mac pasteboard, if it still holds it",
-            "An email gets no timer; keyling clear wipes now"]),
+        ("phone", "iOS Simulator", "Keyling.app types it", [
+            "Only Simulator or DeviceHub, signed by Apple",
+            "Keyling.app reads the keychain and types; Accessibility is Keyling's",
+            "One booted device, or the UDID given; its window is found by name",
+            "Keys go to the simulator app only; they stop if another window comes forward",
+            "No pasteboard, unless you fill from your own terminal"]),
         ("android", "Android", "adb shell, value on stdin", [
             "adb from the Android SDK or /opt/homebrew, never from PATH",
             "Signed by Google (team EQHXZ8M8AV), checked on every run",

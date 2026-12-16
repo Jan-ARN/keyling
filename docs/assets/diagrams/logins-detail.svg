@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1050" viewBox="0 0 1200 1050" role="img" aria-label="Test logins in detail. Each login is one item in your login keychain; listing reads only its metadata. A fill checks the login is allowed for agents and for that platform. iOS: xcrun simctl pbcopy, cleared after 120 seconds. Android: adb signed by Google, one ready device, not on the lock screen. Firefox: a Mozilla-signed Firefox started by WebDriver, only on the login's servers, typed by Keyling.app. What code running as you can still read.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1050" viewBox="0 0 1200 1050" role="img" aria-label="Test logins in detail. Each login is one item in your login keychain; listing reads only its metadata. A fill checks the login is allowed for agents and for that platform. iOS: typed by Keyling.app into the simulator window of that device, US keys, ASCII only. Android: adb signed by Google, one ready device, not on the lock screen. Firefox: a Mozilla-signed Firefox started by WebDriver, only on the login's servers, typed by Keyling.app. What code running as you can still read.">
 <style>.S{font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif}.M{font-family:ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace}</style>
 <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2026"/><stop offset="1" stop-color="#07080a"/></linearGradient><linearGradient id="hole" gradientUnits="userSpaceOnUse" x1="-62" y1="-100" x2="-18.6" y2="142"><stop offset="0" stop-color="#c5dcff"/><stop offset="0.45" stop-color="#3d8bff"/><stop offset="1" stop-color="#5fb0ff"/></linearGradient><linearGradient id="btn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d8bff"/><stop offset="1" stop-color="#2f6fe0"/></linearGradient><radialGradient id="g0" gradientUnits="userSpaceOnUse" cx="600" cy="120" r="520"><stop offset="0" stop-color="#3d8bff" stop-opacity="0.2"/><stop offset="0.55" stop-color="#3d8bff" stop-opacity="0.050"/><stop offset="1" stop-color="#3d8bff" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1200" height="1050" rx="24"/></clipPath></defs>
 <g clip-path="url(#card)"><rect width="1200" height="1050" fill="url(#bg)"/><rect width="1200" height="1050" fill="url(#g0)"/>
@@ -29,21 +29,22 @@
 <rect x="60" y="442" width="44" height="44" rx="12.3" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(68.8 450.8) scale(1.100)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6"/><path d="M10.8 18h2.4"/></g>
 <text x="118" y="466" class="S" font-size="19" font-weight="700" fill="#eceef1">iOS Simulator</text>
 <rect x="60" y="500" width="320" height="34" rx="10" fill="#0e1013" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
-<text x="72" y="523" class="M" font-size="15" font-weight="500" fill="#6eaaff">/usr/bin/xcrun simctl pbcopy</text>
+<text x="72" y="523" class="M" font-size="15" font-weight="500" fill="#6eaaff">Keyling.app types it</text>
 <g transform="translate(58 560) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
-<text x="86" y="574" class="S" font-size="15" font-weight="400" fill="#eceef1">Fixed tool path, PATH=/usr/bin:/bin, so</text>
-<text x="86" y="595" class="S" font-size="15" font-weight="400" fill="#eceef1">nothing can swap the tool</text>
+<text x="86" y="574" class="S" font-size="15" font-weight="400" fill="#eceef1">Only Simulator or DeviceHub, signed by</text>
+<text x="86" y="595" class="S" font-size="15" font-weight="400" fill="#eceef1">Apple</text>
 <g transform="translate(58 620) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
-<text x="86" y="634" class="S" font-size="15" font-weight="400" fill="#eceef1">The value goes on stdin, never into argv</text>
-<g transform="translate(58 659) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
-<text x="86" y="673" class="S" font-size="15" font-weight="400" fill="#eceef1">Only a simulator UDID or booted</text>
-<g transform="translate(58 698) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
-<text x="86" y="712" class="S" font-size="15" font-weight="400" fill="#eceef1">A password is cleared after 120 s,</text>
-<text x="86" y="733" class="S" font-size="15" font-weight="400" fill="#eceef1">here and on the Mac pasteboard, if it</text>
-<text x="86" y="754" class="S" font-size="15" font-weight="400" fill="#eceef1">still holds it</text>
-<g transform="translate(58 779) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
-<text x="86" y="793" class="S" font-size="15" font-weight="400" fill="#eceef1">An email gets no timer; keyling clear</text>
-<text x="86" y="814" class="S" font-size="15" font-weight="400" fill="#eceef1">wipes now</text>
+<text x="86" y="634" class="S" font-size="15" font-weight="400" fill="#eceef1">Keyling.app reads the keychain and</text>
+<text x="86" y="655" class="S" font-size="15" font-weight="400" fill="#eceef1">types; Accessibility is Keyling's</text>
+<g transform="translate(58 680) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="694" class="S" font-size="15" font-weight="400" fill="#eceef1">One booted device, or the UDID given;</text>
+<text x="86" y="715" class="S" font-size="15" font-weight="400" fill="#eceef1">its window is found by name</text>
+<g transform="translate(58 740) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="754" class="S" font-size="15" font-weight="400" fill="#eceef1">Keys go to the simulator app only; they</text>
+<text x="86" y="775" class="S" font-size="15" font-weight="400" fill="#eceef1">stop if another window comes forward</text>
+<g transform="translate(58 800) scale(0.750)" fill="none" stroke="#4ade80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.6 3.6 7.6-8.2"/></g>
+<text x="86" y="814" class="S" font-size="15" font-weight="400" fill="#eceef1">No pasteboard, unless you fill from</text>
+<text x="86" y="835" class="S" font-size="15" font-weight="400" fill="#eceef1">your own terminal</text>
 <rect x="420" y="420" width="360" height="456" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
 <rect x="440" y="442" width="44" height="44" rx="12.3" fill="#3d8bff" fill-opacity="0.15"/><g transform="translate(448.8 450.8) scale(1.100)" fill="none" stroke="#3d8bff" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17.5a7.5 7.5 0 0 1 15 0Z"/><path d="M8 10.5 6.3 7.8M16 10.5l1.7-2.7"/><circle cx="9.3" cy="14.3" r=".6"/><circle cx="14.7" cy="14.3" r=".6"/></g>
 <text x="498" y="466" class="S" font-size="19" font-weight="700" fill="#eceef1">Android</text>

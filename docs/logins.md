@@ -4,7 +4,7 @@ Let an agent log in to the app you are testing without it ever seeing the passwo
 test account (email, password, dev or prod, optional role and servers) kept in your keychain.
 
 <p align="center">
-  <img src="assets/diagrams/logins-simple.svg" alt="The agent runs keyling fill with the name of a test login. Keyling reads the password from the login keychain and puts it into the app under test: on the iOS Simulator pasteboard, into an Android device through adb, or into a Firefox started by WebDriver. The agent gets back only ok." width="100%">
+  <img src="assets/diagrams/logins-simple.svg" alt="The agent runs keyling fill with the name of a test login. Keyling reads the password from the login keychain and puts it into the app under test: typed into the iOS Simulator window, into an Android device through adb, or into a Firefox started by WebDriver. The agent gets back only ok." width="100%">
 </p>
 
 ```sh
@@ -23,7 +23,7 @@ agents.
 ## Where it types
 
 <p align="center">
-  <img src="assets/diagrams/logins-detail.svg" alt="How keyling fill works. It first refuses a login that is not enabled for agents: prod logins and --no-agent logins are off by default. iOS: the value goes on the simulator pasteboard, and a password is cleared after 120 s. Android: Keyling picks exactly one ready device, checks that adb is signed by Google and that an app has focus, and types the value through adb's stdin. Firefox: the Keyling app itself reads the keychain, checks that Firefox was started by WebDriver, that the page is on one of the login's servers and that the focused field is the right kind, then types the value as keystrokes. Every fill writes one line to the activity log, never the value." width="100%">
+  <img src="assets/diagrams/logins-detail.svg" alt="How keyling fill works. It first refuses a login that is not enabled for agents: prod logins and --no-agent logins are off by default. iOS: the Keyling app reads the keychain and types the value as keystrokes into the simulator window of that device; nothing goes on a pasteboard. Android: Keyling picks exactly one ready device, checks that adb is signed by Google and that an app has focus, and types the value through adb's stdin. Firefox: the Keyling app itself reads the keychain, checks that Firefox was started by WebDriver, that the page is on one of the login's servers and that the focused field is the right kind, then types the value as keystrokes. Every fill writes one line to the activity log, never the value." width="100%">
 </p>
 
 - **iOS Simulator, for an agent:** the Keyling app reads the keychain and types the value as
@@ -32,8 +32,10 @@ agents.
   stops when another window comes to the front, and sends keys only to the simulator app. Nothing
   goes on a pasteboard. Limits: the keys are those of a US keyboard, so only ASCII is typed and the
   device's hardware keyboard layout must be US; the simulator must pass the Mac keyboard on
-  (Simulator: I/O > Keyboard > Connect Hardware Keyboard; Keyling refuses when it can see that this
-  is off); and Keyling can't read the field, so the agent checks with a screenshot. Needs the
+  (Simulator: I/O > Keyboard > Connect Hardware Keyboard, and Keyling refuses when Simulator has it
+  off; DeviceHub has no such setting); Keyling can't read the field, so the agent checks with a
+  screenshot; and nothing checks that the focused field is a password field, so a password typed
+  into a plain text field shows in the next screenshot (Android has the same gap). Needs the
   Accessibility permission. With several booted devices, pass `--device <udid>`.
 - **iOS Simulator, from your terminal:** the value goes on the simulator pasteboard; tap Paste,
   then `keyling clear`. A password is cleared after 120 s anyway.
