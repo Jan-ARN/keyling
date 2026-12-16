@@ -12,7 +12,7 @@ final class KeyScanTests: XCTestCase {
         """
         let hit = try XCTUnwrap(KeyScan.parse(Data(line.utf8)))
         XCTAssertEqual(hit.finding, KeyScan.Finding(detector: "PostHog", file: "/Users/me/.claude/history.jsonl", line: 42,
-                                                    fingerprint: String(FillTools.sha256(fakePostHog).prefix(8))))
+                                                    fingerprint: String(Hex.sha256(fakePostHog).prefix(8))))
         // What is saved and shown never holds the key.
         let saved = String(decoding: try JSONEncoder().encode(KeyScan.report([hit])), as: UTF8.self)
         XCTAssertFalse(saved.contains(fakePostHog))

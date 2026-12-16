@@ -51,7 +51,7 @@ enum CodeHash {
         guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let unique = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
         else { return nil }
-        return unique.map { String(format: "%02x", $0) }.joined()
+        return Hex.string(unique)
     }
 
     /// Every architecture slice of a file, joined by commas: which slice the kernel runs

@@ -78,7 +78,7 @@ struct SecretRecord: Codable, Equatable {
             withUnsafeBytes(of: UInt32(part.count).bigEndian) { hasher.update(bufferPointer: $0) }
             hasher.update(data: part)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return Hex.string(hasher.finalize())
     }
 
     /// Expiry and renew link: from the sealed policy, or from the unsealed v1 fields.
@@ -271,11 +271,6 @@ enum Secrets {
         return resolved
     }
 
-    static func sha256(ofFile path: String) throws -> String {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
     // MARK: Storage
 
     static func ids() throws -> [String] { try store.ids() }
@@ -422,7 +417,7 @@ enum SecretOps {
     static func pin(_ policy: inout SecretPolicy, program: String) throws {
         policy.requestedPath = program
         policy.binary = try Secrets.resolvedPath(program)
-        policy.binarySHA256 = try Secrets.sha256(ofFile: policy.binary)
+        policy.binarySHA256 = try Hex.sha256(ofFile: URL(fileURLWithPath: policy.binary))
         if policy.isProxy {
             guard let cdhash = CodeHash.ofFile(policy.binary) else { throw CLIError("\(policy.binary) has no valid code signature") }
             policy.cdhash = cdhash

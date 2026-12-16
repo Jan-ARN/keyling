@@ -356,7 +356,7 @@ enum SecretCLI {
         #endif
         guard (try? Secrets.resolvedPath(policy.requestedPath)) == policy.binary else { return false }
         if policy.isProxy { return CodeHash.ofFile(policy.binary) == policy.cdhash }
-        return (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256
+        return (try? Hex.sha256(ofFile: URL(fileURLWithPath: policy.binary))) == policy.binarySHA256
     }
 
     /// After a gh upgrade: background callers fail quietly; interactive ones get one combined
@@ -554,9 +554,8 @@ enum SecretCLI {
 /// exact process the agent bound it to.
 enum Capability {
     static func make() -> String {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { fatalError("no randomness") }
-        return "dlcap_" + bytes.map { String(format: "%02x", $0) }.joined()
+        guard let token = Hex.random(byteCount: 32) else { fatalError("no randomness") }
+        return "dlcap_" + token
     }
 }
 

@@ -133,7 +133,7 @@ enum KeyScan {
         else { return nil }
         let line = (fs["line"] as? Int) ?? (fs["line"] as? NSNumber)?.intValue ?? 0
         let bytes = Data(raw.utf8)
-        return Located(finding: Finding(detector: detector, file: file, line: line, fingerprint: String(FillTools.sha256(raw).prefix(8))),
+        return Located(finding: Finding(detector: detector, file: file, line: line, fingerprint: String(Hex.sha256(raw).prefix(8))),
                        raw: bytes)
     }
 

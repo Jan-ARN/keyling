@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
@@ -442,11 +441,9 @@ private func add(_ args: LoginArgs) throws {
 private let pasteboardStateURL = Home.caches
     .appendingPathComponent("devlogin/pasteboard-sha256")
 
-private func sha256(_ s: String) -> String { FillTools.sha256(s) }
-
 private func rememberPasteboard(_ value: String) throws {
     try FileManager.default.createDirectory(at: pasteboardStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try sha256(value).write(to: pasteboardStateURL, atomically: true, encoding: .utf8)
+    try Hex.sha256(value).write(to: pasteboardStateURL, atomically: true, encoding: .utf8)
 }
 
 /// Right away, after a failed fill: the simulator's pasteboard, and the Mac's if it holds the value.
@@ -460,7 +457,7 @@ private func clear(device: String?) throws {
     if let device, !FillTools.isSimulator(device) { throw CLIError("--device must be a simulator UDID or booted") }
     try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: "", secret: nil)
     if let hash = try? String(contentsOf: pasteboardStateURL, encoding: .utf8),
-       let current = NSPasteboard.general.string(forType: .string), sha256(current) == hash {
+       let current = NSPasteboard.general.string(forType: .string), Hex.sha256(current) == hash {
         NSPasteboard.general.clearContents()
     }
     try? FileManager.default.removeItem(at: pasteboardStateURL)

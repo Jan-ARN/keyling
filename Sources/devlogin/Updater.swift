@@ -604,7 +604,7 @@ enum PrebuiltFetch {
         }
         if let refusal = get(Prebuilt.assetURL(assets.zip), octet, zip, Prebuilt.maxZipBytes, progress) { return .failure(refusal) }
         verifying()
-        guard (try? zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) == assets.zip.size, let sha = try? Prebuilt.sha256(ofFile: zip) else {
+        guard (try? zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) == assets.zip.size, let sha = try? Hex.sha256(ofFile: zip) else {
             return .failure(PrebuiltRefusal(reason: "The download is incomplete."))
         }
         let text = { (url: URL) in (try? String(contentsOf: url, encoding: .utf8)) ?? "" }

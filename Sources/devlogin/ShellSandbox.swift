@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// `keyling-shell`: Claude Code's `CLAUDE_CODE_SHELL_PREFIX`. Claude Code hands it the shell string
@@ -36,9 +35,7 @@ enum ShellSandbox {
                       folder: URL = passFolder) throws -> String {
         try Support.ensureFolder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var bytes = [UInt8](repeating: 0, count: 16)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw CLIError("no randomness") }
-        let token = bytes.map { String(format: "%02x", $0) }.joined()
+        guard let token = Hex.random(byteCount: 16) else { throw CLIError("no randomness") }
         let pass = Pass(command: command, paths: paths, writes: writes, expires: now.addingTimeInterval(passLifetime))
         let data = try JSONEncoder().encode(pass)
         let path = folder.appendingPathComponent(token).path
