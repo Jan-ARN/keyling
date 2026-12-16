@@ -24,7 +24,9 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   `~/.gitconfig`, command lines in `~/.ssh/config`, new `authorized_keys`, and the same files in
   each repo in the code folders, plus each repo's `.git/config` keys that make git run a program
   (fsmonitor, pager, editor, filters, hooksPath, `!` aliases). Remotes and branch tracking stay
-  quiet. Known worm loader files and token-monitor LaunchAgents get a
+  quiet. Claude Code skills and commands, at home and in each repo: a new skill, and in a skill
+  what can run (`` !`cmd` `` lines, ` ```! ` blocks, `allowed-tools`, `hooks`, scripts it ships).
+  Edits to a skill's text stay quiet. Known worm loader files and token-monitor LaunchAgents get a
   specific warning.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
