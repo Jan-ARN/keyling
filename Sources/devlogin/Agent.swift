@@ -71,13 +71,9 @@ enum Agent {
         return windows
     }
 
-    /// Registers this process for a proxy session. Returns whether the window is open now.
-    static func openSession(id: String, digest: String, capability: String, noPrompt: Bool) throws -> Bool {
-        try openSessionWithPort(id: id, digest: digest, capability: capability, noPrompt: noPrompt).open
-    }
-
-    /// Same, with the loopback port of a TCP profile's listener.
-    static func openSessionWithPort(id: String, digest: String, capability: String, noPrompt: Bool) throws -> (open: Bool, port: Int?) {
+    /// Registers this process for a proxy session. Returns whether the window is open now, and the
+    /// loopback port of a TCP profile's listener.
+    static func openSession(id: String, digest: String, capability: String, noPrompt: Bool) throws -> (open: Bool, port: Int?) {
         let response = try send(Request(op: "session-open", id: id, digest: digest, capability: capability, noPrompt: noPrompt),
                                 startIfNeeded: true)
         guard response.ok else { throw CLIError(response.error ?? "the agent refused the session") }

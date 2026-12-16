@@ -425,19 +425,12 @@ enum SecretOps {
     }
 
     /// Validates, pins the program and seals the value. Replacing an existing id needs Touch ID,
-    /// so nobody can quietly swap in their own token.
-    @discardableResult
-    static func add(id: String, program: String, envVar: String, windowMinutes: Int, expires: Date?,
-                    renewURL: String?, value: String, presence: Presence = .touchID) throws -> SecretPolicy {
-        try add(id: id, program: program, envVar: envVar, windowMinutes: windowMinutes, expires: expires,
-                renewURL: renewURL, value: value, options: nil, presence: presence)
-    }
-
-    /// `options` names a proxy profile (posthog, discord, or one an add-on brings) and what it needs;
-    /// nil keeps the old behaviour: gh goes through its proxy, anything else gets the value in `envVar`.
+    /// so nobody can quietly swap in their own token. `options` names a proxy profile (posthog,
+    /// discord, or one an add-on brings) and what it needs; nil keeps the old behaviour: gh goes
+    /// through its proxy, anything else gets the value in `envVar`.
     @discardableResult
     static func add(id: String, program: String, envVar: String?, windowMinutes: Int, expires: Date?,
-                    renewURL: String?, value: String, options: ProfileOptions?, presence: Presence = .touchID) throws -> SecretPolicy {
+                    renewURL: String?, value: String, options: ProfileOptions? = nil, presence: Presence = .touchID) throws -> SecretPolicy {
         guard !id.isEmpty, id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
         let profile: ProxyProfile? = try options.map {
             guard let p = ProxyProfile.named($0.profile), p.name != ProxyProfile.github.name else {

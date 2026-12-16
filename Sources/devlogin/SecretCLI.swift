@@ -255,7 +255,7 @@ enum SecretCLI {
         var grants: [ExecEnv.Grant] = []
         for item in items {
             let capability = Capability.make()
-            let (open, port) = try Agent.openSessionWithPort(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
+            let (open, port) = try Agent.openSession(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
             // In the background a locked secret doesn't stop the program: its requests get a
             // fast "403 locked" while the program's other secrets (tier C) keep working.
             if !open, !noPrompt {
@@ -291,7 +291,7 @@ enum SecretCLI {
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
 
         let capability = Capability.make()
-        let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt)
+        let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt).open
         if !open {
             if noPrompt { throw lockedInBackground(id) }
             if !lazyUnlock {
