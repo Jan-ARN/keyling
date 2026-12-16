@@ -29,6 +29,20 @@ enum GitSafetyChanges {
         }
     }
 
+    /// Whether `git pull` would rebase. Any rebase setting counts, even one a more specific
+    /// `false` overrides: wrongly guessing a merge would leave the rebase without a pass.
+    static func pullRebases(_ rest: [String], repo: String, home: String) -> Bool {
+        if let flag = rest.last(where: { $0 == "-r" || $0.hasPrefix("--rebase") || $0 == "--no-rebase" }) {
+            return flag != "--no-rebase" && flag != "--rebase=false"
+        }
+        let branch = SafeGit.output(SafeGit.tool, repo, ["symbolic-ref", "--short", "-q", "HEAD"])
+        let keys = ["pull.rebase"] + (branch.map { ["branch.\($0).rebase"] } ?? [])
+        // SafeGit runs with an empty HOME, so the user's own config files are named here.
+        let sources: [[String]] = [[]] + [home + "/.gitconfig", home + "/.config/git/config"].map { ["--file", $0, "--includes"] }
+        let values = sources.flatMap { source in keys.compactMap { SafeGit.output(SafeGit.tool, repo, ["config"] + source + ["--get", $0]) } }
+        return values.contains { !["false", "no", "off", "0"].contains($0.lowercased()) }
+    }
+
     static func predict(_ command: String, cwd: String, home: String, support: String) -> (repo: String, changes: [Change])? {
         guard let repo = ShellSandbox.plainGit(command, cwd: cwd)?.repo, let segments = ShellSandbox.gitSegments(command) else { return nil }
         var moves: [String: (from: String, to: String)] = [:]
@@ -36,16 +50,21 @@ enum GitSafetyChanges {
             var words = segment.words
             if words.count >= 4, words[1] == "-C" { words.removeSubrange(1...2) }
             guard words.count >= 2 else { continue }
-            for target in targets(words[1], Array(words.dropFirst(2))) {
+            let sub = words[1], rest = Array(words.dropFirst(2))
+            // A rebase checks the target out first, so it rewrites every file that differs from HEAD;
+            // a merge touches only what the incoming side changed.
+            let takesIncomingOnly = sub == "merge" || sub == "pull" && !pullRebases(rest, repo: repo, home: home)
+            for target in targets(sub, rest) {
                 // Targets never start with "-"; after this only the commit id goes to git.
                 guard let commit = SafeGit.output(SafeGit.tool, repo, ["rev-parse", "--verify", "--quiet", target + "^{commit}"])
                 else { continue }
-                let from = words[1] == "cherry-pick" ? commit + "^" : "HEAD"
+                let onDisk = sub == "cherry-pick" ? commit + "^" : "HEAD"
+                let from = takesIncomingOnly ? SafeGit.output(SafeGit.tool, repo, ["merge-base", "HEAD", commit]) ?? onDisk : onDisk
                 guard let diff = SafeGit.run(SafeGit.tool, repo, ["diff", "--name-only", "--no-renames", "-z", from, commit]),
                       diff.status == 0 else { continue }
                 for file in diff.output.split(separator: "\0").map(String.init)
                 where moves[file] == nil && ShellSandbox.isProtected(repo + "/" + file, home: home, support: support) {
-                    moves[file] = (from, commit)
+                    moves[file] = (onDisk, commit)
                 }
             }
         }
@@ -79,6 +98,7 @@ enum GitSafetyChanges {
         let lines = shown.map { c in
             "• “\(name(c))”: \(c.state.rawValue)." + c.starts.map { "\n  Would start: " + $0 }.joined()
         } + [more].compactMap { $0 } + closing
-        return DeleteGuard.Ask(title: title, body: lines.joined(separator: "\n\n"), items: items, more: more, closing: closing)
+        return DeleteGuard.Ask(title: title, body: lines.joined(separator: "\n\n"), items: items, more: more, closing: closing,
+                              refuse: "Don't Change")
     }
 }

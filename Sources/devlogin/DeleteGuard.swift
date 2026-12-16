@@ -362,6 +362,8 @@ enum DeleteGuard {
         var items: [Item] = []
         var more: String?
         var closing: [String] = []
+        /// The default button, which refuses.
+        var refuse = "Don't Delete"
     }
 
     /// One target as the popup lists it: the full path, plain facts, and the work that only exists here.
@@ -489,10 +491,12 @@ enum DeleteGuard {
         let place = display(url.deletingLastPathComponent().path, home: home)
         let closing = ["This file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.",
                        "Approve only if you asked Claude to change this file."]
-        return Ask(title: "Claude wants to change one of its safety files",
-                   body: (["“\(url.lastPathComponent)” in \(place)."] + closing).joined(separator: "\n\n"),
-                   items: [Item(heading: "The file “\(url.lastPathComponent)”", path: display(path, home: home))],
-                   closing: closing)
+        var ask = Ask(title: "Claude wants to change one of its safety files",
+                      body: (["“\(url.lastPathComponent)” in \(place)."] + closing).joined(separator: "\n\n"),
+                      items: [Item(heading: "The file “\(url.lastPathComponent)”", path: display(path, home: home))],
+                      closing: closing)
+        ask.refuse = "Don't Change"
+        return ask
     }
 
     // MARK: Decision
@@ -676,7 +680,7 @@ enum DeleteGuard {
 
     static func confirmWithJan(_ ask: Ask) throws {
         if DebugSeams.harness {
-            guard DebugSeams.promptApproves else { throw CLIError("The user pressed Don't Delete") }
+            guard DebugSeams.promptApproves else { throw CLIError("The user pressed \(ask.refuse)") }
             return
         }
         // Keyling tells the user on Discord when this waits too long while they are away.
@@ -684,11 +688,11 @@ enum DeleteGuard {
         Agent.stuckBegin(key, kind: .deleteApproval)
         let answer = showPopup(ask)
         Agent.stuckEnd(key, answered: answer != .abort)
-        guard answer == .alertSecondButtonReturn else { throw CLIError("The user pressed Don't Delete, or nobody answered") }
-        try touchID("approve what Claude asked for")
+        guard answer == .alertSecondButtonReturn else { throw CLIError("The user pressed \(ask.refuse), or nobody answered") }
+        try touchID("approve what Claude asked for", cancel: ask.refuse)
     }
 
-    /// "Don't Delete" is the default button, so Return or walking away never deletes. `.abort`
+    /// The refusing button is the default, so Return or walking away never approves. `.abort`
     /// when nobody answered.
     static func showPopup(_ ask: Ask) -> NSApplication.ModalResponse {
         let app = NSApplication.shared
@@ -709,15 +713,15 @@ enum DeleteGuard {
         alert.alertStyle = .warning
         alert.messageText = ask.title
         DeleteGuardPopup.dress(alert, ask: ask)
-        alert.addButton(withTitle: "Don't Delete")
+        alert.addButton(withTitle: ask.refuse)
         let approve = alert.addButton(withTitle: "Approve…")
         approve.keyEquivalent = ""
         return alert
     }
 
-    static func touchID(_ reason: String) throws {
+    static func touchID(_ reason: String, cancel: String) throws {
         let context = LAContext()
-        context.localizedCancelTitle = "Don't Delete"
+        context.localizedCancelTitle = cancel
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
             throw CLIError("Touch ID and password are not available (\(authError?.localizedDescription ?? "unknown"))")
