@@ -102,7 +102,7 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
 /// The background half of Watch. Everything runs on one serial utility queue; only the published
 /// snapshot hops to the main thread.
 final class Watcher {
-    struct Snapshot {
+    struct Snapshot: Equatable {
         var events: [WatchEvent] = []
         var switches: [WatchSwitch: WatchSwitchState] = [:]
         var lastChecked: [WatchDetector: Date] = [:]
@@ -111,6 +111,13 @@ final class Watcher {
         var canInspectWindows = true
 
         var unseenAlerts: Int { events.filter(\.isNew).count }
+
+        /// Equal but for when each check last ran. The process scan moves those every 2 s.
+        func differsOnlyInTimes(from other: Snapshot) -> Bool {
+            var same = other
+            same.lastChecked = lastChecked
+            return same == self && Set(lastChecked.keys) == Set(other.lastChecked.keys)
+        }
     }
 
     let queue = DispatchQueue(label: "keyling.watch", qos: .utility)
@@ -513,8 +520,9 @@ final class Watcher {
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
             if quietKinds.contains(kind) { continue }
-            // A worktree going away removes nothing that could run.
-            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) { continue }
+            // A worktree going away removes nothing that could run, and a removed skill runs nothing.
+            // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
+            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill { continue }
             let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
             if WatchAllowlist.allows(rules, subject) { continue }
             var d = WatchDevHooks.describe(change)
@@ -643,9 +651,19 @@ final class Watcher {
         "A new program is using \(PromptText.clean(id, cap: 40)) while it is unlocked. If you don't know it, lock it from the menu bar."
     }
 
+    private var published: (snapshot: Snapshot, at: Date)?
+    /// How stale "Last checked" may get when nothing else changes.
+    static let timesRefresh: TimeInterval = 30
+
+    /// Every publish redraws the whole window, so a scan that only moved its time publishes
+    /// at most every `timesRefresh`.
     private func push() {
         let snapshot = Snapshot(events: log.events.reversed(), switches: switches,
                                 lastChecked: lastChecked, settings: settings, rules: rules, canInspectWindows: windowSource.canInspect)
+        let now = Date()
+        if let published, snapshot == published.snapshot
+            || snapshot.differsOnlyInTimes(from: published.snapshot) && now.timeIntervalSince(published.at) < Self.timesRefresh { return }
+        published = (snapshot, now)
         publish(snapshot)
     }
 
@@ -661,7 +679,7 @@ final class Watcher {
 
     func allow(_ event: WatchEvent) {
         queue.async { [self] in
-            if let rule = event.suggestedRule, !rules.contains(where: { $0.detector == rule.detector && $0.summary == rule.summary }) {
+            if let rule = event.suggestedRule, !rules.contains(where: { $0.allowsTheSame(as: rule) }) {
                 rules.append(rule)
                 WatchFiles.save(rules, to: paths.allowlist)
             }
@@ -819,15 +837,23 @@ final class WatchCenter: ObservableObject {
     func previewPermission(_ p: Permission) { permission = p }
     #endif
 
+    /// `@Published` fires on every set, even of the same value, and each fire redraws the window.
     private func update(_ s: Watcher.Snapshot) {
-        snapshot = s
-        needsAttention = s.events.contains { $0.severity == .alert && !$0.seen && ($0.lastDate ?? $0.date) > lastOpened }
+        if s != snapshot { snapshot = s }
+        // Kept until a snapshot carries the rule: one already on its way here was taken before the click.
+        let settled = allowing.filter { id in
+            guard let event = s.events.first(where: { $0.id == id }) else { return true }
+            return Self.coveringRule(event, in: s) != nil
+        }
+        if !settled.isEmpty { allowing.subtract(settled) }
+        let attention = s.events.contains { $0.severity == .alert && !$0.seen && ($0.lastDate ?? $0.date) > lastOpened }
+        if attention != needsAttention { needsAttention = attention }
     }
 
     /// The user looked: the icon goes back to normal (events stay unseen until handled).
     func acknowledge() {
         lastOpened = Date()
-        needsAttention = false
+        if needsAttention { needsAttention = false }
     }
 
     func open() {
@@ -838,6 +864,25 @@ final class WatchCenter: ObservableObject {
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
         }
         openRequests += 1
+    }
+
+    /// "That was me" clicks whose rule no snapshot carries yet, so the row says so at once.
+    @Published private(set) var allowing: Set<UUID> = []
+
+    /// Once per event: the row turns to "Allowed" before Watch has written the allowlist.
+    func allow(_ event: WatchEvent) {
+        guard event.suggestedRule != nil, !isAllowed(event) else { return }
+        allowing.insert(event.id)
+        watcher?.allow(event)
+    }
+
+    func isAllowed(_ event: WatchEvent) -> Bool {
+        allowing.contains(event.id) || Self.coveringRule(event, in: snapshot) != nil
+    }
+
+    /// The allowlist rule that already is what the event's "That was me" would add.
+    private static func coveringRule(_ event: WatchEvent, in s: Watcher.Snapshot) -> WatchRule? {
+        event.suggestedRule.flatMap { rule in s.rules.first { $0.allowsTheSame(as: rule) } }
     }
 
     func markAllSeen() {

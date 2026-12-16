@@ -47,6 +47,7 @@ final class WatchRenderTests: XCTestCase {
             ("info", Self.snapshot(Self.infoEvents), window),
             ("alerts", alerts, window),
             ("expanded", alerts, page(open: expanded)),
+            ("allowed", Self.allowed(alerts, Self.alertEvents[1]), page(open: expanded)),
             ("filter-alerts", alerts, page(filter: .alerts)),
             ("filter-info-search", alerts, page(filter: .info, search: "brew")),
             ("search-none", alerts, page(search: "nothing like this")),
@@ -123,6 +124,13 @@ final class WatchRenderTests: XCTestCase {
         s.events = events
         s.settings.off = off
         s.settings.snoozedUntil = paused ? Date().addingTimeInterval(3600) : nil
+        return s
+    }
+
+    /// "That was me" was clicked: the allowlist holds the event's rule.
+    static func allowed(_ s: Watcher.Snapshot, _ event: WatchEvent) -> Watcher.Snapshot {
+        var s = s
+        s.rules += [event.suggestedRule].compactMap { $0 }
         return s
     }
 

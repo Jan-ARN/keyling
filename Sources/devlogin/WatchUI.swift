@@ -47,7 +47,7 @@ struct WatchView: View {
                     WatchChecksStrip(snapshot: snapshot, open: openPage)
                     if !snapshot.events.isEmpty {
                         WatchLog(events: snapshot.events, filter: $filter, search: $search, expanded: $expanded,
-                                 unseen: snapshot.unseenAlerts, claude: claude, toast: toast)
+                                 unseen: snapshot.unseenAlerts, claude: claude, isAllowed: center.isAllowed, toast: toast)
                     }
                 case .checks:
                     back
@@ -230,6 +230,7 @@ struct WatchLog: View {
     @Binding var expanded: UUID?
     let unseen: Int
     @ObservedObject var claude: ClaudeReviewModel
+    let isAllowed: (WatchEvent) -> Bool
     let toast: (String) -> Void
 
     /// A repeat moves an event's last time but not its place in the file, so the list sorts by it.
@@ -265,9 +266,12 @@ struct WatchLog: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
             }
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
-                if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 0.5) }
-                WatchLogRow(event: event, open: expanded == event.id, claude: claude, toast: toast) { toggle(event) }
+            // Lazy: up to 200 rows, and only the ones on screen are built.
+            LazyVStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, event in
+                    if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 0.5) }
+                    row(event)
+                }
             }
         }
         .card()
@@ -302,6 +306,19 @@ struct WatchLog: View {
         .padding(.vertical, 11)
     }
 
+    /// Only the open row hears about Claude: rows hold plain values, so a busy Claude or a
+    /// new answer redraws one row, not two hundred.
+    private func row(_ event: WatchEvent) -> some View {
+        let open = expanded == event.id
+        return WatchLogRow(event: event, open: open, allowed: open && isAllowed(event),
+                           answer: open && claude.target == .event(event.id) ? claude.state : nil,
+                           askBusy: open && claude.busy, toast: toast,
+                           onToggle: { toggle(event) },
+                           ask: { claude.ask(about: [event], target: .event(event.id)) },
+                           closeAnswer: { claude.dismiss() })
+            .equatable()
+    }
+
     private func toggle(_ event: WatchEvent) {
         expanded = expanded == event.id ? nil : event.id
         if expanded == event.id, !event.seen { WatchCenter.shared.watcher?.markSeen(event.id) }
@@ -309,13 +326,23 @@ struct WatchLog: View {
 }
 
 /// One event: a line that opens to the facts Watch recorded and the actions it allows.
-struct WatchLogRow: View {
+struct WatchLogRow: View, Equatable {
     let event: WatchEvent
     let open: Bool
-    @ObservedObject var claude: ClaudeReviewModel
+    /// "That was me" was clicked, or the allowlist already has its rule.
+    let allowed: Bool
+    let answer: ClaudeReviewModel.State?
+    let askBusy: Bool
     let toast: (String) -> Void
     let onToggle: () -> Void
+    let ask: () -> Void
+    let closeAnswer: () -> Void
     @State private var confirmStop = false
+
+    /// The closures act on this row's event alone, so the values decide whether it redraws.
+    static func == (a: Self, b: Self) -> Bool {
+        a.event == b.event && a.open == b.open && a.allowed == b.allowed && a.answer == b.answer && a.askBusy == b.askBusy
+    }
 
     /// The program or file the event is about, for the column beside the title.
     private var subject: String? {
@@ -337,7 +364,11 @@ struct WatchLogRow: View {
             if open { details.transition(.opacity) }
         }
         .background(open ? Theme.hover.opacity(0.5) : .clear)
-        .confirmationDialog("Stop \(target?.name ?? "it")?", isPresented: $confirmStop) {
+    }
+
+    /// On the open row's actions only, so closed rows carry no dialog.
+    private func stopDialog(_ actions: some View) -> some View {
+        actions.confirmationDialog("Stop \(target?.name ?? "it")?", isPresented: $confirmStop) {
             Button("Stop \(target?.name ?? "it")", role: .destructive) {
                 guard let p = target else { return }
                 WatchCenter.shared.watcher?.send(SIGKILL, to: p) { ok in
@@ -395,7 +426,7 @@ struct WatchLogRow: View {
         VStack(alignment: .leading, spacing: 14) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 7) {
                 fact("What Keyling does", event.response)
-                fact("Check", event.detector.title)
+                fact("Check", event.checkTitle)
                 fact("First seen", event.date.formatted(date: .abbreviated, time: .standard))
                 if event.count > 1 {
                     fact("Seen", "\(event.count) times, last \(ago(event.lastDate ?? event.date))")
@@ -413,9 +444,9 @@ struct WatchLogRow: View {
                 if let file = event.file { fact("File", file, mono: true) }
             }
             .font(.callout)
-            actions
-            if claude.target == .event(event.id), let state = claude.state {
-                ClaudeAnswerBox(state: state, onClose: claude.dismiss)
+            stopDialog(actions)
+            if let answer {
+                ClaudeAnswerBox(state: answer, onClose: closeAnswer)
             }
         }
         .padding(.leading, 36)
@@ -443,12 +474,18 @@ struct WatchLogRow: View {
         let reveal = (event.file ?? event.process?.path).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         HStack(spacing: 8) {
                 if event.suggestedRule != nil {
-                    Button("That was me") {
-                        WatchCenter.shared.watcher?.allow(event)
-                        toast("Allowed. Keyling won't warn about this again.")
+                    if allowed {
+                        Label("Allowed", systemImage: "checkmark")
+                            .foregroundStyle(Theme.ok)
+                            .help("In the allowlist. Remove it there to be warned again.")
+                    } else {
+                        Button("That was me") {
+                            WatchCenter.shared.allow(event)
+                            toast("Allowed. Keyling won't warn about this again.")
+                        }
+                        .buttonStyle(.accent)
+                        .help("Adds a precise exception to the allowlist")
                     }
-                    .buttonStyle(.accent)
-                    .help("Adds a precise exception to the allowlist")
                 }
                 if target != nil {
                     Button("Stop it…", role: .destructive) { confirmStop = true }
@@ -464,14 +501,19 @@ struct WatchLogRow: View {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
                 }
                 Spacer(minLength: 0)
-                AskClaudeButton(title: "Ask Claude about this", disabled: claude.busy) {
-                    claude.ask(about: [event], target: .event(event.id))
-                }
+                AskClaudeButton(title: "Ask Claude about this", disabled: askBusy, action: ask)
         }
     }
 }
 
 extension WatchEvent {
+    /// The check that found it. Skills are watched by the autostart check, whose name alone
+    /// doesn't say so.
+    var checkTitle: String {
+        guard detector == .autostart, let file, WatchDevHooks.kind(of: file) == .claudeSkill else { return detector.title }
+        return detector.title + " (Claude Code skills and commands)"
+    }
+
     /// What Keyling does with an event like this. Not recorded per event: it follows from the rank
     /// and the check, as `Watcher.record`, `banner(for:snoozed:)` and `readUnlockNotices` do.
     var response: String {
