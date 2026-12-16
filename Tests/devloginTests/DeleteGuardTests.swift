@@ -166,6 +166,21 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual(refused.code, 2)
     }
 
+    func testQuotedTextThatMentionsRmAsksNothing() {
+        for command in [#"gh pr create --title "Keep files" --body "Protected files (\`.claude\`) could be deleted; rm now fails""#,
+                        "git commit -m 'Deny unlink of hooks; rm -rf node_modules still works'"] {
+            let result = decide(input(command), sandboxed: false) { _ in XCTFail("no popup for: \(command)") }
+            XCTAssertEqual(result.code, 0)
+        }
+        for command in ["gh pr create --body x && rm -rf ~/gone", #"echo "$(rm -rf ~/gone)""#, "bash -c 'rm -rf ~/gone'",
+                        "ssh host 'rm -rf /srv'", "echo 'a' ; rm -f ~/gone"] {
+            XCTAssertTrue(DeleteGuard.deletesOutsideQuotes(command), command)
+        }
+        for command in [#"gh pr create --body "rm -rf x""#, "git commit -m 'unlink old .mcp.json'", #"echo "a \"rm x\" b""#] {
+            XCTAssertFalse(DeleteGuard.deletesOutsideQuotes(command), command)
+        }
+    }
+
     func testRecognisesDeletes() {
         for command in ["rm -rf build", "rm file.txt", "/bin/rm -r x", "sudo rm -rf /", "find . -name '*.o' -delete",
                         "git clean -fdx", "git worktree remove --force ../wt", "rsync -a --delete a/ b/",

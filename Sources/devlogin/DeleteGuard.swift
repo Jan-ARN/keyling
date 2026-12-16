@@ -53,6 +53,45 @@ enum DeleteGuard {
         matches(deletePatterns, command) || matches(scriptPatterns, command)
     }
 
+    /// Commands that run quoted text as code; their quotes can't be skipped.
+    private static let runsQuotedText = regex(#"\b(eval|sh|bash|zsh|ssh|xargs|osascript|source)\b|\s-c\s"#)
+
+    /// A delete word outside quoted literals, e.g. not one in `gh pr create --body "… rm …"`.
+    /// `$(…)` and backticks inside double quotes still run, so they stay visible.
+    static func deletesOutsideQuotes(_ command: String) -> Bool {
+        if matches([runsQuotedText], command) { return matches(deletePatterns, command) }
+        var kept = ""
+        var quote: Character?
+        var escaped = false
+        var substitution = 0
+        for c in command {
+            if escaped { escaped = false; kept.append(quote == nil || substitution > 0 ? c : " "); continue }
+            if c == "\\" && quote != "'" { escaped = true; kept.append(c); continue }
+            switch quote {
+            case "'":
+                if c == "'" { quote = nil }
+                kept.append(c == "'" ? c : " ")
+            case "\"":
+                if substitution > 0 {
+                    if c == "(" { substitution += 1 } else if c == ")" { substitution -= 1 }
+                    kept.append(c)
+                } else if c == "\"" {
+                    quote = nil; kept.append(c)
+                } else if c == "(" && kept.hasSuffix("$") {
+                    substitution = 1; kept.append(c)
+                } else if c == "`" || c == "$" {
+                    kept.append(c)
+                } else {
+                    kept.append(" ")
+                }
+            default:
+                if c == "'" || c == "\"" { quote = c }
+                kept.append(c)
+            }
+        }
+        return matches(deletePatterns, kept)
+    }
+
     // MARK: Preview
 
     struct Target: Equatable {
@@ -606,7 +645,8 @@ enum DeleteGuard {
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
         // No sandbox behind this popup: when the preview finds nothing to list, ask anyway.
-        let script = !sandboxed && guarded.isEmpty && (preview.targets.isEmpty || matches(scriptPatterns, input.command))
+        let script = !sandboxed && guarded.isEmpty
+            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command)) || matches(scriptPatterns, input.command))
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
         }
