@@ -491,10 +491,12 @@ enum DeleteGuard {
         let place = display(url.deletingLastPathComponent().path, home: home)
         let closing = ["This file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.",
                        "Approve only if you asked Claude to change this file."]
-        return Ask(title: "Claude wants to change one of its safety files",
-                   body: (["“\(url.lastPathComponent)” in \(place)."] + closing).joined(separator: "\n\n"),
-                   items: [Item(heading: "The file “\(url.lastPathComponent)”", path: display(path, home: home))],
-                   closing: closing)
+        var ask = Ask(title: "Claude wants to change one of its safety files",
+                      body: (["“\(url.lastPathComponent)” in \(place)."] + closing).joined(separator: "\n\n"),
+                      items: [Item(heading: "The file “\(url.lastPathComponent)”", path: display(path, home: home))],
+                      closing: closing)
+        ask.refuse = "Don't Change"
+        return ask
     }
 
     // MARK: Decision

@@ -96,15 +96,15 @@ final class DeleteGuardRenderTests: XCTestCase {
         XCTAssertEqual(safety.body, "“settings.json” in ~/.claude.\n\nThis file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.\n\nApprove only if you asked Claude to change this file.")
     }
 
-    /// The safety lives in the buttons: Don't Delete first with Return, Approve with no key at all.
-    func testDefaultButtonIsDontDelete() {
+    /// The safety lives in the buttons: the refusal first with Return, Approve with no key at all.
+    func testDefaultButtonRefuses() {
         _ = NSApplication.shared
         let alert = DeleteGuard.popup(DeleteGuard.protectedAsk("/Users/me/.claude/settings.json", home: home))
         alert.layout()
-        XCTAssertEqual(alert.buttons.map(\.title), ["Don't Delete", "Approve…"])
+        XCTAssertEqual(alert.buttons.map(\.title), ["Don't Change", "Approve…"])
         XCTAssertEqual(alert.buttons[0].keyEquivalent, "\r")
         XCTAssertEqual(alert.buttons[1].keyEquivalent, "")
-        XCTAssertEqual(alert.window.defaultButtonCell?.title, "Don't Delete")
+        XCTAssertEqual(alert.window.defaultButtonCell?.title, "Don't Change")
     }
 
     func testTheGitPopupRefusesWithoutSayingDelete() {
