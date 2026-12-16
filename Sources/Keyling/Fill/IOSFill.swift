@@ -90,7 +90,9 @@ enum IOSFill {
         let sent = WebFill.typeText(value, pid: pid, usKey: IOSFillChecks.usKey, checkEvery: 1, stillThere: stillThere)
         if broughtForward, stillThere(), let previous, previous.processIdentifier != pid {
             usleep(150_000)
+            // Like bringing the simulator forward: activate() alone is often refused to a background helper.
             previous.activate()
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(previous.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }
         if sent < value.count {
             throw CLIError("another window came to the front while typing: \(sent) of \(value.count) characters were sent to \(device.name), "
@@ -98,7 +100,7 @@ enum IOSFill {
         }
         return "ok: typed \(field) of \(id) into \(device.name) (\(device.udid)) as keystrokes. Keyling can't read the field: "
             + "take a screenshot and check that it shows \(value.count) characters before submitting. If it stayed empty, the simulator is not "
-            + "passing the Mac keyboard to the device; see `keyling help fill`."
+            + "passing the Mac keyboard to the device (Simulator: I/O > Keyboard > Connect Hardware Keyboard); ask the user to type it."
     }
 
     /// The simulator app that is running and signed by Apple: Simulator, or DeviceHub in Xcode 27.

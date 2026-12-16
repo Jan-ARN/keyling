@@ -15,7 +15,8 @@ usage:
                again right before typing).
       ios:     for an agent, Keyling.app types the value as US-layout keystrokes into the simulator window of
                that device (it comes to the front while typing). ASCII only. The simulator must pass the Mac
-               keyboard on (Simulator: I/O > Keyboard > Connect Hardware Keyboard); check with a screenshot.
+               keyboard on (Simulator: I/O > Keyboard > Connect Hardware Keyboard; DeviceHub has no such
+               setting). Keyling can't see the field: check with a screenshot.
                For a person at a terminal: the simulator pasteboard (a password is cleared after 120 s);
                tap the focused field again, tap Paste, then run `keyling clear`.
   keyling clear [--device <udid>]
