@@ -6,10 +6,13 @@ import SwiftUI
 /// alert makes them shiver with rose rings, and working turns them inward with waves running
 /// into the shape. With Reduce Motion it draws one still frame per state and crossfades.
 ///
-/// The timeline only runs while the art is on screen: in a visible window and scrolled into view.
+/// The timeline only runs while the art is on screen (see MotionGate) and scrolled into view.
 struct FieldArt: View {
     enum State: Equatable, CaseIterable {
         case locked, scanning, unlocked, alert, working
+
+        /// A resting state: its drift is decoration, so it stops a few seconds after it settles.
+        var isAmbient: Bool { self == .locked || self == .unlocked }
 
         fileprivate var target: FieldProgress {
             switch self {
@@ -36,7 +39,6 @@ struct FieldArt: View {
     @SwiftUI.State private var from = FieldProgress()
     @SwiftUI.State private var changedAt = Date.distantPast
     @SwiftUI.State private var appeared = false
-    @SwiftUI.State private var windowVisible = true
     @SwiftUI.State private var scrolledIn = true
 
     init(_ shape: FieldShape, state: State, breath: Color? = nil, label: String? = nil, still: TimeInterval? = nil) {
@@ -47,7 +49,7 @@ struct FieldArt: View {
         self.still = still
     }
 
-    private var running: Bool { appeared && windowVisible && scrolledIn }
+    private var running: Bool { appeared && scrolledIn }
 
     var body: some View {
         GeometryReader { geo in
@@ -64,18 +66,16 @@ struct FieldArt: View {
                     .animation(.easeInOut(duration: 0.5), value: state)
                 } else {
                     // Small motifs move less per frame, so fewer frames read just as smooth.
-                    TimelineView(.animation(minimumInterval: side < 160 ? 1 / 20 : 1 / 30, paused: !running)) { context in
-                        field(progress(at: context.date), time: context.date.timeIntervalSince(Self.epoch))
+                    MotionGate(isAmbient: state.isAmbient, restartOn: state) { moving in
+                        TimelineView(.animation(minimumInterval: side < 160 ? 1 / 20 : 1 / 30, paused: !(moving && running))) { context in
+                            field(progress(at: context.date), time: context.date.timeIntervalSince(Self.epoch))
+                        }
                     }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .aspectRatio(1, contentMode: .fit)
-        .background {
-            // ImageRenderer cannot draw an AppKit view, and a still field needs no clock.
-            if still == nil { WindowVisibility { windowVisible = $0 } }
-        }
         .onScrollVisibilityChange(threshold: 0.05) { scrolledIn = $0 }
         .onAppear { appeared = true; from = state.target }
         .onDisappear { appeared = false }
@@ -326,43 +326,4 @@ extension FieldShape {
             return min(h, max(e, y - body.y))
         }
     }()
-}
-
-/// Whether the window holding this view is visible at all: not minimized, not fully covered, not
-/// hidden with its app.
-private struct WindowVisibility: NSViewRepresentable {
-    let changed: (Bool) -> Void
-
-    func makeNSView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.changed = changed
-        return probe
-    }
-
-    func updateNSView(_ probe: Probe, context: Context) { probe.changed = changed }
-
-    final class Probe: NSView {
-        var changed: (Bool) -> Void = { _ in }
-        private var observer: NSObjectProtocol?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
-            guard let window else { return }
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
-                                                              object: window, queue: .main) { [weak self] _ in self?.report() }
-            report()
-        }
-
-        private func report() {
-            guard let window else { return }
-            let visible = window.occlusionState.contains(.visible)
-            DispatchQueue.main.async { [changed] in changed(visible) }
-        }
-
-        deinit {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-        }
-    }
 }
