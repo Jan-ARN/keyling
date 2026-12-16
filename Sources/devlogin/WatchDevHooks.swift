@@ -10,13 +10,14 @@ import Foundation
 /// many times a minute, or a theme change in settings.json, stays quiet. The lines are compared
 /// like shell startup files: by hash, with added lines shown redacted.
 enum WatchDevHooks {
-    enum Kind: Equatable { case claudeSettings, mcp, editorTasks, extensions, gitConfig, sshConfig, authorizedKeys, wormFile,
-                                brewEnv, brewTrust, brewTaps }
+    enum Kind: Equatable { case claudeSettings, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
+                                wormFile, brewEnv, brewTrust, brewTaps }
 
     /// Kinds whose first look on an existing install records silently (they came later).
-    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps]
-    /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew.
-    static let baselineVersion = 2
+    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig]
+    /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
+    /// v3 adds the repos' `.git/config`.
+    static let baselineVersion = 3
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
@@ -46,7 +47,7 @@ enum WatchDevHooks {
     /// Per repo under the code folder: what Claude Code and the editor run from a checkout. A
     /// worm commits these into branches, so `git pull` can bring them.
     static let repoFiles = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".vscode/tasks.json",
-                            ".cursor/mcp.json", ".gemini/settings.json"] + wormFiles
+                            ".cursor/mcp.json", ".gemini/settings.json", ".git/config"] + wormFiles
 
     /// Loader files the 2026 npm worms (Mini Shai-Hulud, Miasma, Hades, ChainDrop) drop next to
     /// the hook or task that runs them. No project has a reason to carry one of these names.
@@ -62,6 +63,7 @@ enum WatchDevHooks {
             || path.hasSuffix("/.gemini/settings.json") { return .mcp }
         if path.hasSuffix("/tasks.json") { return .editorTasks }
         if path.hasSuffix("/extensions") { return .extensions }
+        if path.hasSuffix("/.git/config") { return .repoGitConfig }
         if path.hasSuffix("/.gitconfig") || path.hasSuffix("/git/config") { return .gitConfig }
         if path.hasSuffix("/.ssh/config") { return .sshConfig }
         return .claudeSettings
@@ -76,6 +78,7 @@ enum WatchDevHooks {
         case .mcp: mcpLines(data)
         case .editorTasks: taskLines(data)
         case .gitConfig: WatchAutostart.lines(data)
+        case .repoGitConfig: repoGitConfigLines(data)
         // Only that a key is there, by its hash: the key text and its comment stay out of the log.
         case .authorizedKeys: WatchAutostart.lines(data).map { "key #" + WatchAutostart.sha(Data($0.utf8)).prefix(8) }
         case .wormFile: ["present, \(data.count) bytes"]
@@ -84,6 +87,44 @@ enum WatchDevHooks {
         case .brewTrust: WatchBrew.trustLines(data)
         case .extensions, .brewTaps: []
         }
+    }
+
+    /// Keys that make git start a program, as `section.key`, or `section.*.key` under a subsection.
+    static let gitProgramKeys: Set = [
+        "core.fsmonitor", "core.pager", "core.editor", "core.sshcommand", "core.hookspath", "core.askpass", "core.gitproxy",
+        "sequence.editor", "diff.external", "credential.helper", "gpg.program", "include.path", "uploadpack.packobjectshook",
+        "filter.*.clean", "filter.*.smudge", "filter.*.process", "diff.*.textconv", "diff.*.command", "merge.*.driver",
+        "credential.*.helper", "gpg.*.program", "includeif.*.path", "remote.*.uploadpack", "remote.*.receivepack",
+    ]
+
+    /// The lines of a repo's `.git/config` that make git run a program. An agent can write this
+    /// file, and the user's own git runs what it names, outside any sandbox. Remotes and branch
+    /// tracking change all the time and stay out.
+    static func repoGitConfigLines(_ data: Data) -> [String] {
+        var section = "", subsection: String?
+        var out: [String] = []
+        for line in WatchAutostart.lines(data) where !line.hasPrefix("#") && !line.hasPrefix(";") {
+            if line.hasPrefix("[") {
+                let parts = line.dropFirst().prefix { $0 != "]" }.split(separator: " ", maxSplits: 1)
+                section = parts.first.map { $0.lowercased() } ?? ""
+                subsection = parts.count == 2 ? parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) : nil
+                continue
+            }
+            let pair = line.split(separator: "=", maxSplits: 1)
+            let key = pair[0].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = pair.count == 2 ? pair[1].trimmingCharacters(in: .whitespaces) : ""
+            let bare = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            let runs: Bool
+            switch section {
+            case "alias": runs = bare.hasPrefix("!")
+            case "pager": runs = !["true", "false", ""].contains(bare.lowercased())
+            // A boolean fsmonitor is git's own daemon; any other value is a program.
+            case "core" where key == "fsmonitor": runs = !["true", "false"].contains(bare.lowercased())
+            default: runs = gitProgramKeys.contains(subsection == nil ? "\(section).\(key)" : "\(section).*.\(key)")
+            }
+            if runs { out.append([section, subsection, key].compactMap { $0 }.joined(separator: ".") + " = " + value) }
+        }
+        return out
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]
@@ -304,6 +345,9 @@ enum WatchDevHooks {
         case .gitConfig:
             return (.alert, "Your git config has new lines",
                     "\(where_) added: \(added). hooksPath, fsmonitor, sshCommand and `!` aliases run programs on every git command.")
+        case .repoGitConfig:
+            return (.alert, "git in a repo runs something new",
+                    "\(where_) added: \(added). Your own git runs this on its next command in that repo, outside the agents' sandbox. If you didn't set it, remove it with `git config --unset`.")
         case .authorizedKeys:
             return (.alert, "A key may now log in to this Mac over ssh",
                     "\(where_) added: \(added). With Remote Login on, whoever holds that key gets a shell as you. A trojanized editor extension did this in 2026.")
