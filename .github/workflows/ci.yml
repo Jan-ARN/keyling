@@ -28,15 +28,7 @@ jobs:
         run: swift --version
       - name: Build
         run: swift build --build-tests
-      # DeleteGuard and ShellSandbox need sandbox-exec nesting or the real home folder;
-      # the other skips need Touch ID or Google's adb, which the runner lacks.
       - name: Test
-        run: >-
-          swift test --skip-build
-          --skip DeleteGuard
-          --skip ShellSandbox
-          --skip testTheRealAdbPassesIfInstalled
-          --skip testAPolicyChangeKeepsTheIcon
-          --skip testExtraRuleUnderAHardDenyIsRefusedBeforeAnyPrompt
+        run: scripts/test.sh
       - name: Scripts parse
-        run: bash -n build.sh && bash -n scripts/release.sh
+        run: bash -n build.sh && bash -n scripts/release.sh && bash -n scripts/test.sh
