@@ -403,7 +403,7 @@ private func performFill(account: Account, id: String, field: String, target: St
                               + "if the field has text, clear it before filling again. Do not retry in a loop.")
         print("ok: typed \(field) of \(id) into the focused field" + (serial.map { " of \($0)" } ?? ""))
     default:
-        if let refusal = FillTools.iosPasteboardRefusal(field: field, caller: Callers.describe(pid: getpid()).callerClass) {
+        if let refusal = FillTools.iosPasteboardRefusal(id: id, field: field, caller: Callers.describe(pid: getpid()).callerClass) {
             throw CLIError(refusal, kind: .needsUser)
         }
         let value = field == "email" ? account.meta.email : try Keychain.password(id)

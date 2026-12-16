@@ -211,10 +211,10 @@ enum FillTools {
     /// Any process of the user's can read the simulator pasteboard and the Mac clipboard it syncs to,
     /// so a password goes there only for a person at a terminal. simctl has no way to type text,
     /// so for an agent there is no direct path: refuse. The email is no secret (`keyling list` shows it).
-    static func iosPasteboardRefusal(field: String, caller: CallerClass) -> String? {
+    static func iosPasteboardRefusal(id: String, field: String, caller: CallerClass) -> String? {
         guard field == "password", caller != .human else { return nil }
         return "Keyling does not put a password on the simulator pasteboard for an agent: any program can read it there. "
-            + "Ask the user to type the password in the simulator, or to run `keyling fill <id> password --target ios` in their own terminal."
+            + "Ask the user to type the password in the simulator, or to run `keyling fill \(id) password --target ios` in their own terminal."
     }
 
     // MARK: Pasteboard cleanup
@@ -263,11 +263,13 @@ enum FillTools {
     static func clearLaterMain(_ args: [String], password: (String) -> String? = { try? Keychain.password($0) }) -> Int32 {
         guard args.count == 2, isSimulator(args[0]), isClearLaterID(args[1]) else { return 2 }
         sleep(clearDelay)
-        guard let value = password(args[1]) else { return 1 }
-        if let current = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil), current == value {
+        // Without the password to compare, still wipe the simulator's (a test device); leave the Mac's.
+        let value = password(args[1])
+        let simulator = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil)
+        if value == nil || simulator == value {
             _ = try? run(xcrun, ["simctl", "pbcopy", args[0]], stdin: "", secret: nil)
         }
-        if NSPasteboard.general.string(forType: .string) == value { NSPasteboard.general.clearContents() }
+        if let value, NSPasteboard.general.string(forType: .string) == value { NSPasteboard.general.clearContents() }
         if pasteboardOwner() == args[1] { forgetPasteboard() }
         return 0
     }
