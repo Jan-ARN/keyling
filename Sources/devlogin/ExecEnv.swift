@@ -5,7 +5,7 @@ import Foundation
 enum ExecEnv {
     private static let dropped: Set = ["GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG", "GIT_EXEC_PATH",
                                        "XDG_CONFIG_HOME", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "GH_PATH"]
-    private static let droppedPrefixes = ["DYLD_", "GIT_CONFIG_", "SSL_CERT_", "DEVLOGIN_DEBUG_"]
+    private static let droppedPrefixes = ["DYLD_", "GIT_CONFIG_", "SSL_CERT_", "KEYLING_DEBUG_", "DEVLOGIN_DEBUG_"]
 
     static func isDropped(_ key: String) -> Bool {
         let upper = key.uppercased()

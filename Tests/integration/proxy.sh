@@ -5,7 +5,7 @@
 # Needs gh, python3 and clang (Xcode's) on PATH.
 # GH_REAL: the gh binary to pin (default the first gh on PATH that is not a script, like Keyling's
 # gh wrapper, with symlinks resolved).
-# DEVLOGIN_IT_TMP: where the temporary folder goes (default /tmp; socket paths must stay short).
+# KEYLING_IT_TMP (formerly DEVLOGIN_IT_TMP): where the temporary folder goes (default /tmp; socket paths must stay short).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -16,7 +16,7 @@ if [[ -z ${GH_REAL:-} ]]; then
 fi
 [[ -x ${GH_REAL:-} ]] || { echo "no gh binary found; install gh or set GH_REAL"; exit 1; }
 swift build >/dev/null || exit 1
-T=$(mktemp -d "${DEVLOGIN_IT_TMP:-/tmp}/dlit.XXXX")
+T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/dlit.XXXX")
 # A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
 cp .build/debug/keyling "$T/keyling"
 BIN=$T/keyling
@@ -37,9 +37,9 @@ cleanup() {
 trap cleanup EXIT
 for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
 
-export DEVLOGIN_DEBUG_FAKE_TOKEN=REALFAKE DEVLOGIN_DEBUG_SUPPORT_DIR=$S
-export DEVLOGIN_DEBUG_UPSTREAM=http://127.0.0.1:$(cat "$T/port")
-unset GH_TOKEN GITHUB_TOKEN DEVLOGIN_NO_PROMPT
+export KEYLING_DEBUG_FAKE_TOKEN=REALFAKE KEYLING_DEBUG_SUPPORT_DIR=$S
+export KEYLING_DEBUG_UPSTREAM=http://127.0.0.1:$(cat "$T/port")
+unset GH_TOKEN GITHUB_TOKEN KEYLING_NO_PROMPT
 
 fails=0
 pass() { echo "ok    $1"; }
@@ -81,9 +81,9 @@ expect "a second gh with a stolen capability is refused" "$out" 'no gh session'
 
 # From Claude Code these are refused outright; run by hand they need Touch ID, which this
 # background call may not ask for.
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec gh -- api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }' 2>&1)
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec gh -- api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }' 2>&1)
 expect "GraphQL createCommitOnBranch refused with its rule" "$out" 'mutation createCommitOnBranch not allowed|graphql-mutation:createCommitOnBranch needs Touch ID'
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec gh -- api -X PUT repos/a/b/contents/x -f message=x 2>&1)
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec gh -- api -X PUT repos/a/b/contents/x -f message=x 2>&1)
 expect "contents write refused" "$out" 'never allowed|hard-deny:/repos/\*/\*/contents needs Touch ID'
 
 # A fake gh, built here, for what gh itself can't do.
@@ -105,20 +105,20 @@ sleep 0.4
 wait "$WAITER"
 expect "locked window answers 403 locked" "$(cat "$T/wait.out")" '403'
 start=$(date +%s)
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
-expect "DEVLOGIN_NO_PROMPT=1 fails fast when locked" "$out" 'is locked'
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
+expect "KEYLING_NO_PROMPT=1 fails fast when locked" "$out" 'is locked'
 (( $(date +%s) - start <= 2 )) && pass "…within 2 s" || fail "…within 2 s"
 
 "$BIN" unlock fake >/dev/null
 codesign -f -s - --identifier evil.re-signed "$T/bin/gh" 2>/dev/null
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
 expect "re-signed binary in place: quiet refusal, no repin hint" "$out" 'not a Homebrew upgrade'
-out=$(DEVLOGIN_DEBUG_SKIP_STATIC_PIN=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
+out=$(KEYLING_DEBUG_SKIP_STATIC_PIN=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
 expect "re-signed binary: agent refuses by cdhash" "$out" '403'
 expect "…logged as cdhash" "$(tail -1 "$S/proxy.log")" 'cdhash'
 
 # A gh upgrade: the pinned path is a symlink into a stand-in Cellar, like /opt/homebrew/bin/gh.
-export DEVLOGIN_DEBUG_CELLAR=$T/Cellar
+export KEYLING_DEBUG_CELLAR=$T/Cellar
 mkdir -p "$T/Cellar/gh/1.0/bin" "$T/Cellar/gh/2.0/bin" "$T/link" "$T/elsewhere/Cellar/gh/3.0/bin"
 clang -O0 -o "$T/Cellar/gh/1.0/bin/gh" Tests/integration/fake_gh.c 2>/dev/null
 ln -s "$T/Cellar/gh/1.0/bin/gh" "$T/link/gh"
@@ -138,19 +138,19 @@ trusted=$(( $(grep -c Trusted "$S/notifications.log") - trusted_before ))
 [[ $trusted -eq 1 ]] && pass "…with one trust-and-unlock prompt" || fail "…with one trust-and-unlock prompt" "$trusted"
 notes=$(( $(wc -l <"$S/notifications.log") - notes_before ))
 [[ $notes -eq 1 ]] && pass "…and one notification" || fail "…and one notification" "$notes"
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
 expect "background call after the upgrade is served" "$out" '^HTTP/1.1 200'
 codesign -f -s - --identifier swapped "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
 out=$("$BIN" exec up -- once api.github.com /user 2>&1)
 expect "same version swapped in place: no automatic repin" "$out" 'not a Homebrew upgrade'
-out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
 expect "…and background callers aren't told to repin it" "$out" 'not a Homebrew upgrade'
 cp "$T/Cellar/gh/1.0/bin/gh" "$T/elsewhere/Cellar/gh/3.0/bin/gh"
 codesign -f -s - --identifier elsewhere "$T/elsewhere/Cellar/gh/3.0/bin/gh" 2>/dev/null
 ln -sfn "$T/elsewhere/Cellar/gh/3.0/bin/gh" "$T/link/gh"
 out=$("$BIN" exec up -- once api.github.com /user 2>&1)
 expect "a Cellar folder elsewhere: no automatic repin" "$out" 'not a Homebrew upgrade'
-unset DEVLOGIN_DEBUG_CELLAR
+unset KEYLING_DEBUG_CELLAR
 
 # PostHog: curl stands in for a program, with the capability from its environment.
 PHKEY=phx_REALFAKEposthog000000000000
@@ -174,7 +174,7 @@ out=$(/usr/bin/curl -s --unix-socket "$S/posthog.sock" -H "Authorization: Bearer
 expect "posthog: curl outside a session refused" "$out" 'no posthog session'
 "$BIN" lock >/dev/null
 expect "posthog: locked in the background answers 403 locked, the program still starts" \
-    "$(DEVLOGIN_NO_PROMPT=1 ph GET /api/projects/1001/conversations/tickets/)" '^403$'
+    "$(KEYLING_NO_PROMPT=1 ph GET /api/projects/1001/conversations/tickets/)" '^403$'
 if grep -q "$PHKEY" "$S/proxy.log"; then fail "posthog key absent from proxy.log"; else pass "posthog key absent from proxy.log"; fi
 
 # Discord: named webhooks in one record, tier C (no prompt), the secret only ever in the upstream path.
@@ -182,7 +182,7 @@ HOOKTOKEN=REALFAKEhook0000000000000000000000
 printf '{"prOpened":"https://discord.com/api/webhooks/123456789012345678/%s","agentDone":"https://discord.com/api/webhooks/223456789012345678/%s"}' \
     "$HOOKTOKEN" "$HOOKTOKEN" | "$BIN" secret add discord --profile discord --exec /usr/bin/curl >/dev/null || fail "discord secret add"
 dc() { # method, path
-    DEVLOGIN_NO_PROMPT=1 DEVLOGIN_DEBUG_PROMPT=deny "$BIN" exec discord -- -s -o /dev/null -w '%{http_code}' --unix-socket "$S/discord.sock" \
+    KEYLING_NO_PROMPT=1 KEYLING_DEBUG_PROMPT=deny "$BIN" exec discord -- -s -o /dev/null -w '%{http_code}' --unix-socket "$S/discord.sock" \
         -X "$1" --variable %KEYLING_DISCORD --expand-header 'Authorization: Bearer {{KEYLING_DISCORD}}' \
         -H 'Content-Type: application/json' --data '{"content":"hi"}' "http://localhost$2" 2>&1
 }

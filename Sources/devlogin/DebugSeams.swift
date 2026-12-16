@@ -1,44 +1,57 @@
 import Foundation
 
+/// Keyling's own environment variables. The KEYLING_ name wins; the DEVLOGIN_ name from before
+/// the rename is still read.
+enum KeylingEnv {
+    static let prefixes = ["KEYLING_", "DEVLOGIN_"]
+
+    static func value(_ name: String, in env: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        prefixes.lazy.compactMap { env[$0 + name] }.first
+    }
+
+    static func isOwn(_ key: String, startingWith name: String) -> Bool {
+        prefixes.contains { key.hasPrefix($0 + name) }
+    }
+}
+
 /// Test hooks for the proxy harness (Tests/integration). Compiled into DEBUG builds only: in a
 /// release binary an upstream override would be a switch that sends the token anywhere.
 enum DebugSeams {
-    // The harness and scripts set these DEVLOGIN_* names.
     #if DEBUG
     private static let env = ProcessInfo.processInfo.environment
     /// Turns on the harness: records live as files, sealing uses a software key, nothing prompts.
-    static let fakeToken: String? = env["DEVLOGIN_DEBUG_FAKE_TOKEN"]
-    static let supportDir: String? = env["DEVLOGIN_DEBUG_SUPPORT_DIR"]
+    static let fakeToken: String? = KeylingEnv.value("DEBUG_FAKE_TOKEN", in: env)
+    static let supportDir: String? = KeylingEnv.value("DEBUG_SUPPORT_DIR", in: env)
     /// What a would-be Touch ID prompt answers in the harness: approve (default) or deny.
-    static let promptApproves = env["DEVLOGIN_DEBUG_PROMPT"] != "deny"
+    static let promptApproves = KeylingEnv.value("DEBUG_PROMPT", in: env) != "deny"
     /// Skips the CLI's static cdhash check, so the agent's own check can be tested.
-    static let skipStaticPin = env["DEVLOGIN_DEBUG_SKIP_STATIC_PIN"] == "1"
+    static let skipStaticPin = KeylingEnv.value("DEBUG_SKIP_STATIC_PIN", in: env) == "1"
     /// Stands in for /opt/homebrew/Cellar, so the harness can fake a gh upgrade.
-    static let cellar: String? = env["DEVLOGIN_DEBUG_CELLAR"]
+    static let cellar: String? = KeylingEnv.value("DEBUG_CELLAR", in: env)
     static var harness: Bool { fakeToken != nil }
 
-    /// Plain HTTP upstream that every proxied host is sent to (DEVLOGIN_DEBUG_UPSTREAM, e.g.
+    /// Plain HTTP upstream that every proxied host is sent to (KEYLING_DEBUG_UPSTREAM, e.g.
     /// http://127.0.0.1:8123). Inside the harness a missing or unreadable
     /// override is an error, never a quiet fallback to the real GitHub.
-    static func upstreamTarget(_ raw: String? = env["DEVLOGIN_DEBUG_UPSTREAM"], harness: Bool = harness) throws -> (host: String, port: UInt16)? {
+    static func upstreamTarget(_ raw: String? = KeylingEnv.value("DEBUG_UPSTREAM", in: env), harness: Bool = harness) throws -> (host: String, port: UInt16)? {
         guard let raw else {
-            if harness { throw CLIError("DEVLOGIN_DEBUG_UPSTREAM is required in the harness") }
+            if harness { throw CLIError("KEYLING_DEBUG_UPSTREAM is required in the harness") }
             return nil
         }
         guard let url = URL(string: raw), url.scheme == "http", let host = url.host, !host.isEmpty,
               let port = url.port, let p = UInt16(exactly: port), p > 0
-        else { throw CLIError("DEVLOGIN_DEBUG_UPSTREAM must look like http://127.0.0.1:<port>") }
+        else { throw CLIError("KEYLING_DEBUG_UPSTREAM must look like http://127.0.0.1:<port>") }
         return (host, p)
     }
     static var forwardedEnvironment: [String] {
-        env.filter { $0.key.hasPrefix("DEVLOGIN_DEBUG_") }.map { "\($0.key)=\($0.value)" }
+        env.filter { KeylingEnv.isOwn($0.key, startingWith: "DEBUG_") }.map { "\($0.key)=\($0.value)" }
     }
 
     /// A half-configured harness must never reach the real keychain or Touch ID.
     static func refuseHalfConfigured() {
-        let any = env.keys.contains { $0.hasPrefix("DEVLOGIN_DEBUG_") }
+        let any = env.keys.contains { KeylingEnv.isOwn($0, startingWith: "DEBUG_") }
         guard any, fakeToken == nil || supportDir == nil else { return }
-        FileHandle.standardError.write(Data("keyling: DEVLOGIN_DEBUG_* needs both FAKE_TOKEN and SUPPORT_DIR\n".utf8))
+        FileHandle.standardError.write(Data("keyling: KEYLING_DEBUG_* needs both FAKE_TOKEN and SUPPORT_DIR\n".utf8))
         exit(2)
     }
     #else
@@ -73,5 +86,40 @@ enum Support {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         chmod(folder.path, 0o700)
+    }
+}
+
+/// Where secrets.log lives: ~/Library/Logs/Keyling, next to the update logs. Before the rename it
+/// was ~/Library/Logs/DevLogin; the first use in a process moves what is still there.
+enum LogFolder {
+    static let url: URL = {
+        if DebugSeams.harness { return Support.folder }
+        let logs = Home.url.appendingPathComponent("Library/Logs", isDirectory: true)
+        let folder = logs.appendingPathComponent("Keyling", isDirectory: true)
+        moveOldLogs(from: logs.appendingPathComponent("DevLogin", isDirectory: true), to: folder)
+        return folder
+    }()
+
+    static func path(_ name: String) -> String { url.appendingPathComponent(name).path }
+
+    /// Moves each plain file the new folder doesn't have yet, keeping its mode. Links, folders and
+    /// files already in the new folder stay where they are; the old folder goes once it is empty.
+    static func moveOldLogs(from old: URL, to new: URL) {
+        guard isRealFolder(old.path) else { return }
+        try? FileManager.default.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard isRealFolder(new.path) else { return }
+        chmod(new.path, 0o700)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: old.path)) ?? [] {
+            let from = old.appendingPathComponent(name).path
+            var info = stat()
+            guard lstat(from, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+            _ = renamex_np(from, new.appendingPathComponent(name).path, UInt32(RENAME_EXCL))
+        }
+        rmdir(old.path)
+    }
+
+    private static func isRealFolder(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }
 }

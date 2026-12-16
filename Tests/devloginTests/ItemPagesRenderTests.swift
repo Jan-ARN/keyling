@@ -7,7 +7,7 @@ import XCTest
 /// with and without icons, long names, emails and paths, a locked and an unlocked secret, unsaved
 /// edits, and the icon picker. Fixture data only:
 ///
-///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k DEVLOGIN_DEBUG_FAKE_TOKEN=x DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
+///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k KEYLING_DEBUG_FAKE_TOKEN=x KEYLING_DEBUG_SUPPORT_DIR=/tmp/k/support \
 ///       swift test --filter ItemPagesRenderTests
 @MainActor
 final class ItemPagesRenderTests: XCTestCase {
@@ -15,7 +15,7 @@ final class ItemPagesRenderTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }
         guard DebugSeams.harness, let support = DebugSeams.supportDir else {
-            throw XCTSkip("set DEVLOGIN_DEBUG_FAKE_TOKEN and DEVLOGIN_DEBUG_SUPPORT_DIR too, so no real log is drawn")
+            throw XCTSkip("set KEYLING_DEBUG_FAKE_TOKEN and KEYLING_DEBUG_SUPPORT_DIR too, so no real log is drawn")
         }
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
