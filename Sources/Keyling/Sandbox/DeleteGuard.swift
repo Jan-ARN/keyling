@@ -613,10 +613,19 @@ enum DeleteGuard {
         if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), canonical(input.cwd).hasPrefix(home + "/") {
             return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
         }
-        if sandboxed, input.tool == "Bash",
-           let git = GitSafetyChanges.predict(input.command, cwd: canonical(input.cwd), home: home, support: canonical(support)) {
+        let git: GitSafetyChanges.Prediction?
+        do {
+            git = sandboxed && input.tool == "Bash"
+                ? try GitSafetyChanges.predict(input.command, cwd: canonical(input.cwd), home: home, support: canonical(support)) : nil
+        } catch {
+            return Decision(code: 2, message: """
+            Keyling stopped this git command before it ran: it would change files that control Claude's safety checks. \(error)
+            Do not work around it with another command that changes them.\(AgentRules.hint)
+            """, log: "unpinned git change: \(error)\nCommand: \(input.command)")
+        }
+        if let git {
             let question = GitSafetyChanges.ask(git.changes, repo: git.repo, home: home)
-            let log = question.title + "\n" + question.body + "\nCommand: \(input.command)"
+            let log = question.title + "\n" + question.body + "\nCommand: \(input.command)\nRuns: \(git.command)"
             do {
                 try confirm(question)
             } catch {
@@ -628,8 +637,15 @@ enum DeleteGuard {
                 \(question.body)
                 """, log: "refused git change\n" + log)
             }
-            return withPass(input, deletes: [], writes: git.changes.map(\.path), reason: "The user approved these changes in Keyling",
-                            log: "approved git change\n" + log, issuePass: issuePass)
+            // The popup may stay open for minutes; a ref moved meanwhile would write what the user never saw.
+            guard GitSafetyChanges.stillPinned(git) else {
+                return Decision(code: 2, message: """
+                Keyling stopped this git command: a branch or commit it uses moved while the user was deciding, so the \
+                approval no longer matches what git would write. Run the same command again to show the user the new version.
+                """, log: "git target moved after approval\n" + log)
+            }
+            return withPass(input, command: git.command, deletes: [], writes: git.changes.map(\.path),
+                            reason: "The user approved these changes in Keyling", log: "approved git change\n" + log, issuePass: issuePass)
         }
         guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
 
@@ -680,17 +696,19 @@ enum DeleteGuard {
             let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
             return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
         }
-        return withPass(input, deletes: guarded, writes: [], reason: "The user approved this delete in Keyling",
+        return withPass(input, command: input.command, deletes: guarded, writes: [], reason: "The user approved this delete in Keyling",
                         log: "approved\n" + log, issuePass: issuePass)
     }
 
     /// The command with a one-time pass in front, for keyling-shell.
-    private static func withPass(_ input: Input, deletes: [String], writes: [String], reason: String, log: String,
+    /// `command` may differ from what Claude sent (`GitSafetyChanges.Prediction.command`); "allow" or
+    /// "ask" is judged on what Claude sent.
+    private static func withPass(_ input: Input, command: String, deletes: [String], writes: [String], reason: String, log: String,
                                  issuePass: (String, [String], [String]) throws -> String) -> Decision {
         do {
-            let token = try issuePass(input.command, deletes, writes)
+            let token = try issuePass(command, deletes, writes)
             var fields = input.fields
-            fields["command"] = ShellSandbox.marker(token) + " " + input.command
+            fields["command"] = ShellSandbox.marker(token) + " " + command
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
                 "permissionDecision": approvedDecision(input.command),
