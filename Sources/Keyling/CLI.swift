@@ -411,8 +411,8 @@ private func performFill(account: Account, id: String, field: String, target: St
         }
         do {
             try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", simulator], stdin: value, secret: value)
-            try rememberPasteboard(value)
-            guard FillTools.clearLater(device: simulator, value: value) else {
+            try FillTools.rememberPasteboard(id: id)
+            guard FillTools.clearLater(device: simulator, id: id) else {
                 throw CLIError("could not start the timer that clears the pasteboard")
             }
         } catch {
@@ -454,30 +454,20 @@ private func add(_ args: CommandArgs) throws {
 
 // MARK: - iOS pasteboard cleanup
 
-/// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
-/// to clear the Mac clipboard only if it still holds our value.
-private let pasteboardStateURL = Home.caches
-    .appendingPathComponent("Keyling/pasteboard-sha256")
-
-private func rememberPasteboard(_ value: String) throws {
-    try FileManager.default.createDirectory(at: pasteboardStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Hex.sha256(value).write(to: pasteboardStateURL, atomically: true, encoding: .utf8)
-}
-
 /// Right away, after a failed fill: the simulator's pasteboard, and the Mac's if it holds the value.
 private func clearPasteboards(device: String, value: String) {
     _ = try? FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device], stdin: "", secret: nil)
     if let current = NSPasteboard.general.string(forType: .string), current == value { NSPasteboard.general.clearContents() }
-    try? FileManager.default.removeItem(at: pasteboardStateURL)
+    FillTools.forgetPasteboard()
 }
 
 private func clear(device: String?) throws {
     if let device, !FillTools.isSimulator(device) { throw CLIError("--device must be a simulator UDID or booted") }
     try FillTools.run(FillTools.xcrun, ["simctl", "pbcopy", device ?? "booted"], stdin: "", secret: nil)
-    if let hash = try? String(contentsOf: pasteboardStateURL, encoding: .utf8),
-       let current = NSPasteboard.general.string(forType: .string), Hex.sha256(current) == hash {
+    if let id = FillTools.pasteboardOwner(), let value = try? Keychain.password(id),
+       NSPasteboard.general.string(forType: .string) == value {
         NSPasteboard.general.clearContents()
     }
-    try? FileManager.default.removeItem(at: pasteboardStateURL)
+    FillTools.forgetPasteboard()
     print("ok: pasteboard cleared")
 }

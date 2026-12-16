@@ -73,3 +73,35 @@ final class FillToolSignatureTests: XCTestCase {
         XCTAssertTrue(out.contains("Android Debug Bridge"))
     }
 }
+
+final class FillPasteboardTests: XCTestCase {
+    func testClearLaterArgvNamesTheLoginNotAHashOfThePassword() {
+        let argv = FillTools.clearLaterArguments(device: "booted", id: "demo")
+        XCTAssertEqual(argv, [ChildProcess.ownExecutable, FillTools.clearLaterCommand, "booted", "demo"])
+    }
+
+    func testClearLaterRefusesBadArgumentsWithoutWaiting() {
+        var asked = false
+        for args in [["booted"], ["--set", "demo"], ["booted", ""], ["booted", "-x"], ["booted", "a\nb"]] {
+            XCTAssertEqual(FillTools.clearLaterMain(args) { _ in asked = true; return nil }, 2, "\(args)")
+        }
+        XCTAssertFalse(asked)
+    }
+
+    func testPasteboardStateHoldsTheIdAndDropsTheOldHash() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let legacy = folder.appendingPathComponent("pasteboard-sha256")
+        try Hex.sha256("hunter2").write(to: legacy, atomically: true, encoding: .utf8)
+        let owner = folder.appendingPathComponent("pasteboard-login")
+
+        try FillTools.rememberPasteboard(id: "demo", at: owner)
+        XCTAssertEqual(try String(contentsOf: owner, encoding: .utf8), "demo")
+        XCTAssertEqual(FillTools.pasteboardOwner(at: owner), "demo")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+
+        FillTools.forgetPasteboard(at: owner)
+        XCTAssertNil(FillTools.pasteboardOwner(at: owner))
+    }
+}
