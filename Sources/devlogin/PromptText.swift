@@ -33,8 +33,6 @@ enum PromptText {
 
     static func quoted(_ text: String, cap: Int = 80) -> String { "“\(clean(text, cap: cap).replacingOccurrences(of: "”", with: "\""))”" }
 
-    static func reason(_ text: String) -> String { clean(text) }
-
     // MARK: Touch ID prompts
 
     /// Between the parts of a prompt. Apple documents `localizedReason` only as one short string

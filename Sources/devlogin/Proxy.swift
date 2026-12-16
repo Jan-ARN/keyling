@@ -40,7 +40,7 @@ enum Proxy {
         }
     }
 
-    /// 1-4: who is calling, by the kernel's account, and the session it belongs to.
+    /// Who is calling, by the kernel's account, and the session it belongs to.
     private static func identify(_ fd: Int32, profile: ProxyProfile, listener: TCPListenerID?) throws -> (SessionTable.Session, pid_t) {
         if let listener {
             guard let found = TCPPeer.identify(fd, listener: listener) else {
@@ -79,7 +79,7 @@ enum Proxy {
         log.path = head.path
         if let refusal = profile.admit(head, session.policy) { throw ProxyRefusal(403, "browser-origin", refusal) }
 
-        // 5: the capability, for hosts that would get the real credential.
+        // The capability, for hosts that would get the real credential.
         let host = fixedHost ?? head.host
         let anonymous = fixedHost != nil && head.header("authorization") == nil && profile.publicRead(head.method, head.path)
         let injects = !anonymous && (fixedHost != nil || profile.injectHosts.contains(head.host))
@@ -96,7 +96,7 @@ enum Proxy {
             throw ProxyRefusal(421, "unknown-host", "blocked by Keyling: \(head.host) is not a GitHub host")
         }
 
-        // 6: the policy first, so a request that would be refused never raises Touch ID.
+        // The policy first, so a request that would be refused never raises Touch ID.
         var body: [UInt8]
         do { body = try reader.readBody(head.body, cap: profile.bodyCap(host, head.path)) } catch {
             throw ProxyRefusal(400, "bad-body", "blocked by Keyling: \(error)")
@@ -115,7 +115,7 @@ enum Proxy {
         case .unknownHost: throw ProxyRefusal(421, "unknown-host", "blocked by Keyling: \(head.host) is not a GitHub host")
         }
 
-        // 7: the window, checked on every request; then step-up.
+        // The window is checked on every request, before step-up.
         let key = WindowStore.Key(id: session.id, digest: session.digest)
         let secret = injects ? try unlockedSecret(key, session: session, head: head) : nil
         if case .stepUp(let rule, let detail) = decision {
@@ -277,7 +277,8 @@ struct ProxyRefusal: Error {
         let body = String(message.dropFirst(prefix.count))
         let kind: ExitKind
         if rule == "locked" || rule == "cdhash" || rule.hasSuffix(":background") || rule.hasSuffix(":not-confirmed") {
-            if case .retryLater = ExitKind.classify(message: body) { kind = ExitKind.classify(message: body) } else { kind = .needsUser }
+            let classified = ExitKind.classify(message: body)
+            if case .retryLater = classified { kind = classified } else { kind = .needsUser }
         } else {
             kind = .refused
         }

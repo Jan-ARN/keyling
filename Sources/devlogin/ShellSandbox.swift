@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// `keyling-shell`: Claude Code's `CLAUDE_CODE_SHELL_PREFIX`. Claude Code hands it the shell string
@@ -36,9 +35,7 @@ enum ShellSandbox {
                       folder: URL = passFolder) throws -> String {
         try Support.ensureFolder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var bytes = [UInt8](repeating: 0, count: 16)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw CLIError("no randomness") }
-        let token = bytes.map { String(format: "%02x", $0) }.joined()
+        guard let token = Hex.random(byteCount: 16) else { throw CLIError("no randomness") }
         let pass = Pass(command: command, paths: paths, writes: writes, expires: now.addingTimeInterval(passLifetime))
         let data = try JSONEncoder().encode(pass)
         let path = folder.appendingPathComponent(token).path
@@ -85,11 +82,6 @@ enum ShellSandbox {
         let after = shellString[i...]
         guard after.isEmpty || after.hasPrefix(" < /dev/null") || after.hasPrefix(" && ") else { return nil }
         return payload
-    }
-
-    /// Takes the pass out of the folder (one use) and returns it if it belongs to this exact command.
-    static func redeem(_ shellString: String, now: Date = Date(), folder: URL = passFolder) -> Pass? {
-        redeemExplained(shellString, now: now, folder: folder).pass
     }
 
     /// The pass, or why there is none: an approved delete that still fails must say which check refused it.
@@ -632,19 +624,20 @@ enum ShellSandbox {
         let ownPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
             .deletingLastPathComponent().appendingPathComponent("keyling").path
         let shell = "/bin/zsh"
-        if let server = trustedServer(shellString, home: home) {
-            for name in ProcessInfo.processInfo.environment.keys
-            where name.hasPrefix("DYLD_") || ["NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT"].contains(name) {
+        // Outside the sandbox no variable may make the program load other code.
+        func unsetCodeLoadingVariables(_ extra: [String]) {
+            let names = ["NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT"] + extra
+            for name in ProcessInfo.processInfo.environment.keys where name.hasPrefix("DYLD_") || names.contains(name) {
                 unsetenv(name)
             }
+        }
+        if let server = trustedServer(shellString, home: home) {
+            unsetCodeLoadingVariables([])
             return executeSearchingPath(server)
         }
         if isTrustedHook(shellString, home: home, ownPath: ownPath) {
-            // Outside the sandbox: no variable may make the shell or the hook load other code.
-            for name in ProcessInfo.processInfo.environment.keys
-            where name.hasPrefix("DYLD_") || ["ZDOTDIR", "BASH_ENV", "ENV", "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT", "GIT_CONFIG_PARAMETERS"].contains(name) {
-                unsetenv(name)
-            }
+            // The hook runs through the shell, so its startup files and git's config count too.
+            unsetCodeLoadingVariables(["ZDOTDIR", "BASH_ENV", "ENV", "GIT_CONFIG_PARAMETERS"])
             setenv("PATH", "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1)
             return execute([shell, "-f", "-c", shellString])
         }
@@ -660,12 +653,13 @@ enum ShellSandbox {
                 FileHandle.standardError.write(Data("keyling: The user's approval could not be used (\(why)). What it approved will fail in this call; tell the user, do not retry another way.\n".utf8))
             }
         }
-        let git = gitAllowance(evalPayload(shellString) ?? "", pass: redeemed.pass, cwd: FileManager.default.currentDirectoryPath,
-                               home: DeleteGuard.canonical(home))
         // Only Bash calls arrive wrapped in `eval`.
+        let payload = evalPayload(shellString)
+        let git = gitAllowance(payload ?? "", pass: redeemed.pass, cwd: FileManager.default.currentDirectoryPath,
+                               home: DeleteGuard.canonical(home))
         let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
-                              hook: evalPayload(shellString) == nil)
+                              hook: payload == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
         // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.

@@ -235,3 +235,15 @@ final class ProxyLogTests: XCTestCase {
         XCTAssertTrue(out.contains("accept: */*"))
     }
 }
+
+/// Hands out at most `step` bytes per read, so the reader's buffering is exercised.
+struct BufferSource: ByteSource {
+    var bytes: [UInt8]
+    var step: Int = 7
+
+    mutating func read(max: Int) throws -> [UInt8] {
+        let n = min(max, step, bytes.count)
+        defer { bytes.removeFirst(n) }
+        return Array(bytes.prefix(n))
+    }
+}

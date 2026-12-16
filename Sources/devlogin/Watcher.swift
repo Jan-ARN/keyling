@@ -383,7 +383,7 @@ final class Watcher {
     /// so a noisy scan can't flood the list.
     func keyEvents(new: KeyScan.Report, old: KeyScan.Report?) -> [WatchEvent] {
         let known = Set(old?.findings.map(\.fingerprint) ?? [])
-        let short = { (path: String) in path.hasPrefix(self.home + "/") ? "~" + path.dropFirst(self.home.count) : path }
+        let short = { (path: String) in Home.tilde(path, home: self.home) }
         let fresh = new.keys.filter { !known.contains($0.fingerprint) }
         if fresh.count > 1 {
             var kinds: [String: Int] = [:]

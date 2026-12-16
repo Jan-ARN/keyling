@@ -400,12 +400,14 @@ private struct ShimmerLines: View {
         }
         .overlay {
             if !reduceMotion {
-                TimelineView(.animation) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                    GeometryReader { geo in
-                        LinearGradient(colors: [.clear, .white.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: geo.size.width * 0.35)
-                            .offset(x: (geo.size.width * 1.35) * t - geo.size.width * 0.35)
+                MotionGate { moving in
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
+                        let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                        GeometryReader { geo in
+                            LinearGradient(colors: [.clear, .white.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: geo.size.width * 0.35)
+                                .offset(x: (geo.size.width * 1.35) * t - geo.size.width * 0.35)
+                        }
                     }
                 }
                 .blendMode(.plusLighter)

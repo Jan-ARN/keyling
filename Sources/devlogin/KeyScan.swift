@@ -133,7 +133,7 @@ enum KeyScan {
         else { return nil }
         let line = (fs["line"] as? Int) ?? (fs["line"] as? NSNumber)?.intValue ?? 0
         let bytes = Data(raw.utf8)
-        return Located(finding: Finding(detector: detector, file: file, line: line, fingerprint: String(FillTools.sha256(raw).prefix(8))),
+        return Located(finding: Finding(detector: detector, file: file, line: line, fingerprint: String(Hex.sha256(raw).prefix(8))),
                        raw: bytes)
     }
 
@@ -215,9 +215,8 @@ enum KeyScan {
         if !codeFolders.isEmpty {
             all += try run(roots: codeFolders, include: workspaceIncludePatterns)
         }
-        // Same key, same file, same line once.
-        var seen = Set<Finding>()
-        return all.filter { seen.insert($0.finding).inserted }
+        var reportedFindings = Set<Finding>()
+        return all.filter { reportedFindings.insert($0.finding).inserted }
     }
 
     static func report(_ located: [Located], date: Date = Date(), denied: [String] = []) -> Report {
@@ -300,7 +299,7 @@ enum KeyScan {
         let located = try scan(home: home, extra: extra)
         let report = report(located, denied: lastDenied)
         save(report)
-        let short = { (path: String) in path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path }
+        let short = { (path: String) in Home.tilde(path, home: home) }
         if !lastDenied.isEmpty {
             print("Not scanned (macOS didn't allow it): \(lastDenied.map(short).joined(separator: ", "))")
         }

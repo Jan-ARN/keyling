@@ -369,7 +369,7 @@ final class UpdaterTests: XCTestCase {
         if case .success = Prebuilt.unpack(dir.appendingPathComponent("two.zip"), into: dir.appendingPathComponent("out2")) { XCTFail("a second entry") }
         try Data("not a zip".utf8).write(to: dir.appendingPathComponent("bad.zip"))
         if case .success = Prebuilt.unpack(dir.appendingPathComponent("bad.zip"), into: dir.appendingPathComponent("out3")) { XCTFail("garbage") }
-        XCTAssertEqual(try Prebuilt.sha256(ofFile: dir.appendingPathComponent("bad.zip")), "a3989126344744ef800dbc88bf7e744853f3f2eac75c9ab3301f4e845ef22078")
+        XCTAssertEqual(try Hex.sha256(ofFile: dir.appendingPathComponent("bad.zip")), "a3989126344744ef800dbc88bf7e744853f3f2eac75c9ab3301f4e845ef22078")
     }
 
     func testSwapResult() {
@@ -488,7 +488,7 @@ final class UpdaterTests: XCTestCase {
             try zip(app, to: zipFile)
             let home = root.appendingPathComponent("home")
             let (code, out) = try runBash([checkout.appendingPathComponent("build.sh").path, "install-prebuilt", "--pid", "999999", "--expect", head,
-                                           "--zip", zipFile.path, "--sha256", try sha ?? Prebuilt.sha256(ofFile: zipFile), "--source", checkout.path],
+                                           "--zip", zipFile.path, "--sha256", try sha ?? Hex.sha256(ofFile: zipFile), "--source", checkout.path],
                                           env: ["HOME": home.path, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
                                                 "KEYLING_SIGN_KEYCHAIN": home.appendingPathComponent("none").path, "KEYLING_SIGN_IDENTITY": noIdentity])
             XCTAssertEqual(code, 1, out)

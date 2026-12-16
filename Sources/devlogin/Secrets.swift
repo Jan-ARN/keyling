@@ -78,7 +78,7 @@ struct SecretRecord: Codable, Equatable {
             withUnsafeBytes(of: UInt32(part.count).bigEndian) { hasher.update(bufferPointer: $0) }
             hasher.update(data: part)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return Hex.string(hasher.finalize())
     }
 
     /// Expiry and renew link: from the sealed policy, or from the unsealed v1 fields.
@@ -160,7 +160,7 @@ enum Expiry {
 /// ECIES to a Secure Enclave key: a fresh ephemeral key agrees with the recipient, HKDF makes
 /// the AES-GCM key, and the policy bytes are the associated data.
 enum SecretCrypto {
-    /// Kept on purpose after the rename to Keyling: the HKDF info of every sealed secret; changing it breaks decryption.
+    /// The HKDF info of every sealed secret; changing it breaks decryption.
     private static let info = Data("devlogin secret v1".utf8)
 
     static func seal(_ value: String, policy: Data, recipient: P256.KeyAgreement.PublicKey) throws
@@ -190,7 +190,7 @@ enum SecretCrypto {
 }
 
 enum Secrets {
-    /// Kept on purpose after the rename to Keyling: the keychain service of every stored secret.
+    /// The keychain service of every stored secret; changing it orphans them.
     static let service = "dev-login-secret"
     /// Swapped for a file store in the DEBUG harness and a memory store in tests.
     static var store: RecordStore = DebugSeams.harness ? FileRecordStore() : KeychainRecordStore() {
@@ -269,11 +269,6 @@ enum Secrets {
         let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
         guard FileManager.default.isExecutableFile(atPath: resolved) else { throw CLIError("\(resolved) is not executable") }
         return resolved
-    }
-
-    static func sha256(ofFile path: String) throws -> String {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: Storage
@@ -422,7 +417,7 @@ enum SecretOps {
     static func pin(_ policy: inout SecretPolicy, program: String) throws {
         policy.requestedPath = program
         policy.binary = try Secrets.resolvedPath(program)
-        policy.binarySHA256 = try Secrets.sha256(ofFile: policy.binary)
+        policy.binarySHA256 = try Hex.sha256(ofFile: URL(fileURLWithPath: policy.binary))
         if policy.isProxy {
             guard let cdhash = CodeHash.ofFile(policy.binary) else { throw CLIError("\(policy.binary) has no valid code signature") }
             policy.cdhash = cdhash
@@ -430,19 +425,12 @@ enum SecretOps {
     }
 
     /// Validates, pins the program and seals the value. Replacing an existing id needs Touch ID,
-    /// so nobody can quietly swap in their own token.
-    @discardableResult
-    static func add(id: String, program: String, envVar: String, windowMinutes: Int, expires: Date?,
-                    renewURL: String?, value: String, presence: Presence = .touchID) throws -> SecretPolicy {
-        try add(id: id, program: program, envVar: envVar, windowMinutes: windowMinutes, expires: expires,
-                renewURL: renewURL, value: value, options: nil, presence: presence)
-    }
-
-    /// `options` names a proxy profile (posthog, discord, or one an add-on brings) and what it needs;
-    /// nil keeps the old behaviour: gh goes through its proxy, anything else gets the value in `envVar`.
+    /// so nobody can quietly swap in their own token. `options` names a proxy profile (posthog,
+    /// discord, or one an add-on brings) and what it needs; nil keeps the old behaviour: gh goes
+    /// through its proxy, anything else gets the value in `envVar`.
     @discardableResult
     static func add(id: String, program: String, envVar: String?, windowMinutes: Int, expires: Date?,
-                    renewURL: String?, value: String, options: ProfileOptions?, presence: Presence = .touchID) throws -> SecretPolicy {
+                    renewURL: String?, value: String, options: ProfileOptions? = nil, presence: Presence = .touchID) throws -> SecretPolicy {
         guard !id.isEmpty, id == slugify(id) else { throw CLIError("id may only contain lowercase letters, digits and dashes") }
         let profile: ProxyProfile? = try options.map {
             guard let p = ProxyProfile.named($0.profile), p.name != ProxyProfile.github.name else {

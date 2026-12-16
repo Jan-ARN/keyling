@@ -1,5 +1,4 @@
 import CoreServices
-import CryptoKit
 import Foundation
 
 /// What Watch remembers between runs: autostart files, the crontab and the safety switches.
@@ -91,7 +90,7 @@ enum WatchAutostart {
 
     static let crontabKey = "crontab"
 
-    static func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    static func sha(_ data: Data) -> String { Hex.sha256(data) }
 
     /// `Program` or `ProgramArguments` of a launchd plist.
     static func programArguments(_ data: Data) -> [String]? {

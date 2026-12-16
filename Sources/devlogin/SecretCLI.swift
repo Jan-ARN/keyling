@@ -60,7 +60,7 @@ enum SecretCLI {
 
     static var lazyUnlockPath: String { Support.path("lazy-unlock") }
 
-    // DEVLOGIN_NO_PROMPT is kept after the rename to Keyling: background jobs already set it.
+    // Background jobs already set DEVLOGIN_NO_PROMPT.
     private static var noPrompt: Bool {
         let env = ProcessInfo.processInfo.environment
         return env["KEYLING_NO_PROMPT"] == "1" || env["DEVLOGIN_NO_PROMPT"] == "1"
@@ -82,7 +82,7 @@ enum SecretCLI {
                 print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
             }
         case "repin":
-            let args = try ArgList(Array(raw.dropFirst()), allowed: ["exec"])
+            let args = try CommandArgs(Array(raw.dropFirst()), options: ["exec"])
             guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]") }
             let policy = try repinAndUnlock(id, program: args.options["exec"])
             print("ok: \(id) now trusts \(policy.binary) and is unlocked")
@@ -133,7 +133,7 @@ enum SecretCLI {
         guard let sub = raw.first else { throw CLIError("usage: keyling secret <add|list|remove|setup-gh|expires|renew-url|window|environment> …", kind: .usage) }
         // `keyling secret repin` is the same command as `keyling repin`.
         if sub == "repin" { return try run(["repin"] + raw.dropFirst()) }
-        let args = try ArgList(Array(raw.dropFirst()), allowed: sub == "setup-gh" ? ["user"]
+        let args = try CommandArgs(Array(raw.dropFirst()), options: sub == "setup-gh" ? ["user"]
             : sub == "add" ? ["exec", "env", "profile", "window", "expires", "renew-url", "upstream", "environment", "tier", "port",
                               "origin-port", "projects"] : [])
         switch sub {
@@ -255,7 +255,7 @@ enum SecretCLI {
         var grants: [ExecEnv.Grant] = []
         for item in items {
             let capability = Capability.make()
-            let (open, port) = try Agent.openSessionWithPort(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
+            let (open, port) = try Agent.openSession(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
             // In the background a locked secret doesn't stop the program: its requests get a
             // fast "403 locked" while the program's other secrets (tier C) keep working.
             if !open, !noPrompt {
@@ -291,7 +291,7 @@ enum SecretCLI {
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
 
         let capability = Capability.make()
-        let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt)
+        let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt).open
         if !open {
             if noPrompt { throw lockedInBackground(id) }
             if !lazyUnlock {
@@ -356,7 +356,7 @@ enum SecretCLI {
         #endif
         guard (try? Secrets.resolvedPath(policy.requestedPath)) == policy.binary else { return false }
         if policy.isProxy { return CodeHash.ofFile(policy.binary) == policy.cdhash }
-        return (try? Secrets.sha256(ofFile: policy.binary)) == policy.binarySHA256
+        return (try? Hex.sha256(ofFile: URL(fileURLWithPath: policy.binary))) == policy.binarySHA256
     }
 
     /// After a gh upgrade: background callers fail quietly; interactive ones get one combined
@@ -506,7 +506,7 @@ enum SecretCLI {
     }
 
     /// `--profile` and what it takes, or nil without one.
-    private static func profileOptions(_ args: ArgList) throws -> ProfileOptions? {
+    private static func profileOptions(_ args: CommandArgs) throws -> ProfileOptions? {
         guard let name = args.options["profile"] else {
             let extra = ["upstream", "environment", "tier", "port", "origin-port", "projects"].filter { args.options[$0] != nil }
             if let first = extra.first { throw CLIError("--\(first) needs --profile", kind: .usage) }
@@ -554,9 +554,8 @@ enum SecretCLI {
 /// exact process the agent bound it to.
 enum Capability {
     static func make() -> String {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { fatalError("no randomness") }
-        return "dlcap_" + bytes.map { String(format: "%02x", $0) }.joined()
+        guard let token = Hex.random(byteCount: 32) else { fatalError("no randomness") }
+        return "dlcap_" + token
     }
 }
 
@@ -600,33 +599,10 @@ enum BrewReceipt {
     }
 }
 
-/// `--key value` options and positional words, for the secret subcommands.
-private struct ArgList {
-    var positional: [String] = []
-    var options: [String: String] = [:]
-
-    /// A misspelled option must fail: `repin gh --exce /path` would otherwise repin the default path.
-    init(_ raw: [String], allowed: Set<String>) throws {
-        var it = raw.makeIterator()
-        while let arg = it.next() {
-            if arg.hasPrefix("--") {
-                let name = String(arg.dropFirst(2))
-                guard allowed.contains(name) else {
-                    throw CLIError("unknown option \(arg)" + (allowed.isEmpty ? "" : " (known: " + allowed.sorted().map { "--" + $0 }.joined(separator: ", ") + ")"))
-                }
-                guard let value = it.next() else { throw CLIError("missing value for \(arg)") }
-                options[name] = value
-            } else {
-                positional.append(arg)
-            }
-        }
-    }
-}
-
 /// One line per use in ~/Library/Logs/DevLogin/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
-        // Kept on purpose after the rename to Keyling: the existing log folder.
+        // Where existing secrets.log files are.
         let folder = DebugSeams.harness ? Support.folder
             : Home.url.appendingPathComponent("Library/Logs/DevLogin")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

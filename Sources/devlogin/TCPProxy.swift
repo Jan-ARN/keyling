@@ -96,7 +96,7 @@ enum TCPPeer {
         let pid = session.pid
         guard let before = identity(pid),
               holdsConnection(pid: pid, localPort: remotePort, foreignPort: listenerPort),
-              let cdhash = session.policy.cdhash, let code = guestCode(pid: pid)
+              let cdhash = session.policy.cdhash, let code = CodeSigning.guest(pid: pid)
         else { return nil }
         let peer = PeerIdentity(pid: pid, pidversion: before.pidversion, code: code)
         guard peer.satisfies(CodeHash.requirement(cdhash: cdhash)), peer.isIntact,
@@ -160,12 +160,5 @@ enum TCPPeer {
             return true
         }
         return false
-    }
-
-    private static func guestCode(pid: pid_t) -> SecCode? {
-        var code: SecCode?
-        let attributes = [kSecGuestAttributePid: pid] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess else { return nil }
-        return code
     }
 }

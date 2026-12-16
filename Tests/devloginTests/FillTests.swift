@@ -61,6 +61,12 @@ final class FillToolSignatureTests: XCTestCase {
         XCTAssertEqual(try FillTools.run("/bin/cat", [], stdin: "x", secret: nil, requirement: "anchor apple"), "x")
     }
 
+    func testARefusedToolNeverRuns() throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("keyling-refused-\(UUID().uuidString)").path
+        XCTAssertThrowsError(try FillTools.run("/usr/bin/touch", [marker], stdin: "", secret: nil, requirement: FillTools.adbRequirement))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
+    }
+
     func testTheRealAdbPassesIfInstalled() throws {
         guard let adb = try? FillTools.adb() else { throw XCTSkip("no adb here") }
         let out = try FillTools.run(adb, ["version"], stdin: "", secret: nil, requirement: FillTools.adbRequirement)

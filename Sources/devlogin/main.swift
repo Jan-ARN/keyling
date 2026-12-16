@@ -58,8 +58,8 @@ if let first = arguments.first, cliCommands.contains(first) {
             try WebFill.run(id: arguments.contains("--experiment") ? "experiment" : "-", field: WebFill.probeField, pid: device)
             exit(0)
         } catch {
-            FileHandle.standardError.write(Data("keyling: \(error)\n".utf8))
-            exit(1)
+            FileHandle.standardError.write(Data("keyling: \(ExitKind.message(for: error))\n".utf8))
+            exit(ExitKind.of(error).code)
         }
     case "doctor", "status":
         exit(Doctor.main(short: first == "status"))
@@ -67,11 +67,16 @@ if let first = arguments.first, cliCommands.contains(first) {
         exit(runCLI(arguments))
     }
 }
-// A mistyped command must not open the app window and hang the caller. (Arguments macOS itself
-// passes to an app start with a dash.)
-if let first = arguments.first, !first.hasPrefix("-") {
+// A mistyped command must not open the app window and hang the caller.
+if let first = arguments.first, !isAppLaunchArgument(first) {
     FileHandle.standardError.write(Data("keyling: unknown command '\(first)'. Run `keyling help` for the list.\n".utf8))
     exit(64)
+}
+
+/// What macOS itself passes to an app: Launch Services' `-psn_…` process serial number, and
+/// `-NS…` / `-Apple…` defaults overrides (`-AppleLanguages (de)`) from Xcode or `open --args`.
+func isAppLaunchArgument(_ argument: String) -> Bool {
+    ["-psn_", "-NS", "-Apple"].contains { argument.hasPrefix($0) }
 }
 
 Callers.inApp = true

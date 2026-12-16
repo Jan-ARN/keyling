@@ -340,7 +340,8 @@ struct MascotPose: Equatable {
 }
 
 /// Keyling, alive: blinks every few seconds while awake, z's drift up while asleep, and a short
-/// wiggle when it wakes (an unlock). With Reduce Motion on it holds still.
+/// wiggle when it wakes (an unlock). It settles after a few seconds, eyes open; with Reduce Motion
+/// on it holds still.
 /// `pose` pins one frame (for previews and tests).
 struct AnimatedMascot: View {
     let awake: Bool
@@ -362,8 +363,11 @@ struct AnimatedMascot: View {
             } else if !animated || reduceMotion {
                 frame(MascotPose(awake: awake))
             } else {
-                TimelineView(.periodic(from: .now, by: 0.05)) { timeline in
-                    frame(.at(timeline.date, awake: awake, wiggleFrom: wiggleFrom))
+                MotionGate(isAmbient: true, restartOn: awake) { moving in
+                    TimelineView(.animation(minimumInterval: 0.05, paused: !moving)) { timeline in
+                        let pose = MascotPose.at(timeline.date, awake: awake, wiggleFrom: wiggleFrom)
+                        frame(moving ? pose : MascotPose(awake: awake, snooze: pose.snooze))
+                    }
                 }
             }
         }

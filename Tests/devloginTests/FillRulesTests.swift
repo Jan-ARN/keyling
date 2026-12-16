@@ -250,26 +250,26 @@ final class AndroidFillTests: XCTestCase {
     }
 }
 
-final class LoginArgsTests: XCTestCase {
+final class CommandArgsTests: XCTestCase {
     func testKnownOptionsParse() throws {
-        let fill = try LoginArgs(command: "fill", ["dev-owner", "password", "--target", "web", "--device", "4211"])
+        let fill = try CommandArgs(login: "fill", ["dev-owner", "password", "--target", "web", "--device", "4211"])
         XCTAssertEqual(fill.positional, ["dev-owner", "password"])
         XCTAssertEqual(fill.options, ["target": "web", "device": "4211"])
-        let add = try LoginArgs(command: "add", ["x", "--email", "a@b.c", "--no-agent", "--server", "localhost:3000"])
+        let add = try CommandArgs(login: "add", ["x", "--email", "a@b.c", "--no-agent", "--server", "localhost:3000"])
         XCTAssertEqual(add.flags, ["no-agent"])
         XCTAssertEqual(add.options["server"], "localhost:3000")
-        XCTAssertEqual(try LoginArgs(command: "list", ["--json"]).flags, ["json"])
+        XCTAssertEqual(try CommandArgs(login: "list", ["--json"]).flags, ["json"])
     }
 
     func testMisspelledOptionsFailAndNameTheValidOnes() {
-        XCTAssertThrowsError(try LoginArgs(command: "fill", ["a", "password", "--target", "android", "--devcie", "emulator-5554"])) {
+        XCTAssertThrowsError(try CommandArgs(login: "fill", ["a", "password", "--target", "android", "--devcie", "emulator-5554"])) {
             XCTAssertEqual("\($0)", "unknown option --devcie for fill (known: --device, --target)")
         }
-        XCTAssertThrowsError(try LoginArgs(command: "list", ["--jsn"]))
-        XCTAssertThrowsError(try LoginArgs(command: "remove", ["x", "--force"])) {
+        XCTAssertThrowsError(try CommandArgs(login: "list", ["--jsn"]))
+        XCTAssertThrowsError(try CommandArgs(login: "remove", ["x", "--force"])) {
             XCTAssertEqual("\($0)", "unknown option --force for remove")
         }
-        XCTAssertThrowsError(try LoginArgs(command: "fill", ["a", "password", "--target"])) {
+        XCTAssertThrowsError(try CommandArgs(login: "fill", ["a", "password", "--target"])) {
             XCTAssertTrue("\($0)".hasPrefix("missing value for --target"))
         }
     }
