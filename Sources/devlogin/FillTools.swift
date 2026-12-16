@@ -50,22 +50,17 @@ enum FillTools {
     @discardableResult
     static func run(_ tool: String, _ args: [String], stdin input: String, secret: String?, expectSilence: Bool = false,
                     requirement: String? = nil, afterInput: String = "") throws -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: tool)
-        p.arguments = args
-        p.environment = environment()
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
-        p.standardInput = inPipe
-        p.standardOutput = outPipe
-        p.standardError = errPipe
-        try p.run()
-        // The kernel's view of the code now running in that pid, so a swapped file can't slip in
-        // between a check of the path and the exec.
-        if let requirement, !CodeSigning.satisfies(pid: p.processIdentifier, requirement) {
-            p.terminate()
-            p.waitUntilExit()
+        let pid = try spawnSuspended(tool, args, stdin: inPipe, stdout: outPipe, stderr: errPipe)
+        // The kernel's view of the code in that pid, so a file swapped after a check of the path
+        // can't slip in. The child is still suspended: it can't exit before the check (a quick
+        // `adb version` used to, and then read as unsigned), and a refused tool never runs at all.
+        if let requirement, !CodeSigning.satisfies(pid: pid, requirement) {
+            kill(pid, SIGKILL)
+            _ = waitForExit(pid)
             throw CLIError("\(tool) is not signed by its vendor (expected \(requirement)); refusing to give it the \(secret == nil ? "input" : "secret")")
         }
+        kill(pid, SIGCONT)
         // Both pipes are drained at once, so a tool that fills one while we wait on the other can't stall.
         let errBox = DataBox()
         let reading = DispatchGroup()
@@ -78,7 +73,7 @@ enum FillTools {
         try inPipe.fileHandleForWriting.close()
         let output = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         reading.wait()
-        p.waitUntilExit()
+        let exitStatus = waitForExit(pid)
         let errors = String(decoding: errBox.data, as: UTF8.self)
         // adb shell exits 0 even when `input` fails, so any output counts as a failure there,
         // except the lines adb prints about its own server.
@@ -87,13 +82,47 @@ enum FillTools {
         var said = complaints.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if let secret, !secret.isEmpty { said = said.replacingOccurrences(of: secret, with: "•••") }
         let name = URL(fileURLWithPath: tool).lastPathComponent
-        guard p.terminationStatus == 0, !expectSilence || said.isEmpty else {
-            throw CLIError("\(name) failed: \(said.isEmpty ? "exit \(p.terminationStatus)" : said)" + afterInput)
+        guard exitStatus == 0, !expectSilence || said.isEmpty else {
+            throw CLIError("\(name) failed: \(said.isEmpty ? "exit \(exitStatus)" : said)" + afterInput)
         }
         return output
     }
 
     private final class DataBox: @unchecked Sendable { var data = Data() }
+
+    /// Starts `tool` stopped before its first instruction; SIGCONT lets it run. Only the three
+    /// pipes reach it (POSIX_SPAWN_CLOEXEC_DEFAULT).
+    private static func spawnSuspended(_ tool: String, _ args: [String], stdin: Pipe, stdout: Pipe, stderr: Pipe) throws -> pid_t {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, stdin.fileHandleForReading.fileDescriptor, 0)
+        posix_spawn_file_actions_adddup2(&actions, stdout.fileHandleForWriting.fileDescriptor, 1)
+        posix_spawn_file_actions_adddup2(&actions, stderr.fileHandleForWriting.fileDescriptor, 2)
+        let cArgs = ([tool] + args).map { strdup($0) } + [nil]
+        let cEnv = environment().map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (cArgs + cEnv).forEach { free($0) } }
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, tool, &actions, &attributes, cArgs, cEnv)
+        // The child holds its own copies now; ours would keep the pipes from ever reaching EOF.
+        try? stdin.fileHandleForReading.close()
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
+        guard status == 0 else { throw CLIError("could not start \(tool): \(String(cString: strerror(status)))") }
+        return pid
+    }
+
+    /// The exit code, or 128 + the signal that killed it.
+    private static func waitForExit(_ pid: pid_t) -> Int32 {
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+    }
 
     // MARK: Android
 
