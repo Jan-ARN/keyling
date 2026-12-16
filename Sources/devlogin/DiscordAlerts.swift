@@ -99,7 +99,7 @@ final class AlertCenter {
 
     /// Only agents: a dev server or the user's own terminal waiting on a locked secret is not news.
     func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
-        guard caller.callerClass == .claudeCode else { return }
+        guard caller.callerClass != .human else { return }
         let (who, repo) = Self.origin(caller: caller, pid: pid)
         tracker.begin(key, kind: kind, secretId: secretId, who: who, repo: repo)
     }

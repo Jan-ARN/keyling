@@ -124,6 +124,13 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(isDenied(check("POST", "/repos/a/b/issues", host: "uploads.github.com")))
     }
 
+    func testUnknownCallerGetsTheAgentRules() {
+        XCTAssertEqual(check("POST", "/repos/a/b/releases", caller: .unknown),
+                       .deny(rule: "release-create:unknown", message: "blocked by Keyling: releases are not for agents"))
+        XCTAssertTrue(isDenied(check("DELETE", "/repos/a/b", caller: .unknown)), "no Touch ID step-up for a hard deny")
+        XCTAssertTrue(isDenied(graphql("mutation { deleteIssue(input: {}) { clientMutationId } }", caller: .unknown)))
+    }
+
     func testGraphQLReadsAndAllowedMutations() {
         XCTAssertEqual(graphql("{ viewer { login } }"), .allow(rule: "graphql-read"))
         XCTAssertEqual(graphql("query Q($n: Int = 3) { repository(owner: \"a\", name: \"b\") { issues(first: $n) { nodes { id } } } }"),

@@ -26,34 +26,59 @@ enum Callers {
     /// How many ancestors the label names. All `limit` are checked for Claude Code.
     static let shown = 5
 
-    /// Ancestors of `pid`, nearest first, starting with its parent.
-    static func describe(pid: pid_t, limit: Int = 8) -> CallerInfo { describe(from: parent(of: pid), limit: limit) }
+    /// Ancestors of `pid`, nearest first, starting with its parent. `pid` itself is checked for a
+    /// sandbox: an orphan re-parented to launchd has no ancestors left to check.
+    static func describe(pid: pid_t, limit: Int = 8) -> CallerInfo {
+        describe(from: parent(of: pid), limit: limit, sandboxed: isSandboxed(pid: pid))
+    }
 
     /// The same, starting at `first` (the parent, read early: the process may exec or exit).
-    static func describe(from first: pid_t?, limit: Int = 8) -> CallerInfo {
-        var chain: [Link] = []
-        var callerClass = CallerClass.human
+    static func describe(from first: pid_t?, limit: Int = 8, sandboxed: Bool = false) -> CallerInfo {
+        var ancestors: [Link] = []
+        var pids: [pid_t] = []
+        var anySandboxed = sandboxed
         var current = first
-        var claudePid: pid_t?
-        var outermost: pid_t?
-        for _ in 0..<limit {
-            guard let p = current, p > 1 else { break }
-            outermost = p
-            if isClaudeCode(pid: p) {
-                callerClass = .claudeCode
-                chain.append(.claudeCode)
-                if claudePid == nil { claudePid = p }
-            } else if chain.count < shown {
-                chain.append(Link(name: name(of: p), verified: satisfies(pid: p, signedRequirement)))
-            }
+        while ancestors.count < limit, let p = current, p > 1 {
+            anySandboxed = anySandboxed || isSandboxed(pid: p)
+            ancestors.append(isClaudeCode(pid: p) ? .claudeCode : Link(name: name(of: p), verified: satisfies(pid: p, signedRequirement)))
+            pids.append(p)
             current = parent(of: p)
         }
+        let reachedLaunchd = current.map { $0 <= 1 } ?? false
+        var chain: [Link] = []
+        for link in ancestors where link.isClaudeCode || chain.count < shown { chain.append(link) }
+        let claudePid = zip(ancestors, pids).first { $0.0.isClaudeCode }?.1
         let names = chain.map(\.text)
         let text = names.isEmpty ? "unknown" : names.prefix(shown).joined(separator: " ← ")
         let shownChain = Array(chain.prefix(shown))
-        return CallerInfo(callerClass: callerClass, label: PromptText.clean(text, cap: 120), who: who(shownChain),
-                          group: group(chain: shownChain, claudePid: claudePid, outermost: outermost.map { ($0, name(of: $0)) }),
+        return CallerInfo(callerClass: classify(ancestors, reachedLaunchd: reachedLaunchd, sandboxed: anySandboxed),
+                          label: PromptText.clean(text, cap: 120), who: who(shownChain),
+                          group: group(chain: shownChain, claudePid: claudePid, outermost: pids.last.map { ($0, name(of: $0)) }),
                           usedBy: usedBy(shownChain))
+    }
+
+    /// A person only on evidence: the whole chain up to launchd was seen, a signed terminal or
+    /// editor is in it, and nothing in it runs in a sandbox (Keyling's shell sandbox is inherited
+    /// and survives re-parenting, so it marks an agent whatever the names say). An orphan, a chain
+    /// deeper than the limit or one without a terminal is `.unknown`, which gets the agent rules.
+    static func classify(_ ancestors: [Link], reachedLaunchd: Bool, sandboxed: Bool) -> CallerClass {
+        if ancestors.contains(where: \.isClaudeCode) { return .claudeCode }
+        guard reachedLaunchd, !sandboxed else { return .unknown }
+        let hasTerminal = ancestors.contains {
+            $0.verified && (WatchRules.terminals.contains($0.name) || WatchRules.editorHelpers.contains($0.name))
+        }
+        return hasTerminal ? .human : .unknown
+    }
+
+    private typealias SandboxCheck = @convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32
+    /// libsystem_sandbox exports it but no public header declares it.
+    private static let sandboxCheck: SandboxCheck? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "sandbox_check")
+        .map { unsafeBitCast($0, to: SandboxCheck.self) }
+
+    /// Fails closed: without the call, or for a pid it can't answer about, nobody counts as a person.
+    static func isSandboxed(pid: pid_t) -> Bool {
+        guard let sandboxCheck else { return true }
+        return sandboxCheck(pid, nil, 0) != 0
     }
 
     /// One Claude Code session or one terminal app is one caller, per immediate program.

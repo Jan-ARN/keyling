@@ -165,8 +165,8 @@ enum GitHubPolicy {
         let writeDenied = PolicyDecision.deny(rule: "write-not-allowed",
                                               message: "blocked by Keyling: write \(r.method) \(r.path) not allowed")
         if let rule = stepUp.first(where: { $0.host == r.host && $0.pattern.matches(method: r.method, segments: segs) }) {
-            if caller == .claudeCode, rule.name.hasPrefix("release") {
-                return .deny(rule: "\(rule.name):claude-code", message: "blocked by Keyling: releases are not for agents")
+            if caller != .human, rule.name.hasPrefix("release") {
+                return .deny(rule: "\(rule.name):\(caller.rawValue)", message: "blocked by Keyling: releases are not for agents")
             }
             return .stepUp(rule: rule.name)
         }

@@ -253,6 +253,24 @@ final class PromptTextTests: XCTestCase {
 final class CallerWhoTests: XCTestCase {
     private typealias L = Callers.Link
 
+    func testAPersonOnlyOnEvidence() {
+        let typed = [L(name: "zsh", verified: true), L(name: "login", verified: true), L(name: "Terminal", verified: true)]
+        XCTAssertEqual(Callers.classify(typed, reachedLaunchd: true, sandboxed: false), .human)
+        XCTAssertEqual(Callers.classify([L(name: "zsh", verified: true), L(name: "Code Helper", verified: true)],
+                                        reachedLaunchd: true, sandboxed: false), .human)
+
+        XCTAssertEqual(Callers.classify([], reachedLaunchd: true, sandboxed: false), .unknown, "an orphan re-parented to launchd")
+        XCTAssertEqual(Callers.classify([L(name: "zsh", verified: true)], reachedLaunchd: true, sandboxed: false), .unknown,
+                       "a shell started by launchd, no terminal")
+        XCTAssertEqual(Callers.classify(Array(repeating: L(name: "zsh", verified: true), count: 8), reachedLaunchd: false,
+                                        sandboxed: false), .unknown, "deeper than the walk")
+        XCTAssertEqual(Callers.classify([L(name: "zsh", verified: true), L(name: "Terminal", verified: false)],
+                                        reachedLaunchd: true, sandboxed: false), .unknown, "an unsigned program named Terminal")
+        XCTAssertEqual(Callers.classify(typed, reachedLaunchd: true, sandboxed: true), .unknown, "Keyling's shell sandbox")
+        XCTAssertEqual(Callers.classify([L(name: "zsh", verified: true), .claudeCode], reachedLaunchd: false, sandboxed: true),
+                       .claudeCode)
+    }
+
     func testShortCallerFromTheChain() {
         XCTAssertNil(Callers.who([]))
         XCTAssertEqual(Callers.who([L(name: "zsh", verified: true), .claudeCode, L(name: "Terminal", verified: true)]), "Claude Code")

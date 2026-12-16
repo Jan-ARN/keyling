@@ -5,6 +5,8 @@ import Foundation
 enum CallerClass: String, Codable {
     case human
     case claudeCode = "claude-code"
+    /// No proof of a person at a terminal: an orphan, a sandboxed process, a launchd job.
+    case unknown
 }
 
 enum PolicyDecision: Equatable {
