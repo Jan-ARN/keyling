@@ -30,5 +30,7 @@ jobs:
         run: swift build --build-tests
       - name: Test
         run: scripts/test.sh
+      - name: Proxy end to end
+        run: Tests/integration/proxy.sh
       - name: Scripts parse
         run: bash -n build.sh && bash -n scripts/release.sh && bash -n scripts/test.sh

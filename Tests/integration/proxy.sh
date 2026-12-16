@@ -23,6 +23,7 @@ BIN=$T/keyling
 S=$T/s
 mkdir -p "$S" "$T/bin"
 chmod 700 "$S"
+touch "$S/prompts.log" "$S/notifications.log"
 
 python3 -I Tests/integration/fake_upstream.py "$T/upstream.log" "$T/port" &
 UPSTREAM=$!
@@ -127,17 +128,19 @@ echo REALFAKE | "$BIN" secret add up --exec "$T/link/gh" --env GH_TOKEN >/dev/nu
 cp "$T/Cellar/gh/1.0/bin/gh" "$T/Cellar/gh/2.0/bin/gh"
 codesign -f -s - --identifier upgraded "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
 ln -sfn "$T/Cellar/gh/2.0/bin/gh" "$T/link/gh"
-trusted_before=$(grep -c Trusted "$S/notifications.log" 2>/dev/null)
+prompts_before=$(wc -l <"$S/prompts.log")
 notes_before=$(wc -l <"$S/notifications.log")
 pids=()
 for i in 1 2 3 4 5 6; do "$BIN" exec up -- once api.github.com /user >"$T/par.$i" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 ok=$(cat "$T"/par.* | grep -c '^HTTP/1.1 200')
 [[ $ok -eq 6 ]] && pass "parallel calls after an upgrade all succeed" || fail "parallel calls after an upgrade all succeed" "$ok of 6: $(head -c 300 "$T/par.1")"
-trusted=$(( $(grep -c Trusted "$S/notifications.log") - trusted_before ))
-[[ $trusted -eq 1 ]] && pass "…with one trust-and-unlock prompt" || fail "…with one trust-and-unlock prompt" "$trusted"
+prompts=$(tail -n +$((prompts_before + 1)) "$S/prompts.log")
+[[ $(grep -c . <<<"$prompts") -eq 1 && $prompts == trust* ]] && pass "…with one trust-and-unlock prompt" \
+    || fail "…with one trust-and-unlock prompt" "$prompts"
+# A banner only when nothing asked; the Discord unlock below shows one does arrive.
 notes=$(( $(wc -l <"$S/notifications.log") - notes_before ))
-[[ $notes -eq 1 ]] && pass "…and one notification" || fail "…and one notification" "$notes"
+[[ $notes -eq 0 ]] && pass "…and no banner after that prompt" || fail "…and no banner after that prompt" "$notes"
 out=$(DEVLOGIN_NO_PROMPT=1 "$BIN" exec up -- once api.github.com /user 2>&1)
 expect "background call after the upgrade is served" "$out" '^HTTP/1.1 200'
 codesign -f -s - --identifier swapped "$T/Cellar/gh/2.0/bin/gh" 2>/dev/null
@@ -186,6 +189,8 @@ dc() { # method, path
         -X "$1" --variable %KEYLING_DISCORD --expand-header 'Authorization: Bearer {{KEYLING_DISCORD}}' \
         -H 'Content-Type: application/json' --data '{"content":"hi"}' "http://localhost$2" 2>&1
 }
+"$BIN" unlock discord >/dev/null
+expect "discord: an unlock nothing asked for posts a banner" "$(tail -1 "$S/notifications.log")" 'discord unlocked'
 "$BIN" lock >/dev/null
 expect "discord: post with no prompt, even locked and in the background" "$(dc POST '/hook/prOpened?wait=true')" '^200$'
 expect "…upstream got the webhook path" "$(tail -1 "$T/upstream.log")" "\"path\": \"/api/webhooks/123456789012345678/$HOOKTOKEN\\?wait=true\""
