@@ -2,11 +2,19 @@
 # End-to-end check of the gh proxy with the DEBUG build: fake token, temporary support folder,
 # a local plain-HTTP upstream, the real gh binary. Touches no keychain, raises no Touch ID.
 #   Tests/integration/proxy.sh
+# Needs gh, python3 and clang (Xcode's) on PATH.
+# GH_REAL: the gh binary to pin (default the first gh on PATH that is not a script, like Keyling's
+# gh wrapper, with symlinks resolved).
 # DEVLOGIN_IT_TMP: where the temporary folder goes (default /tmp; socket paths must stay short).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-GH_REAL=${GH_REAL:-/opt/homebrew/Cellar/gh/2.97.0/bin/gh}
+if [[ -z ${GH_REAL:-} ]]; then
+    for candidate in $(type -aP gh); do
+        if [[ $(head -c2 "$candidate") != '#!' ]]; then GH_REAL=$(realpath "$candidate"); break; fi
+    done
+fi
+[[ -x ${GH_REAL:-} ]] || { echo "no gh binary found; install gh or set GH_REAL"; exit 1; }
 swift build >/dev/null || exit 1
 T=$(mktemp -d "${DEVLOGIN_IT_TMP:-/tmp}/dlit.XXXX")
 # A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
