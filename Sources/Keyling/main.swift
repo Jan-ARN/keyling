@@ -19,6 +19,9 @@ if arguments.first == FillTools.clearLaterCommand {
 if arguments.first == WebFill.helperCommand {
     exit(WebFill.helperMain(Array(arguments.dropFirst())))
 }
+if arguments.first == IOSFill.helperCommand {
+    exit(IOSFill.helperMain(Array(arguments.dropFirst())))
+}
 // Claude Code's prompt hook: answered before anything else starts, so it adds only milliseconds.
 if arguments.first == PromptGuard.command {
     exit(PromptGuard.main())

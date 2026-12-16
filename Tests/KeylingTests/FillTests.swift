@@ -75,11 +75,10 @@ final class FillToolSignatureTests: XCTestCase {
 }
 
 final class FillPasteboardTests: XCTestCase {
-    func testOnlyAPersonGetsAPasswordOnTheSimulatorPasteboard() {
-        XCTAssertNil(FillTools.iosPasteboardRefusal(id: "demo", field: "password", caller: .human))
-        XCTAssertNotNil(FillTools.iosPasteboardRefusal(id: "demo", field: "password", caller: .claudeCode))
-        XCTAssertNotNil(FillTools.iosPasteboardRefusal(id: "demo", field: "password", caller: .unknown))
-        XCTAssertNil(FillTools.iosPasteboardRefusal(id: "demo", field: "email", caller: .claudeCode), "the email is no secret")
+    func testOnlyAPersonGetsTheSimulatorPasteboardAnAgentGetsTyping() {
+        XCTAssertFalse(IOSFillChecks.typesFor(.human))
+        XCTAssertTrue(IOSFillChecks.typesFor(.claudeCode))
+        XCTAssertTrue(IOSFillChecks.typesFor(.unknown))
     }
 
     func testClearLaterArgvNamesTheLoginNotAHashOfThePassword() {

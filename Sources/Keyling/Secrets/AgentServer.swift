@@ -9,7 +9,7 @@ enum AgentServer {
     static let sessions = SessionTable()
     static let broker = PromptBroker()
     static let alerts = AlertCenter()
-    static let webFills = InFlight()
+    static let fills = InFlight()
     private static let started = Date()
     /// The agent raises Touch ID itself on the first request that needs the window. Off until
     /// the user confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
@@ -40,7 +40,7 @@ enum AgentServer {
             windows.sweep()
             sessions.drain()
             alerts.tick(unlocked: Set(windows.openWindows().keys))
-            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty, webFills.isEmpty { stop() }
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty, fills.isEmpty { stop() }
         }
         sweep.resume()
 
@@ -194,10 +194,16 @@ enum AgentServer {
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown", kind: .retryLater(seconds: nil)) }
         case "web-fill":
             // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.
-            let (id, field) = try webFillRequest(request)
-            webFills.enter()
-            defer { webFills.leave() }
+            let (id, field) = try fillRequest(request, fields: WebFill.fields)
+            fills.enter()
+            defer { fills.leave() }
             response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
+        case "ios-fill":
+            let (id, field) = try fillRequest(request, fields: IOSFill.fields)
+            guard let device = request.device, FillTools.isSimulator(device) else { throw CLIError("bad ios fill request") }
+            fills.enter()
+            defer { fills.leave() }
+            response.value = try IOSFill.fill(id: id, field: field, device: device, inAgent: true)
         case "check-touch-id":
             let who = Callers.describe(pid: peer.pid).who
             try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }
@@ -211,10 +217,10 @@ enum AgentServer {
         return response
     }
 
-    static func webFillRequest(_ request: Agent.Request) throws -> (id: String, field: String) {
+    static func fillRequest(_ request: Agent.Request, fields: [String]) throws -> (id: String, field: String) {
         guard let id = request.id, !id.isEmpty, id.count <= 128, id == "-" || !id.hasPrefix("-"), !id.contains(where: \.isNewline),
-              let field = request.field, WebFill.fields.contains(field)
-        else { throw CLIError("bad web fill request") }
+              let field = request.field, fields.contains(field)
+        else { throw CLIError("bad fill request") }
         return (id, field)
     }
 

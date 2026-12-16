@@ -159,12 +159,12 @@ final class WebFillAgentTests: XCTestCase {
     }
 
     func testRequestValidation() throws {
-        XCTAssertEqual(try AgentServer.webFillRequest(.init(op: "web-fill", id: "a", field: "email")).field, "email")
-        XCTAssertEqual(try AgentServer.webFillRequest(.init(op: "web-fill", id: "-", field: "probe")).field, "probe")
+        XCTAssertEqual(try AgentServer.fillRequest(.init(op: "web-fill", id: "a", field: "email"), fields: WebFill.fields).field, "email")
+        XCTAssertEqual(try AgentServer.fillRequest(.init(op: "web-fill", id: "-", field: "probe"), fields: WebFill.fields).field, "probe")
         for bad in [Agent.Request(op: "web-fill", id: "a", field: "token"), .init(op: "web-fill", field: "email"),
                     .init(op: "web-fill", id: "", field: "email"), .init(op: "web-fill", id: "--x", field: "email"),
                     .init(op: "web-fill", id: "a\nb", field: "email"), .init(op: "web-fill", id: "a")] {
-            XCTAssertThrowsError(try AgentServer.webFillRequest(bad))
+            XCTAssertThrowsError(try AgentServer.fillRequest(bad, fields: WebFill.fields))
         }
     }
 
@@ -279,5 +279,78 @@ final class CommandArgsTests: XCTestCase {
         let long = shortError(CLIError(String(repeating: "x", count: 100)))
         XCTAssertEqual(long.count, 60)
         XCTAssertTrue(long.hasSuffix("…"))
+    }
+}
+
+/// iOS fill by typing: which booted device, which window, which keys.
+final class IOSFillTests: XCTestCase {
+    private let a = IOSFillChecks.BootedDevice(name: "iPhone 17", udid: "2C7B7CF0-47B8-45A7-A6F5-D95E9C5C8315")
+    private let b = IOSFillChecks.BootedDevice(name: "iPhone 17 Pro", udid: "46904282-CC97-4509-B883-14CD33AE955B")
+
+    func testParsesOnlyBootedDevicesFromSimctl() throws {
+        let json = """
+        {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-3":[
+          {"udid":"2C7B7CF0-47B8-45A7-A6F5-D95E9C5C8315","state":"Booted","name":"iPhone 17","isAvailable":true},
+          {"udid":"F95EC066-9B77-4861-8F9D-31E6087CB2F4","state":"Shutdown","name":"iPhone Air"}]}}
+        """
+        XCTAssertEqual(try IOSFillChecks.parseBooted(Data(json.utf8)), [a])
+        XCTAssertThrowsError(try IOSFillChecks.parseBooted(Data("not json".utf8)))
+    }
+
+    func testPicksTheOnlyBootedDeviceOrTheNamedOne() throws {
+        XCTAssertEqual(try IOSFillChecks.pickDevice([a], requested: "booted"), a)
+        XCTAssertEqual(try IOSFillChecks.pickDevice([a, b], requested: b.udid.lowercased()), b)
+        XCTAssertThrowsError(try IOSFillChecks.pickDevice([], requested: "booted"))
+        XCTAssertThrowsError(try IOSFillChecks.pickDevice([a, b], requested: "booted")) { XCTAssertTrue("\($0)".contains("--device")) }
+        XCTAssertThrowsError(try IOSFillChecks.pickDevice([a], requested: b.udid))
+    }
+
+    func testRefusesTwoBootedDevicesWithTheSameName() {
+        let twin = IOSFillChecks.BootedDevice(name: "iPhone 17", udid: "FDDDFE3A-D84E-4245-9C4A-BF9B4B58032E")
+        XCTAssertThrowsError(try IOSFillChecks.pickDevice([a, twin], requested: a.udid))
+    }
+
+    func testWindowTitleMatchesOnlyItsOwnDevice() {
+        XCTAssertTrue(IOSFillChecks.windowMatches(title: "iPhone 17 – iOS 26.3.1", deviceName: "iPhone 17"))
+        XCTAssertTrue(IOSFillChecks.windowMatches(title: "iPhone 17", deviceName: "iPhone 17"))
+        XCTAssertTrue(IOSFillChecks.windowMatches(title: "iPhone 17 - iOS 26.3", deviceName: "iPhone 17"))
+        XCTAssertFalse(IOSFillChecks.windowMatches(title: "iPhone 17 Pro – iOS 26.3.1", deviceName: "iPhone 17"))
+        XCTAssertFalse(IOSFillChecks.windowMatches(title: "iPhone 17 – iOS 26.3.1", deviceName: "iPhone 17 Pro"))
+        XCTAssertFalse(IOSFillChecks.windowMatches(title: "Device Hub", deviceName: "iPhone 17"))
+    }
+
+    func testUSKeysForPrintableASCIIOnly() {
+        XCTAssertEqual(IOSFillChecks.usKey("a"), USKey(code: 0, shift: false))
+        XCTAssertEqual(IOSFillChecks.usKey("A"), USKey(code: 0, shift: true))
+        XCTAssertEqual(IOSFillChecks.usKey("b"), USKey(code: 11, shift: false))
+        XCTAssertEqual(IOSFillChecks.usKey("1"), USKey(code: 18, shift: false))
+        XCTAssertEqual(IOSFillChecks.usKey("!"), USKey(code: 18, shift: true))
+        XCTAssertEqual(IOSFillChecks.usKey("@"), USKey(code: 19, shift: true))
+        XCTAssertEqual(IOSFillChecks.usKey("\\"), USKey(code: 42, shift: false))
+        XCTAssertEqual(IOSFillChecks.usKey("\""), USKey(code: 39, shift: true))
+        XCTAssertEqual(IOSFillChecks.usKey(" "), USKey(code: 49, shift: false))
+        XCTAssertEqual(IOSFillChecks.usKey("~"), USKey(code: 50, shift: true))
+        for ch: Character in ["\n", "\t", "§", "±", "ä", "€", "🔑"] { XCTAssertNil(IOSFillChecks.usKey(ch), "\(ch)") }
+        // Every printable ASCII character has a key.
+        for scalar in (32...126).compactMap(Unicode.Scalar.init) { XCTAssertNotNil(IOSFillChecks.usKey(Character(scalar)), "\(scalar)") }
+        XCTAssertNil(IOSFillChecks.firstUntypable("Secr3t!#pass"))
+        XCTAssertEqual(IOSFillChecks.firstUntypable("pässword"), "ä")
+    }
+
+    func testHardwareKeyboardOffOnlyWhenSimulatorSaysSo() {
+        XCTAssertTrue(IOSFillChecks.hardwareKeyboardOff([a.udid: ["ConnectHardwareKeyboard": false]], udid: a.udid))
+        XCTAssertFalse(IOSFillChecks.hardwareKeyboardOff([a.udid: ["ConnectHardwareKeyboard": true]], udid: a.udid))
+        XCTAssertFalse(IOSFillChecks.hardwareKeyboardOff([b.udid: ["ConnectHardwareKeyboard": false]], udid: a.udid))
+        XCTAssertFalse(IOSFillChecks.hardwareKeyboardOff(nil, udid: a.udid))
+    }
+
+    func testIOSFillRequestTakesOnlyEmailOrPassword() throws {
+        XCTAssertEqual(try AgentServer.fillRequest(.init(op: "ios-fill", id: "a", field: "password", device: "booted"), fields: IOSFill.fields).field, "password")
+        XCTAssertThrowsError(try AgentServer.fillRequest(.init(op: "ios-fill", id: "a", field: "probe"), fields: IOSFill.fields))
+    }
+
+    func testSandboxedAgentMessageNamesTheDevice() {
+        XCTAssertTrue(IOSFill.sandboxedAgent(id: "demo", field: "password", device: a.udid).contains("`keyling fill demo password --target ios --device \(a.udid)`"))
+        XCTAssertTrue(IOSFill.sandboxedAgent(id: "demo", field: "email", device: "booted").contains("`keyling fill demo email --target ios`"))
     }
 }

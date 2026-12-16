@@ -13,9 +13,11 @@ usage:
       web:     types into the focused field of the Firefox started by the Firefox MCP. Refuses unless
                the login has a server, the page is on one of them, and the field is the right kind (checked
                again right before typing).
-      ios:     puts the value on the simulator pasteboard (a password is cleared after 120 s). Run it right
-               before you paste: tap the focused field again, tap Paste, then run `keyling clear`.
-               A password only for a person at a terminal: agents are refused.
+      ios:     for an agent, Keyling.app types the value as US-layout keystrokes into the simulator window of
+               that device (it comes to the front while typing). ASCII only. The simulator must pass the Mac
+               keyboard on (Simulator: I/O > Keyboard > Connect Hardware Keyboard); check with a screenshot.
+               For a person at a terminal: the simulator pasteboard (a password is cleared after 120 s);
+               tap the focused field again, tap Paste, then run `keyling clear`.
   keyling clear [--device <udid>]
       Wipe the simulator pasteboard (and the Mac clipboard if it still holds the value).
   keyling add <id> --email <email> [--name N] [--env dev|prod] [--role R]
@@ -409,8 +411,10 @@ private func performFill(account: Account, id: String, field: String, target: St
                               + "if the field has text, clear it before filling again. Do not retry in a loop.")
         print("ok: typed \(field) of \(id) into the focused field" + (serial.map { " of \($0)" } ?? ""))
     default:
-        if let refusal = FillTools.iosPasteboardRefusal(id: id, field: field, caller: Callers.describe(pid: getpid()).callerClass) {
-            throw CLIError(refusal, kind: .needsUser)
+        // Any program can read the simulator pasteboard and the Mac clipboard it syncs to, so an agent's
+        // fill is typed by Keyling.app instead and the value never passes through this process.
+        if IOSFillChecks.typesFor(Callers.describe(pid: getpid()).callerClass) {
+            return try IOSFill.run(id: id, field: field, device: device ?? "booted")
         }
         let value = field == "email" ? account.meta.email : try Keychain.password(id)
         let simulator = device ?? "booted"

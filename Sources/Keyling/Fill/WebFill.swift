@@ -35,20 +35,29 @@ enum WebFill {
     /// the pid agent.sock's audit token gives for the CLI. Returns what the CLI prints.
     static func fill(id: String, field: String, requested: Int32?, caller: pid_t, inAgent: Bool = false) throws -> String {
         let pid = try chooseFirefox(requested, caller: caller)
+        return try runHelper(helperCommand, arguments: [id, field], extra: pid.map { [String($0)] } ?? [],
+                             sandboxed: inAgent ? sandboxedAgent(id: id, field: field, pid: pid) : nil,
+                             noAnswer: "Run `keyling doctor --target web` once to see what it sees in Firefox, then fill again once. "
+                                 + "If that fails too, show the user both outputs.")
+    }
+
+    /// Starts the app bundle as `command id field <status path> extra…` and waits for its answer.
+    /// `sandboxed` is the message for when `open` is refused (an agent started inside the sandbox).
+    static func runHelper(_ command: String, arguments: [String], extra: [String], sandboxed: String?, noAnswer: String) throws -> String {
         let status = try WebFillChecks.newStatusPath()
         let bundle = URL(fileURLWithPath: ChildProcess.ownExecutable)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard bundle.pathExtension == "app" else { throw CLIError("web fill needs the installed Keyling.app", kind: .needsUser) }
+        guard bundle.pathExtension == "app" else { throw CLIError("filling by keystrokes needs the installed Keyling.app", kind: .needsUser) }
 
         // Through LaunchServices, so macOS asks Accessibility about Keyling and not about the caller.
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-n", "-g", "-W", "-a", bundle.path, "--args", helperCommand, id, field, status.path] + (pid.map { [String($0)] } ?? [])
+        p.arguments = ["-n", "-g", "-W", "-a", bundle.path, "--args", command] + arguments + [status.path] + extra
         p.standardError = FileHandle.nullDevice
         do {
             try p.run()
         } catch {
-            throw CLIError(inAgent ? sandboxedAgent(id: id, field: field, pid: pid) : "could not start Keyling's helper: \(error.localizedDescription)")
+            throw CLIError(sandboxed ?? "could not start Keyling's helper: \(error.localizedDescription)")
         }
         // `open -W` sometimes returns before the helper is done, so wait for its answer file instead.
         var deadline = Date().addingTimeInterval(helperWait)
@@ -73,10 +82,10 @@ enum WebFill {
             // its answer file so it does not type after we have reported a failure.
             try? cancelNote.write(to: status, atomically: true, encoding: .utf8)
             if waitingForUser {
-                throw CLIError("macOS is asking the user for the keychain password and got no answer. Ask the user to answer the dialog (it may be behind the Firefox window), then run the fill again.",
+                throw CLIError("macOS is asking the user for the keychain password and got no answer. Ask the user to answer the dialog (it may be behind other windows), then run the fill again.",
                                kind: .needsUser)
             }
-            throw CLIError("Keyling's helper did not answer in 30 s; nothing was typed. Run `keyling doctor --target web` once to see what it sees in Firefox, then fill again once. If that fails too, show the user both outputs.")
+            throw CLIError("Keyling's helper did not answer in \(Int(helperWait)) s; nothing was typed. " + noAnswer)
         }
         try? FileManager.default.removeItem(at: status)
         if answer.hasPrefix("ok\n") { return String(answer.dropFirst(3)) }
@@ -116,6 +125,16 @@ enum WebFill {
     // MARK: Helper side (runs inside Keyling.app)
 
     static func helperMain(_ args: [String]) -> Int32 {
+        serveHelper(args, fields: fields) { id, field, statusPath, extra in
+            let pid = extra.first.flatMap { Int32($0) }
+            return field == probeField ? try probe(pid: pid, experiment: id == "experiment") : try type(id: id, field: field, pid: pid, statusPath: statusPath)
+        }
+    }
+
+    /// The helper's frame: checks its arguments (`id field <status path> extra…`), runs one fill at a
+    /// time, and writes `work`'s answer to the status file.
+    static func serveHelper(_ args: [String], fields: [String],
+                            work: (_ id: String, _ field: String, _ statusPath: String, _ extra: [String]) throws -> String) -> Int32 {
         guard args.count >= 3 else { return 2 }
         let (id, field, statusPath) = (args[0], args[1], args[2])
         guard fields.contains(field), WebFillChecks.isValidStatusPath(statusPath) else { return 2 }
@@ -128,8 +147,7 @@ enum WebFill {
                                             kind: .retryLater(seconds: nil)))
         } else {
             do {
-                let pid = args.count > 3 ? Int32(args[3]) : nil
-                result = field == probeField ? try probe(pid: pid, experiment: id == "experiment") : try type(id: id, field: field, pid: pid, statusPath: statusPath)
+                result = try work(id, field, statusPath, Array(args.dropFirst(3)))
             } catch {
                 result = failureAnswer(error)
             }
@@ -144,7 +162,7 @@ enum WebFill {
     }
 
     /// macOS shows its Accessibility dialog on every call that asks for it, so ask at most once an hour.
-    private static func accessibilityAllowed() -> Bool {
+    static func accessibilityAllowed() -> Bool {
         if AXIsProcessTrusted() { return true }
         let marker = WebFillChecks.statusFolder.appendingPathComponent("accessibility-asked").path
         let asked = (try? FileManager.default.attributesOfItem(atPath: marker)[.modificationDate]) as? Date
@@ -187,16 +205,7 @@ enum WebFill {
         // the front takes the keyboard away from whatever the user is doing.
         let target = try locateField(field, in: appElement, app: app, pid: pid)
         let host = try checkHost(of: target, servers: servers)
-        let value: String
-        if field == "email" {
-            value = account.meta.email
-        } else {
-            try? waitingNote.write(toFile: statusPath, atomically: true, encoding: .utf8)
-            value = try Keychain.password(id)
-            if (try? String(contentsOfFile: statusPath, encoding: .utf8)) == cancelNote {
-                throw CLIError("the caller stopped waiting; nothing was typed")
-            }
-        }
+        let value = try fieldValue(account, id: id, field: field, statusPath: statusPath)
         // The page may have changed meanwhile: check everything once more before the first key.
         var now: AXUIElement?
         var moved: Error = CLIError("the focus moved before typing; click the \(field) field again, then fill again")
@@ -258,6 +267,18 @@ enum WebFill {
             }
         }
         return "ok: typed \(field) of \(id) into Firefox (\(host))"
+    }
+
+    /// The email, or the password from the keychain. The note tells the waiting caller that macOS
+    /// may be asking the user first; a caller that gave up meanwhile gets nothing typed.
+    static func fieldValue(_ account: Account, id: String, field: String, statusPath: String) throws -> String {
+        guard field == "password" else { return account.meta.email }
+        try? waitingNote.write(toFile: statusPath, atomically: true, encoding: .utf8)
+        let value = try Keychain.password(id)
+        if (try? String(contentsOfFile: statusPath, encoding: .utf8)) == cancelNote {
+            throw CLIError("the caller stopped waiting; nothing was typed")
+        }
+        return value
     }
 
     // MARK: Probe
@@ -619,24 +640,32 @@ enum WebFill {
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    /// Types layout-independently: each character is sent as a Unicode key event to that process only.
-    /// Asks `stillThere` before every further 8 characters and stops when it says no. Returns how
-    /// many characters were sent.
-    private static func typeText(_ text: String, pid: Int32, stillThere: () -> Bool) -> Int {
-        // Its own key state and no modifiers: a Command key the user happens to hold must not turn
-        // a character into a shortcut.
+    /// Sends each character as a key event to that process only. Without `usKey` the event carries
+    /// just the character (layout-independent); with it, also the US-layout key and Shift, for apps
+    /// that read keys rather than characters. Asks `stillThere` before every further `checkEvery`
+    /// characters and stops when it says no. Returns how many characters were sent.
+    static func typeText(_ text: String, pid: Int32, usKey: ((Character) -> USKey?)? = nil, checkEvery: Int = 8,
+                         stillThere: () -> Bool) -> Int {
+        // Its own key state and explicit modifiers: a Command key the user happens to hold must not
+        // turn a character into a shortcut.
         let source = CGEventSource(stateID: .privateState)
+        func post(_ key: CGKeyCode, down: Bool, flags: CGEventFlags, type: CGEventType? = nil, units: [UniChar] = []) {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { return }
+            if let type { event.type = type }
+            event.flags = flags
+            if !units.isEmpty { event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units) }
+            event.postToPid(pid)
+        }
         var sent = 0
         for ch in text {
-            if sent > 0, sent % 8 == 0, !stillThere() { return sent }
+            if sent > 0, sent % checkEvery == 0, !stillThere() { return sent }
             sent += 1
             let units = Array(String(ch).utf16)
-            for down in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
-                event.flags = []
-                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                event.postToPid(pid)
-            }
+            let key = usKey?(ch)
+            let flags: CGEventFlags = key?.shift == true ? .maskShift : []
+            if key?.shift == true { post(USKey.shiftCode, down: true, flags: .maskShift, type: .flagsChanged) }
+            for down in [true, false] { post(key?.code ?? 0, down: down, flags: flags, units: units) }
+            if key?.shift == true { post(USKey.shiftCode, down: false, flags: [], type: .flagsChanged) }
             usleep(6_000)
         }
         return sent
