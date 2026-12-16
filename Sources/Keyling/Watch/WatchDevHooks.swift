@@ -16,8 +16,9 @@ enum WatchDevHooks {
     /// Kinds whose first look on an existing install records silently (they came later).
     static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill]
     /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
-    /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands.
-    static let baselineVersion = 4
+    /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands, v5 reads the
+    /// repos' git config through git (values unquoted, includes followed).
+    static let baselineVersion = 5
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
@@ -100,17 +101,9 @@ enum WatchDevHooks {
         }
     }
 
-    /// Keys that make git start a program, as `section.key`, or `section.*.key` under a subsection.
-    static let gitProgramKeys: Set = [
-        "core.fsmonitor", "core.pager", "core.editor", "core.sshcommand", "core.hookspath", "core.askpass", "core.gitproxy",
-        "sequence.editor", "diff.external", "credential.helper", "gpg.program", "include.path", "uploadpack.packobjectshook",
-        "filter.*.clean", "filter.*.smudge", "filter.*.process", "diff.*.textconv", "diff.*.command", "merge.*.driver",
-        "credential.*.helper", "gpg.*.program", "includeif.*.path", "remote.*.uploadpack", "remote.*.receivepack",
-    ]
-
-    /// The lines of a repo's `.git/config` that make git run a program. An agent can write this
-    /// file, and the user's own git runs what it names, outside any sandbox. Remotes and branch
-    /// tracking change all the time and stay out.
+    /// The lines of a repo's `.git/config` that make git run a program, read by hand. Only for
+    /// when git itself can't answer (`WatchGitConfig`): this misses includes and `config.worktree`.
+    /// Values are unquoted like git prints them, so the two give the same lines for a plain file.
     static func repoGitConfigLines(_ data: Data) -> [String] {
         var section = "", subsection: String?
         var out: [String] = []
@@ -122,20 +115,19 @@ enum WatchDevHooks {
                 continue
             }
             let pair = line.split(separator: "=", maxSplits: 1)
-            let key = pair[0].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = pair.count == 2 ? pair[1].trimmingCharacters(in: .whitespaces) : ""
-            let bare = value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-            let runs: Bool
-            switch section {
-            case "alias": runs = bare.hasPrefix("!")
-            case "pager": runs = !["true", "false", ""].contains(bare.lowercased())
-            // A boolean fsmonitor is git's own daemon; any other value is a program.
-            case "core" where key == "fsmonitor": runs = !["true", "false"].contains(bare.lowercased())
-            default: runs = gitProgramKeys.contains(subsection == nil ? "\(section).\(key)" : "\(section).*.\(key)")
-            }
-            if runs { out.append([section, subsection, key].compactMap { $0 }.joined(separator: ".") + " = " + value) }
+            let key = [section, subsection, pair[0].trimmingCharacters(in: .whitespaces).lowercased()].compactMap { $0 }.joined(separator: ".")
+            let value = pair.count == 2 ? pair[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : ""
+            if WatchGitConfig.runsProgram(key, value: value) { out.append(key + " = " + value) }
         }
         return out
+    }
+
+    /// What git would run in a checkout, as git reads its config. A checkout without `.git` has
+    /// none: git would walk up and answer for the folder above.
+    static func repoGitConfigLines(checkout: String, files: WatchFileSource, git: (String) -> [String]?) -> [String] {
+        guard files.entry(checkout + "/.git") != .missing else { return [] }
+        // Empty would read as "removed" now and alert as "added" on the next good run.
+        return git(checkout) ?? files.read(checkout + "/.git/config").map(repoGitConfigLines) ?? []
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]
@@ -351,7 +343,8 @@ enum WatchDevHooks {
 
     /// Path → the lines that matter, joined. A file with nothing that runs anything is left out,
     /// so adding its first hook reads as "added". `codeRoots` are the folders holding the repos.
-    static func collect(files: WatchFileSource, home: String, codeRoots: [String]) -> (current: [String: Data], scope: (String) -> Bool) {
+    static func collect(files: WatchFileSource, home: String, codeRoots: [String],
+                        gitConfig: @escaping (String) -> [String]? = WatchGitConfig.lines(checkout:)) -> (current: [String: Data], scope: (String) -> Bool) {
         // Each path with the repo file a worktree's copy is compared against.
         var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)
                                                         + skillPaths(home, files: files)).map { ($0, nil) }
@@ -374,6 +367,7 @@ enum WatchDevHooks {
             if let cached = linesOf[path] { return cached }
             // A skill folder is often a link to a checkout, so it is not told apart by its entry.
             let found = path.contains("/.claude/skills/") ? skillLines(folder: path, files: files)
+                : kind(of: path) == .repoGitConfig ? repoGitConfigLines(checkout: String(path.dropLast("/.git/config".count)), files: files, git: gitConfig)
                 : files.read(path).map { extract($0, path: path) } ?? []
             linesOf[path] = found
             return found
