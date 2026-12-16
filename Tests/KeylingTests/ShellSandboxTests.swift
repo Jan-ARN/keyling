@@ -482,6 +482,7 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(run("cd \(home!)/workspace/wt && \(g) commit -q --allow-empty -m three"), 0)
         XCTAssertEqual(run("git clone -q app c2"), 0)
         XCTAssertEqual(run("cd \(home!)/workspace && git init -q n"), 0)
+        XCTAssertEqual(run("git init -q \(root!)/scratch && git -C \(root!)/scratch config x.y z"), 0, "throwaway repos outside home")
         XCTAssertTrue(exists("/workspace/n/.git/config"))
         XCTAssertEqual(run("mkdir -p app/node_modules/dep && cd app/node_modules/dep && git init -q && git config x.y z"), 0,
                        "a dependency's checkout in a build folder is not the user's repo")

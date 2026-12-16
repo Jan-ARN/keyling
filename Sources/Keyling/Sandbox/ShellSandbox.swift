@@ -134,7 +134,7 @@ enum ShellSandbox {
                                       #"/target[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9](/|$)"#,
                                       #"/[^/]+-(journal|wal|shm)$"#]
 
-    static let rebuildableHomePaths = [".npm", ".cargo/registry", ".cargo/git", ".rustup/tmp", ".rustup/downloads", ".gradle",
+    static let rebuildableHomePaths = [".cargo/registry", ".cargo/git", ".rustup/tmp", ".rustup/downloads", ".gradle",
                                        ".cache", ".node-gyp", ".bun/install/cache", ".pub-cache", ".m2", ".cocoapods",
                                        ".swiftpm", ".expo", ".android/cache", ".local/state", "Library/Caches", "Library/Logs",
                                        "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches",
@@ -257,8 +257,10 @@ enum ShellSandbox {
         if protectsRepoConfig {
             // Creating stays allowed: `git worktree add` writes a new `.git` file. Every change to an
             // existing one replaces or rewrites it, which these refuse.
+            // Only where the user's repos are: test suites and tools make throwaway repos in temp folders.
             let configs = repoConfigPatterns.map(caselessRegex).joined(separator: " ")
-            lines.append("(deny file-write-data file-write-unlink \(configs))")
+            lines.append("(deny file-write-data file-write-unlink (require-all (require-any (subpath \(q(h))) (subpath \"/Volumes\")) "
+                         + "(require-any \(configs))))")
             lines.append("(allow file-write-data file-write-unlink (require-all (require-any \(rebuildable) "
                          + rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }.joined(separator: " ")
                          + ") (require-any \(configs))))")
@@ -566,7 +568,8 @@ enum ShellSandbox {
 
     /// `git clone` and `git init` write a new repo's config one key at a time, replacing the file each
     /// time. Alone in a Bash call (after an optional `cd`), with no option that sets config or a
-    /// template, they may: everything they write comes from git itself.
+    /// template, they may: everything they write comes from git itself. `--separate-git-dir` would
+    /// move an existing repo's config out of the rules' reach.
     static func createsRepoPlainly(_ command: String) -> Bool {
         guard let segments = gitSegments(command), segments.contains(where: { $0.words.first == "git" }) else { return false }
         return segments.enumerated().allSatisfy { index, segment in
@@ -574,7 +577,8 @@ enum ShellSandbox {
             if words.first == "cd" { return index == 0 && words.count == 2 }
             return words.count >= 2 && words[0] == "git" && ["clone", "init"].contains(words[1])
                 && !words.dropFirst(2).contains { word in
-                    word.hasPrefix("--c") || word.hasPrefix("--t") || (!word.hasPrefix("--") && word.hasPrefix("-") && word.contains("c"))
+                    word.hasPrefix("--c") || word.hasPrefix("--t") || word.hasPrefix("--sep")
+                        || (!word.hasPrefix("--") && word.hasPrefix("-") && word.contains("c"))
                 }
         }
     }

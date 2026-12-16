@@ -35,10 +35,11 @@ rules ignore case, like APFS. It refuses `osascript`, `open`, Apple events, `lau
 sockets of tmux servers, so a tmux started outside, or a copy of tmux, gets nothing. launchd itself
 refuses jobs and `setenv` from a sandboxed process, whatever the program is called.
 
-A repo's `.git/config` (also `config.worktree`, submodules' configs, a worktree's `.git` file and
-`commondir`) can be created but not changed: it names programs your own git runs later. So
-`git config`, `git remote add`, `git push -u`, `git branch -m` and a new branch that tracks a
-remote fail with "could not write config file"; run them in your terminal. `git clone` and
+In the home folder and `/Volumes`, a repo's `.git/config` (also `config.worktree`, submodules'
+configs, a worktree's `.git` file and `commondir`) can be created but not changed: it names
+programs your own git runs later. So `git config`, `git remote add`, `git branch -m`,
+`git submodule add` and setting an upstream (`push -u`, a branch that tracks a remote) fail with
+"could not write config file"; run them in your terminal. `push -u` still pushes. `git clone` and
 `git init` work when they are the whole Bash call, without `-c` or `--template`. Inside build
 folders (a SwiftPM checkout in `.build`) repo configs aren't protected. When a plain git checkout, switch, merge, rebase, cherry-pick or pull
 would change one of these files in its repo (diffed against the target commit as it is now), the
@@ -78,8 +79,8 @@ missing or broken list falls back to `~/workspace`.
 - `xcrun simctl spawn`, and an app the agent built, installed and launched in a simulator, run
   outside the sandbox. Refusing them would mean refusing CoreSimulator, and with it every
   simulator destination of `xcodebuild`.
-- A repo the agent creates may come with any config, and so may a new `.git` in a subfolder of
-  your repo.
+- A repo the agent creates may come with any config. So may a new `.git` file or folder in a
+  subfolder of your repo, which your git uses once you `cd` there.
 - Other package caches (pnpm, yarn, bun) and other terminals' remote control (zellij, kitty,
   WezTerm, iTerm2) are not covered. Docker over TCP (`DOCKER_HOST=tcp://…`) is not either.
 - The keychain is not a file read: `security find-generic-password` still works where an item's
