@@ -7,7 +7,8 @@ Why an update can be trusted, step by step.
 The release repository and the maintainer's public signing key are compiled into the app. The
 check runs `git ls-remote` over ssh from `/`, so a checkout's own git config cannot redirect it.
 Local tags, local commits and `refs/remotes/origin/*` never trigger an update, since an agent can
-write them.
+write them. git runs with `GIT_NO_REPLACE_OBJECTS`, so a `refs/replace/` ref can't show another
+tree under the signed commit, and the sandbox can't write the folder the update is built in.
 
 ## Before a release is offered
 

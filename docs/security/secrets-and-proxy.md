@@ -49,8 +49,10 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
   reviews, requested reviewers, update-branch, reactions, and Actions rerun and cancel.
 - **New private repos** on your own account pass.
 - **Touch ID every time**: merging, approving a review, workflow dispatch, and creating, editing
-  or uploading a release. Claude Code may not touch releases at all. A merge or approval must be
-  the only mutation in its request, so one fingerprint approves one PR.
+  or uploading a release. The prompt names the PR (a GraphQL merge's node id is looked up as
+  owner/repo#number) or the workflow's ref and inputs. Only a caller traced to you (below) may
+  touch releases. A merge or approval must be the only mutation in its request, so one
+  fingerprint approves one PR.
 - **GraphQL** bodies are re-encoded and every operation is parsed (aliases and fragments
   expanded). A mutation passes only if gh itself sends it for an allowed command. Anything the
   scanner cannot read is refused.
@@ -59,7 +61,10 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
   transfer, contents, refs and merges outside the PR flow, rulesets, Actions secrets and
   variables, collaborators and org members, gists, Pages, Codespaces, public repos, forks and org
   repos. So are writes outside the allowlist and GraphQL mutations gh doesn't send.
-- **When you run gh yourself** (not started by Claude Code), those calls ask for Touch ID each
+- **When you run gh yourself**, those calls ask for Touch ID each time. "Yourself" means Keyling
+  can prove it: gh's process chain reaches launchd through a signed terminal or editor, and nothing
+  in it runs in a sandbox. Anything else (an agent, an orphaned or sandboxed process, a launchd or
+  cron job) is an unknown caller and gets the agent rules. Those calls ask for Touch ID each
   time, and the prompt names what the call does: "delete the repository a/b", "create the public
   repo x", "run GraphQL deleteIssue". A worm running as you meets a prompt it can't answer.
   Requests whose shape the prompt can't name truthfully stay refused: a query string on a body
