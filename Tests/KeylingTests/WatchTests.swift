@@ -964,9 +964,126 @@ final class ClaudeSkillTests: XCTestCase {
         XCTAssertNil(removed.files[repoSkill])
     }
 
+    func testAGitWorktreeBesideItsRepoRepeatsNothing() {
+        let main = root + "/app", tree = root + "/app-wt"
+        let mainSkill = main + "/.claude/skills/review", treeSkill = tree + "/.claude/skills/review", newSkill = tree + "/.claude/skills/ship"
+        let fs = Files(files: [mainSkill + "/SKILL.md": "Review: !`git diff`", treeSkill + "/SKILL.md": "Review: !`git diff`",
+                               newSkill + "/SKILL.md": "Ship it.", tree + "/.git": "gitdir: \(main)/.git/worktrees/app-wt\n"],
+                       dirs: [root: [main, tree], main + "/.claude/skills": [mainSkill], mainSkill: [mainSkill + "/SKILL.md"],
+                              tree + "/.claude/skills": [treeSkill, newSkill], treeSkill: [treeSkill + "/SKILL.md"], newSkill: [newSkill + "/SKILL.md"]])
+        XCTAssertEqual(WatchDevHooks.mainCheckout(of: tree, files: fs), main)
+        XCTAssertNil(WatchDevHooks.mainCheckout(of: main, files: fs))
+        let current = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root]).current
+        XCTAssertNotNil(current[mainSkill])
+        XCTAssertNil(current[treeSkill], "the repo's own skill, checked out again")
+        XCTAssertEqual(current[newSkill].map { String(decoding: $0, as: UTF8.self) }, "skill ship", "a skill only the worktree has is news")
+
+        var relative = fs
+        relative.files[tree + "/.git"] = "gitdir: ../app/.git/worktrees/app-wt"
+        XCTAssertEqual(WatchDevHooks.mainCheckout(of: tree, files: relative), main)
+        relative.files[tree + "/.git"] = "gitdir: ../.git/modules/app-wt"
+        XCTAssertNil(WatchDevHooks.mainCheckout(of: tree, files: relative), "a submodule is a repo of its own")
+    }
+
     func testExistingSkillsRecordSilentlyOnUpgrade() {
         XCTAssertTrue(WatchDevHooks.laterKinds.contains(WatchDevHooks.kind(of: skill)))
         XCTAssertTrue(WatchDevHooks.laterKinds.contains(WatchDevHooks.kind(of: home + "/.claude/commands/x.md")))
         XCTAssertEqual(WatchDevHooks.baselineVersion, 4, "an install recorded with v3 learns skills without alerts")
+    }
+}
+
+/// The Watch window redraws on every publish, so a scan that changes nothing must not publish.
+final class WatchPublishTests: XCTestCase {
+    private func watcher(_ dir: URL, published: @escaping (Watcher.Snapshot) -> Void) -> Watcher {
+        Watcher(paths: WatchPaths(folder: dir.path), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir.path, publish: published)
+    }
+
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-publish-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func testScansThatFindNothingNewPublishOnce() throws {
+        var count = 0
+        let w = watcher(try tempDir()) { _ in count += 1 }
+        w.queue.sync { for _ in 0..<5 { w.scanProcesses() } }
+        XCTAssertEqual(count, 1, "only the first scan, which adds the checks' first times, is news")
+    }
+
+    func testTheCenterIgnoresAnUnchangedSnapshot() {
+        let center = WatchCenter()
+        var changes = 0
+        let sink = center.objectWillChange.sink { changes += 1 }
+        defer { sink.cancel() }
+        var s = Watcher.Snapshot()
+        s.events = [WatchEvent(date: Date(), detector: .keychain, severity: .alert, title: "t", detail: "d")]
+        center.preview(s)
+        let first = changes
+        center.preview(s)
+        center.preview(s)
+        XCTAssertEqual(changes, first, "the same snapshot again redraws nothing")
+    }
+}
+
+/// "That was me": shows at once, adds one rule however often it is clicked.
+final class WatchAllowTests: XCTestCase {
+    private let skill = "/Users/me/workspace/app-wt/.claude/skills/review"
+
+    private func event(hash: String = "h1") -> WatchEvent {
+        WatchEvent(date: Date(), detector: .autostart, severity: .alert, title: "New Claude Code skill or command", detail: "d",
+                   file: skill, suggestedRule: WatchRule(detector: .autostart, program: skill, fileHash: hash, note: "change I made"))
+    }
+
+    func testTheCenterShowsItAllowedAtOnceAndOnlyOnce() {
+        let center = WatchCenter()
+        let e = event()
+        var s = Watcher.Snapshot()
+        s.events = [e]
+        center.preview(s)
+        XCTAssertFalse(center.isAllowed(e))
+        center.allow(e)
+        XCTAssertTrue(center.isAllowed(e), "before Watch has written anything")
+        var changes = 0
+        let sink = center.objectWillChange.sink { changes += 1 }
+        defer { sink.cancel() }
+        center.allow(e)
+        XCTAssertEqual(changes, 0, "a second click does nothing")
+        center.preview(s)
+        XCTAssertTrue(center.isAllowed(e), "a snapshot taken before the click doesn't undo it")
+        s.rules = [WatchRule(detector: .autostart, program: skill, fileHash: "h1", note: "other note")]
+        center.preview(s)
+        XCTAssertTrue(center.isAllowed(e))
+        XCTAssertTrue(center.allowing.isEmpty, "the snapshot carries the rule now")
+        s.rules = []
+        center.preview(s)
+        XCTAssertFalse(center.isAllowed(e), "removed from the allowlist: the button is back")
+    }
+
+    func testWatchAddsOneRulePerContentAndMarksTheEventSeen() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-allow-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var last: Watcher.Snapshot?
+        let w = Watcher(paths: WatchPaths(folder: dir.path), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                        runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir.path) { last = $0 }
+        let first = event(), changed = event(hash: "h2")
+        w.allow(first)
+        w.allow(first)
+        w.queue.sync {}
+        XCTAssertEqual(last?.rules.count, 1)
+        w.allow(changed)
+        w.queue.sync {}
+        XCTAssertEqual(last?.rules.map(\.fileHash), ["h1", "h2"], "the same file with other content is another rule")
+    }
+
+    func testASkillEventNamesItsCheck() {
+        XCTAssertEqual(event().checkTitle, "New autostart entries (Claude Code skills and commands)")
+        let plist = WatchEvent(date: Date(), detector: .autostart, severity: .alert, title: "t", detail: "d",
+                               file: "/Users/me/Library/LaunchAgents/x.plist")
+        XCTAssertEqual(plist.checkTitle, "New autostart entries")
+        XCTAssertTrue(WatchDetector.autostart.explanation.contains("skills"))
     }
 }

@@ -30,7 +30,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .keychain:
             "Programs other than you in a terminal that read passwords out of your keychain with the security tool, which is how stealers empty it."
         case .autostart:
-            "New login programs, changed shell startup files, and new Claude Code hooks, MCP servers, editor tasks and extensions, git or ssh config commands. Malware uses these to run again at every login, terminal or session."
+            "New login programs, changed shell startup files, and new Claude Code hooks, skills, MCP servers, editor tasks and extensions, git or ssh config commands. Malware uses these to run again at every login, terminal or session."
         case .switches:
             "macOS protections such as SIP, Gatekeeper and FileVault. Malware or a bad guide may turn them off."
         case .scanners:
@@ -168,6 +168,14 @@ struct WatchRule: Codable, Equatable, Identifiable, Hashable {
     /// For autostart: the SHA-256 of the file content that was accepted.
     var fileHash: String? = nil
     var note: String = ""
+
+    /// The same exception, whatever its id or note.
+    func allowsTheSame(as other: WatchRule) -> Bool {
+        var same = other
+        same.id = id
+        same.note = note
+        return same == self
+    }
 
     var summary: String {
         var parts: [String] = []

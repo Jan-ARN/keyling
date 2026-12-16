@@ -335,6 +335,18 @@ enum WatchDevHooks {
 
     static func isWorktree(_ path: String) -> Bool { path.contains("/.claude/worktrees/") }
 
+    /// The main checkout of a `git worktree add` checkout, whose `.git` is a file such as
+    /// `gitdir: /code/app/.git/worktrees/app-wt`. Nil for a main checkout or a submodule.
+    static func mainCheckout(of checkout: String, files: WatchFileSource) -> String? {
+        guard let data = files.read(checkout + "/.git"), let text = String(data: data, encoding: .utf8),
+              text.hasPrefix("gitdir: ") else { return nil }
+        var gitdir = text.dropFirst("gitdir: ".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        // git 2.48's worktree.useRelativePaths writes it relative to the checkout.
+        if !gitdir.hasPrefix("/") { gitdir = ((checkout as NSString).appendingPathComponent(gitdir) as NSString).standardizingPath }
+        guard let worktrees = gitdir.range(of: "/.git/worktrees/") else { return nil }
+        return String(gitdir[..<worktrees.lowerBound])
+    }
+
     // MARK: Collect
 
     /// Path → the lines that matter, joined. A file with nothing that runs anything is left out,
@@ -345,7 +357,10 @@ enum WatchDevHooks {
                                                         + skillPaths(home, files: files)).map { ($0, nil) }
         for codeRoot in codeRoots {
             for repo in files.list(codeRoot) ?? [] {
-                paths += (repoFiles.map { repo + "/" + $0 } + skillPaths(repo, files: files)).map { ($0, nil) }
+                // A `git worktree add` checkout beside its repo carries the same skills and hooks.
+                let main = mainCheckout(of: repo, files: files)
+                paths += (repoFiles.map { repo + "/" + $0 } + skillPaths(repo, files: files))
+                    .map { path in (path, main.map { $0 + path.dropFirst(repo.count) }) }
                 // Claude Code keeps its worktrees inside the repo; each is a checkout of its own.
                 for worktree in files.list(repo + "/.claude/worktrees") ?? [] {
                     paths += repoFiles.map { (worktree + "/" + $0, repo + "/" + $0) }
@@ -364,7 +379,8 @@ enum WatchDevHooks {
             return found
         }
         for (path, parent) in paths {
-            let own = worktreeLines(lines(path), parent: parent.map(lines))
+            // A skill the repo lacks is all news, though its name alone would match a missing folder's.
+            let own = worktreeLines(lines(path), parent: parent.flatMap { files.entry($0) == .missing ? nil : lines($0) })
             if !own.isEmpty { current[path] = Data(own.joined(separator: "\n").utf8) }
         }
         for dir in extensionDirs(home: home) {
