@@ -27,11 +27,11 @@ final class ShellSandboxTests: XCTestCase {
     }
 
     @discardableResult
-    private func run(_ command: String, allowed: [String] = [], git: ShellSandbox.GitAllowance? = nil,
+    private func run(_ command: String, allowed: [String] = [], writes: [String] = [], git: ShellSandbox.GitAllowance? = nil,
                      secretReadExceptions: [String]? = nil, hook: Bool = false) -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, git: git,
+        p.arguments = ["-p", ShellSandbox.profile(home: home, support: support, allowed: allowed, writes: writes, git: git,
                                                   secretReadExceptions: secretReadExceptions, hook: hook),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
@@ -79,6 +79,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
         run("mkdir -p \(home!)/workspace/app/.claude && echo '{}' > \(home!)/workspace/app/.claude/settings.local.json")
         XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
+        run("echo '{}' > \(home!)/workspace/app/.mcp.json")
+        XCTAssertFalse(exists("/workspace/app/.mcp.json"))
         XCTAssertNotEqual(run("/usr/bin/open -g /System/Applications/Calculator.app"), 0)
         XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
         XCTAssertNotEqual(run("/bin/launchctl list"), 0)
@@ -246,6 +248,56 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertNil(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), "no repo at ~/workspace itself")
     }
 
+    /// An approved git change may write exactly the approved safety file, and nothing else protected.
+    func testApprovedGitChangeWritesOnlyTheApprovedSafetyFile() throws {
+        let app = home + "/workspace/app"
+        let old = #"{"mcpServers":{}}"#, new = #"{"mcpServers":{"x":{"command":"x"}}}"#
+        try old.write(toFile: app + "/.mcp.json", atomically: false, encoding: .utf8)
+        git("init", "-q", "-b", "master")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        git("checkout", "-qb", "two")
+        try new.write(toFile: app + "/.mcp.json", atomically: false, encoding: .utf8)
+        git("commit", "-qam", "two")
+        git("checkout", "-q", "master")
+        let top = DeleteGuard.canonical(app)
+        let merge = "git merge -q --no-edit two"
+        let allowance = try XCTUnwrap(ShellSandbox.plainGitAllowance(merge, cwd: app, home: DeleteGuard.canonical(home)))
+
+        // Unapproved, git can still unlink the old file (the repo allowance), but never write the new one.
+        XCTAssertNotEqual(run("cd app && " + merge, git: allowance), 0, "unapproved")
+        XCTAssertNotEqual(try? String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
+        git("reset", "-q", "--hard")
+
+        XCTAssertEqual(run("cd app && " + merge, writes: [top + "/.mcp.json"], git: allowance), 0)
+        XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
+        run("mkdir -p app/.gemini app/.claude; echo '{}' > app/.gemini/settings.json; echo '{}' > app/.claude/settings.local.json",
+            writes: [top + "/.mcp.json"], git: allowance)
+        XCTAssertTrue(exists("/workspace/app/.claude"))
+        XCTAssertFalse(exists("/workspace/app/.gemini/settings.json"))
+        XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
+
+        git("reset", "-q", "--hard", "HEAD~1")
+        let kept = ShellSandbox.GitAllowance(repo: allowance.repo, keep: allowance.keep + [top + "/.mcp.json"])
+        XCTAssertEqual(run("cd app && " + merge, writes: [top + "/.mcp.json"], git: kept), 0, "the approval beats the keep list")
+        XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), new)
+    }
+
+    /// keyling-shell sees the approved command with the pass marker in front; that is still plain git.
+    func testAnApprovedGitCallKeepsItsAllowance() throws {
+        let app = home + "/workspace/app"
+        git("init", "-q", "-b", "master")
+        let folder = URL(fileURLWithPath: root + "/passes")
+        let command = "git merge --no-edit two"
+        let token = try ShellSandbox.issue(command: command, paths: [], writes: [app + "/.mcp.json"], folder: folder)
+        let wrapped = "source /s.sh && eval '\(ShellSandbox.marker(token)) \(command)' < /dev/null && pwd -P >| /tmp/cwd"
+        let pass = try XCTUnwrap(ShellSandbox.redeem(wrapped, folder: folder))
+        XCTAssertEqual(pass.writes, [app + "/.mcp.json"])
+        let payload = try XCTUnwrap(ShellSandbox.evalPayload(wrapped))
+        XCTAssertNil(ShellSandbox.plainGitAllowance(payload, cwd: app, home: DeleteGuard.canonical(home)))
+        XCTAssertNotNil(ShellSandbox.gitAllowance(payload, pass: pass, cwd: app, home: DeleteGuard.canonical(home)))
+    }
+
     /// The allowance must not grow with the repo: thousands of rules crash sandbox-exec.
     func testLargeAllowanceStartsQuickly() throws {
         let repo = home + "/workspace/big"
@@ -264,6 +316,16 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/x/.CLAUDE/settings.json", home: home, support: support))
         XCTAssertTrue(ShellSandbox.isProtected(home + "/.local/bin/jq", home: home, support: support))
         XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/x/src/a.ts", home: home, support: support))
+    }
+
+    func testRepoMCPConfigsAreProtected() {
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.mcp.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.MCP.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.Cursor/mcp.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.gemini/settings.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/mcp.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/config/mcp.json", home: home, support: support))
+        XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/app/.mcp.json.bak", home: home, support: support))
     }
 
     func testOnlyTheHookSettingRunsOutsideTheSandbox() {

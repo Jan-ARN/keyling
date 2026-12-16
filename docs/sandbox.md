@@ -31,7 +31,9 @@ A script whose deletes can't be previewed gets no popup: it runs, and the sandbo
 delete. Plain `rm` with real paths is the way to ask.
 
 Plain git commands (`checkout`, `pull`, `rebase`, `stash`, ...) may change tracked files in their
-repo. Discards (`git restore`, `reset --hard`) ask you first.
+repo. Discards (`git restore`, `reset --hard`) ask you first. So does a checkout, switch, merge,
+rebase, cherry-pick or pull that would change a write-protected file such as `.mcp.json`: the popup
+names each file and any MCP server or hook it would newly start.
 
 ## Secret files stay closed
 
@@ -45,8 +47,8 @@ in Settings > Secret files, with Touch ID.
 
 ## Agents can't loosen the rules
 
-Claude Code's settings and hooks, Keyling itself, shell startup files, `~/.gitconfig`,
-LaunchAgents and `~/.ssh` are write-protected in Bash. When Claude Code's Write or Edit tools
+Claude Code's settings and hooks, a repo's `.mcp.json`, Keyling itself, shell startup files,
+`~/.gitconfig`, LaunchAgents and `~/.ssh` are write-protected in Bash. When Claude Code's Write or Edit tools
 try to change one of these files, the delete guard asks you first. `osascript`, `open`, `launchctl`, `crontab`,
 `sudo` and `tmux` are refused.
 

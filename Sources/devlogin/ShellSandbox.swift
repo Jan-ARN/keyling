@@ -6,9 +6,10 @@ import Foundation
 /// deleting or renaming anything in the home folder is refused by the kernel, whatever program or
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
 /// targets of a delete the user approved in `keyling delete-guard` (a one-time pass for that exact
-/// command). The sandbox also refuses the ways out of it: AppleScript, LaunchServices, launchd,
-/// cron, tmux, ssh to this Mac, and writes to the files that configure Claude Code, Keyling, the
-/// shells, launch agents and git hooks. Bash calls also may not read secret files (`SecretReads`).
+/// command, which may also let a plain git call change safety files the user approved). The sandbox
+/// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, ssh to this
+/// Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch agents and
+/// git hooks. Bash calls also may not read secret files (`SecretReads`).
 ///
 /// Fail closed: a missing or broken pass means the strict sandbox, never no sandbox.
 enum ShellSandbox {
@@ -24,18 +25,21 @@ enum ShellSandbox {
         var command: String
         /// Folders and files that may be deleted.
         var paths: [String]
+        /// Safety files a plain git call may change (`GitSafetyChanges`). Optional: older passes lack it.
+        var writes: [String]? = nil
         var expires: Date
     }
 
     static func marker(_ token: String) -> String { ": KEYLING_DELETE_PASS=\(token);" }
 
-    static func issue(command: String, paths: [String], now: Date = Date(), folder: URL = passFolder) throws -> String {
+    static func issue(command: String, paths: [String], writes: [String] = [], now: Date = Date(),
+                      folder: URL = passFolder) throws -> String {
         try Support.ensureFolder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var bytes = [UInt8](repeating: 0, count: 16)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw CLIError("no randomness") }
         let token = bytes.map { String(format: "%02x", $0) }.joined()
-        let pass = Pass(command: command, paths: paths, expires: now.addingTimeInterval(passLifetime))
+        let pass = Pass(command: command, paths: paths, writes: writes, expires: now.addingTimeInterval(passLifetime))
         let data = try JSONEncoder().encode(pass)
         let path = folder.appendingPathComponent(token).path
         guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else {
@@ -161,7 +165,9 @@ enum ShellSandbox {
                                    ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
-    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
+    /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
+    static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
+                                    #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
@@ -203,7 +209,7 @@ enum ShellSandbox {
                                   "/usr/bin/sfltool"]
 
     /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
-    static func profile(home: String, support: String, allowed: [String] = [], git: GitAllowance? = nil,
+    static func profile(home: String, support: String, allowed: [String] = [], writes: [String] = [], git: GitAllowance? = nil,
                         secretReadExceptions: [String]? = nil, codeFolders: [String] = CodeFolders.defaultFolders,
                         hook: Bool = false) -> String {
         let h = home
@@ -234,6 +240,13 @@ enum ShellSandbox {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
         lines.append("(deny file-write* " + protectedWrites(home: h, support: support).joined(separator: " ") + ")")
+        if !writes.isEmpty {
+            let literals = writes.map { "(literal \(q($0)))" }.joined(separator: " ")
+            // A rule for one operation beats a file-write* rule whatever their order, so the unlink
+            // git does before writing the new version needs its own allow over the denies above.
+            lines.append("(allow file-write* " + literals + ")")
+            lines.append("(allow file-write-unlink " + literals + ")")
+        }
         // Renaming the folder away, editing a copy and renaming it back would forge its files.
         lines.append("(deny file-write-unlink (literal \(q(support))))")
         if let secretReadExceptions { lines += SecretReads.profileLines(home: h, exceptions: secretReadExceptions, codeFolders: codeFolders, hook: hook) }
@@ -512,6 +525,11 @@ enum ShellSandbox {
         }
     }
 
+    /// With a pass the payload starts with its marker, which is not git: judge the approved command.
+    static func gitAllowance(_ payload: String, pass: Pass?, cwd: String, home: String) -> GitAllowance? {
+        plainGitAllowance(pass?.command ?? payload, cwd: cwd, home: home)
+    }
+
     /// Found by looking for `.git`, not by asking git: git would run programs named in the repo's config.
     static func repoRoot(_ dir: String) -> String? {
         var url = URL(fileURLWithPath: dir)
@@ -630,13 +648,13 @@ enum ShellSandbox {
         if let why = redeemed.why {
             DeleteGuard.audit("shell\n" + why)
             if redeemed.pass == nil {
-                FileHandle.standardError.write(Data("keyling: The user's delete approval could not be used (\(why)). Deletes in this call will fail; tell the user, do not retry another way.\n".utf8))
+                FileHandle.standardError.write(Data("keyling: The user's approval could not be used (\(why)). What it approved will fail in this call; tell the user, do not retry another way.\n".utf8))
             }
         }
-        let payload = evalPayload(shellString) ?? ""
-        let git = plainGitAllowance(payload, cwd: FileManager.default.currentDirectoryPath, home: DeleteGuard.canonical(home))
+        let git = gitAllowance(evalPayload(shellString) ?? "", pass: redeemed.pass, cwd: FileManager.default.currentDirectoryPath,
+                               home: DeleteGuard.canonical(home))
         // Only Bash calls arrive wrapped in `eval`.
-        let profile = profile(home: home, support: support, allowed: allowed, git: git,
+        let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
                               hook: evalPayload(shellString) == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
