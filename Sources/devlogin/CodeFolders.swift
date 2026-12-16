@@ -1,8 +1,8 @@
 import Foundation
 
 /// The folders in the home folder that hold the user's code checkouts, `~/workspace` unless the
-/// user picks others. Agents can't read `.env` files in them, the key scan looks there, Disk space
-/// lists their build folders and Watch checks their editor and git hooks.
+/// user picks others. Agents can't read `.env` files in them, the key scan looks there and
+/// Watch checks their editor and git hooks.
 ///
 /// The list lives in Keyling's support folder, which the agents' sandbox can't write. Adding a
 /// folder only guards more, so it needs no Touch ID; removing one guards less, so it does.

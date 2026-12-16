@@ -23,7 +23,7 @@ Tests/integration/proxy.sh        # gh proxy end to end, fake token and upstream
 ```
 
 Inside Keyling's own sandbox (an agent's Bash call), add `--disable-sandbox`: sandboxes can't
-nest. There the `DeleteGuard`, `ShellSandbox` and `DiskSpace` suites fail, as expected. CI skips
+nest. There the `DeleteGuard` and `ShellSandbox` suites fail, as expected. CI skips
 the same suites plus tests that need Touch ID or adb.
 
 `swift test` covers the request parser, policies, the GraphQL scanner, the prompt broker, sessions

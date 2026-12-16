@@ -72,7 +72,7 @@ Then connect it to Claude Code and gh: [Set up](docs/setup.md). Later updates co
   <img src="docs/assets/screens/home.png" alt="Keyling's main window: two secrets are open and lock on their own, Watch is quiet" width="70%">
 </p>
 
-- [All docs](docs/README.md): sandbox, secrets, logins, Watch, alerts, disk space, updates
+- [All docs](docs/README.md): sandbox, secrets, logins, Watch, alerts, updates
 - [SECURITY.md](SECURITY.md): the threat model, and how to report a problem
 - [For agents](docs/agents.md): what an agent should do when Keyling blocks it
 - [Add-ons](docs/add-ons.md): your own API rules and tools, without changing Keyling's code

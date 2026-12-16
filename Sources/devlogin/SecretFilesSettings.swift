@@ -139,7 +139,7 @@ struct SecretFilesSettings: View {
             } header: {
                 Text("Code folders")
             } footer: {
-                Text("Where your checkouts live. Agents can't read .env files here, the key scan and Disk space look here, and Watch checks the repos' hooks. Removing one needs Touch ID.")
+                Text("Where your checkouts live. Agents can't read .env files here, the key scan looks here, and Watch checks the repos' hooks. Removing one needs Touch ID.")
             }
             Section {
                 if model.exceptions.isEmpty {

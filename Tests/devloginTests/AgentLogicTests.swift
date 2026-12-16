@@ -413,3 +413,10 @@ final class AccountEnvironmentTests: XCTestCase {
         XCTAssertEqual(try decode(String(decoding: JSONEncoder().encode(prod), as: UTF8.self)), prod)
     }
 }
+
+final class ToolsSpaceTests: XCTestCase {
+    func testToolsSpaceOnlyWithAnAddOnTool() {
+        XCTAssertEqual(Space.shown.contains(.tools), !Tool.tabOrder.isEmpty)
+        XCTAssertEqual(Space.shown.filter { $0 != .tools }, [.home, .logins, .secrets, .watch])
+    }
+}

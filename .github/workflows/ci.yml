@@ -28,14 +28,13 @@ jobs:
         run: swift --version
       - name: Build
         run: swift build --build-tests
-      # DeleteGuard, ShellSandbox and DiskSpace need sandbox-exec nesting or the real home folder;
+      # DeleteGuard and ShellSandbox need sandbox-exec nesting or the real home folder;
       # the other skips need Touch ID or Google's adb, which the runner lacks.
       - name: Test
         run: >-
           swift test --skip-build
           --skip DeleteGuard
           --skip ShellSandbox
-          --skip DiskSpace
           --skip testTheRealAdbPassesIfInstalled
           --skip testAPolicyChangeKeepsTheIcon
           --skip testExtraRuleUnderAHardDenyIsRefusedBeforeAnyPrompt

@@ -6,7 +6,7 @@ struct ToolStatus: Equatable {
     var running: Bool
 }
 
-/// One page in the Tools space. Disk space is built in; an add-on (`AddOns.tools`) brings more.
+/// One page in the Tools space, brought by an add-on (`AddOns.tools`).
 struct Tool: Identifiable {
     let id: String
     let title: String
@@ -35,20 +35,8 @@ struct Tool: Identifiable {
         self = tool
     }
 
-    /// The add-on's tools first, then Disk space.
-    static let tabOrder: [Tool] = AddOns.tools + [.diskSpace]
-
-    static let diskSpace = Tool(
-        id: "disk-space", title: "Disk space", symbol: "internaldrive.fill",
-        status: { show in AnyView(Observing(DiskSpaceModel.shared) { show(diskStatus($0)) }) },
-        page: { toast in AnyView(DiskSpaceView(model: .shared, toast: toast)) })
-
-    @MainActor
-    static func diskStatus(_ disk: DiskSpaceModel) -> ToolStatus {
-        let busy = disk.scanning || disk.removing
-        guard let free = disk.free else { return ToolStatus(text: "What takes space, what can go", running: busy) }
-        return ToolStatus(text: "\(DeleteGuard.size(free.free)) free", running: busy)
-    }
+    /// Only an add-on brings tools. Without any, the Tools space is not shown.
+    static let tabOrder: [Tool] = AddOns.tools
 }
 
 /// Re-renders `content` whenever `model` changes, for views that get their model at run time.

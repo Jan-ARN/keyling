@@ -8,9 +8,9 @@ import SwiftUI
 enum AddOns {
     /// Proxy profiles besides gh, PostHog and Discord.
     static let profiles: [ProxyProfile] = []
-    /// Pages in the Tools space, before Disk space.
+    /// Pages in the Tools space. With none, the space is hidden.
     static let tools: [Tool] = []
-    /// Cards on Home, before Disk and Logins. Each gets the action that opens a tool.
+    /// Cards on Home, before Logins. Each gets the action that opens a tool.
     static let homeCards: [@MainActor (_ onTool: @escaping (Tool) -> Void) -> AnyView] = []
     /// Watch rules for programs that read their own keychain items, so that is no alert.
     static func watchRules(home: String) -> [WatchRule] { [] }

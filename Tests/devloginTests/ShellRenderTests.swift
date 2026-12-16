@@ -26,12 +26,7 @@ final class ShellRenderTests: XCTestCase {
 
     override func tearDown() {
         WatchCenter.shared.preview(Watcher.Snapshot())
-        HomeModels.override = nil
         super.tearDown()
-    }
-
-    static var homeModels: HomeModels {
-        HomeModels(disk: DiskSpaceRenderTests.sample)
     }
 
     /// The fixture secrets with exactly these ids unlocked.
@@ -56,7 +51,6 @@ final class ShellRenderTests: XCTestCase {
 
     func testShell() throws {
         let dir = try folder()
-        HomeModels.override = Self.homeModels
         let states: [(String, [String], Bool)] = [
             ("open0", [], false),
             ("open1", ["gh"], false),
@@ -73,7 +67,6 @@ final class ShellRenderTests: XCTestCase {
                 pages += [
                     ("logins", ContentView(selection: "dev-owner")),
                     ("secrets", ContentView(selection: "secret:gh")),
-                    ("tools", ContentView(selection: Tool.diskSpace.tag)),
                     ("watch", ContentView(selection: ContentView.security)),
                     ("palette", ContentView(selection: nil, palette: true)),
                 ]
