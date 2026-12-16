@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version", AgentRules.command, "notify"]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -29,6 +29,10 @@ usage:
       The short form: agent, keychain, unlocked secrets, lazy unlock.
   keyling version
       The release or commit this build came from, and where it was built. Updates run only from the app.
+  keyling uninstall [--yes] [--purge]
+      Removes the app, the CLI links, the gh wrapper, the login item and Keyling's entries in
+      ~/.claude/settings.json; lists them and asks first. --purge also removes stored logins and secrets,
+      settings and logs. Only from the user's own terminal.
   keyling help [<command>]
       Every command also answers --help / -h with its own usage.
   keyling rules [--json]
@@ -235,6 +239,7 @@ struct CommandArgs {
         "remove": ([], []),
         AgentRules.command: ([], ["json"]),
         "notify": ([], []),
+        "uninstall": ([], ["yes", "purge"]),
     ]
 
     init() {}
@@ -293,6 +298,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             print("removed \(id)")
         case AgentRules.command: print(args.flags.contains("json") ? try AgentRules.json() : AgentRules.text(), terminator: "")
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
+        case "uninstall": try Uninstall.main(args)
         default: print(usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage)
         }
         return 0

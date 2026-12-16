@@ -76,3 +76,9 @@ Allow Keyling in System Settings > Privacy & Security > Accessibility.
 keyling doctor     # every part of the setup, never prompts
 keyling status     # short form: agent, keychain, what is unlocked
 ```
+
+## Uninstall
+
+`keyling uninstall` lists what it removes and asks first: the app, the links in `~/.local/bin`,
+the gh wrapper, the login item and Keyling's entries in `~/.claude/settings.json`. Stored logins,
+secrets, settings and logs stay unless you add `--purge`.
