@@ -63,7 +63,7 @@ final class ExecEnvTests: XCTestCase {
                     "GIT_CONFIG_GLOBAL": "/x", "GIT_EXEC_PATH": "/x", "HTTPS_PROXY": "http://evil", "https_proxy": "http://evil",
                     "All_Proxy": "socks5://evil", "NO_PROXY": "*", "SSL_CERT_FILE": "/x", "SSL_CERT_DIR": "/x",
                     "XDG_CONFIG_HOME": "/x", "GH_TOKEN": "old", "GITHUB_TOKEN": "old", "GH_CONFIG_DIR": "/evil",
-                    "DEVLOGIN_DEBUG_UPSTREAM": "http://x", "GH_REPO": "a/b"]
+                    "KEYLING_DEBUG_UPSTREAM": "http://x", "DEVLOGIN_DEBUG_UPSTREAM": "http://x", "GH_REPO": "a/b"]
         let env = ExecEnv.gh(base, capability: "dlcap_x", stdinIsTTY: false)
         let expectedKeys: Set = ["PATH", "SSH_AUTH_SOCK", "HOME", "GH_REPO", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR",
                                  "GH_NO_UPDATE_NOTIFIER", "GH_NO_EXTENSION_UPDATE_NOTIFIER", "GH_PROMPT_DISABLED"]

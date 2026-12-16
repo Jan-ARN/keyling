@@ -41,11 +41,11 @@ with `swift test`, not `scripts/test.sh`, whose skip list drops `DeleteGuardRend
 
 ```sh
 KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k \
-DEVLOGIN_DEBUG_FAKE_TOKEN=1 DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
+KEYLING_DEBUG_FAKE_TOKEN=1 KEYLING_DEBUG_SUPPORT_DIR=/tmp/k/support \
 swift test --skip-build --filter RenderPagesTests
 ```
 
-`KEYLING_RENDER_ONLY=<page>` draws one page. The `DEVLOGIN_DEBUG_*` seams exist only in debug
+`KEYLING_RENDER_ONLY=<page>` draws one page. The `KEYLING_DEBUG_*` seams exist only in debug
 builds. Releases and CI: [For maintainers](maintainers.md).
 
 Profiles, tools and Watch rules for your own private APIs belong in an add-on, not here:
@@ -56,5 +56,6 @@ Brand icons are path data from Simple Icons (CC0); the trademarks belong to thei
 ## Old names
 
 Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
-and `dev-login-secret`, `~/Library/Application Support/DevLogin`, `~/Library/Logs/DevLogin` and
-the `DEVLOGIN_*` variables. Update logs already use the new name, `~/Library/Logs/Keyling`.
+and `dev-login-secret`, and `~/Library/Application Support/DevLogin`. Logs are in
+`~/Library/Logs/Keyling`; the first run moves secrets.log over from `~/Library/Logs/DevLogin`.
+The variables are `KEYLING_*`; the old `DEVLOGIN_*` names are still read.

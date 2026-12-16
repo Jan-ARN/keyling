@@ -787,14 +787,14 @@ final class WatchForkWatch {
     }
 }
 
-/// The main-thread face of Watch, for the menu bar and the Security screen.
+/// The main-thread face of Watch, for the menu bar and the Watch screen.
 final class WatchCenter: ObservableObject {
     static let shared = WatchCenter()
 
     @Published private(set) var snapshot = Watcher.Snapshot()
-    /// Bumped when the menu or a notification asks to show the Security screen.
+    /// Bumped when the menu or a notification asks to show the Watch screen.
     @Published var openRequests = 0
-    /// Red menu bar icon: an unseen alert arrived after the user last opened the Security screen.
+    /// Red menu bar icon: an unseen alert arrived after the user last opened the Watch screen.
     @Published private(set) var needsAttention = false
 
     private(set) var watcher: Watcher?

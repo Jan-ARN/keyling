@@ -1,6 +1,6 @@
 import Foundation
 
-/// One line of the Security screen's activity log, merged from secrets.log, proxy.log and Watch.
+/// One line of the Watch screen's activity log, merged from secrets.log, proxy.log and Watch.
 /// The logs never hold token values; lines are redacted again anyway before they are shown.
 struct ActivityEntry: Identifiable, Equatable {
     enum Source: String, CaseIterable, Identifiable {
@@ -31,10 +31,7 @@ struct ActivityEntry: Identifiable, Equatable {
 }
 
 enum ActivityLog {
-    static var secretsLogPath: String {
-        let folder = DebugSeams.harness ? Support.folder : Home.url.appendingPathComponent("Library/Logs/DevLogin")
-        return folder.appendingPathComponent("secrets.log").path
-    }
+    static var secretsLogPath: String { LogFolder.path("secrets.log") }
 
     private static let iso = ISO8601DateFormatter()
 

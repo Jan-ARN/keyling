@@ -266,7 +266,7 @@ enum AgentServer {
         }
         broker.restore(cooldownUntil: min(until, Date().addingTimeInterval(PromptBroker.maxBackoff)))
         AgentNotify.post("Keyling restarted during a Touch ID cooldown",
-                         body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/DevLogin.")
+                         body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/Keyling.")
     }
 }
 

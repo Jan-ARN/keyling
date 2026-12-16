@@ -60,11 +60,7 @@ enum SecretCLI {
 
     static var lazyUnlockPath: String { Support.path("lazy-unlock") }
 
-    // Background jobs already set DEVLOGIN_NO_PROMPT.
-    private static var noPrompt: Bool {
-        let env = ProcessInfo.processInfo.environment
-        return env["KEYLING_NO_PROMPT"] == "1" || env["DEVLOGIN_NO_PROMPT"] == "1"
-    }
+    private static var noPrompt: Bool { KeylingEnv.value("NO_PROMPT") == "1" }
 
     static func run(_ raw: [String]) throws {
         switch raw[0] {
@@ -597,14 +593,10 @@ enum BrewReceipt {
     }
 }
 
-/// One line per use in ~/Library/Logs/DevLogin/secrets.log. Never the value.
+/// One line per use in ~/Library/Logs/Keyling/secrets.log. Never the value.
 enum UsageLog {
     static func write(id: String, action: String) {
-        // Where existing secrets.log files are.
-        let folder = DebugSeams.harness ? Support.folder
-            : Home.url.appendingPathComponent("Library/Logs/DevLogin")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let line = "\(ISO8601DateFormatter().string(from: Date()))  \(id)  \(PromptText.clean(action))  by: \(Callers.chain())\n"
-        AppendLog.write(line, to: folder.appendingPathComponent("secrets.log").path)
+        AppendLog.write(line, to: LogFolder.path("secrets.log"))
     }
 }

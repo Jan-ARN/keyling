@@ -6,7 +6,7 @@ import XCTest
 /// Draws the Watch space (log, checks strip, the pages it opens) at the minimum and a usual window
 /// size, dark and light, on invented snapshots. Watch never starts; nothing of yours is read:
 ///
-///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k DEVLOGIN_DEBUG_FAKE_TOKEN=x DEVLOGIN_DEBUG_SUPPORT_DIR=/tmp/k/support \
+///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k KEYLING_DEBUG_FAKE_TOKEN=x KEYLING_DEBUG_SUPPORT_DIR=/tmp/k/support \
 ///       swift test --filter WatchRenderTests
 ///
 /// KEYLING_RENDER_ONLY=<prefix> draws only the states whose name starts with it.
@@ -16,7 +16,7 @@ final class WatchRenderTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }
         guard DebugSeams.harness, DebugSeams.supportDir != nil else {
-            throw XCTSkip("set DEVLOGIN_DEBUG_FAKE_TOKEN and DEVLOGIN_DEBUG_SUPPORT_DIR too, so no real log is drawn")
+            throw XCTSkip("set KEYLING_DEBUG_FAKE_TOKEN and KEYLING_DEBUG_SUPPORT_DIR too, so no real log is drawn")
         }
         let url = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -34,14 +34,14 @@ final class WatchRenderTests: XCTestCase {
         let store = Store(preview: RenderPagesTests.accounts, secrets: RenderPagesTests.secrets)
         let alerts = Self.snapshot(Self.alertEvents + Self.infoEvents)
         let expanded = Self.alertEvents[1].id
-        func page(_ page: SecurityView.Page = .log, focus: WatchDetector? = nil, filter: WatchLogFilter = .all,
+        func page(_ page: WatchView.Page = .log, focus: WatchDetector? = nil, filter: WatchLogFilter = .all,
                   search: String = "", open: UUID? = nil) -> AnyView {
             RenderPagesTests.shell(list: false) {
-                SecurityView(toast: { _ in }, page: page, focus: focus, filter: filter, search: search, expanded: open)
+                WatchView(toast: { _ in }, page: page, focus: focus, filter: filter, search: search, expanded: open)
             }
         }
         // The real window for the plain states, so the rail dot and the vault strip show too.
-        let window = AnyView(ContentView(selection: ContentView.security))
+        let window = AnyView(ContentView(selection: ContentView.watchTag))
         let states: [(String, Watcher.Snapshot, AnyView)] = [
             ("empty", Self.snapshot([], paused: true, off: [.installs]), window),
             ("info", Self.snapshot(Self.infoEvents), window),
@@ -89,7 +89,7 @@ final class WatchRenderTests: XCTestCase {
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
         for (name, model, open) in states where only.map(name.hasPrefix) ?? true {
             let view = RenderPagesTests.shell(list: false) {
-                SecurityView(toast: { _ in }, expanded: open, claude: model)
+                WatchView(toast: { _ in }, expanded: open, claude: model)
             }
             for (label, size) in ShellRenderTests.sizes {
                 for dark in [true, false] {

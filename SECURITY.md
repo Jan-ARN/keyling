@@ -69,9 +69,9 @@ a/b"). The full list:
 
 - **Secrets** stay in your login keychain, sealed to this Mac's Secure Enclave.
 - **Logins** are items in your login keychain. They are not sealed to the Secure Enclave.
-- **Settings, allowlists and logs** live in `~/Library/Application Support/DevLogin` and
-  `~/Library/Logs/DevLogin` (Keyling's old name); update logs in `~/Library/Logs/Keyling`. The
-  support folder is 0700 and the logs 0600.
+- **Settings, allowlists and the proxy log** live in `~/Library/Application Support/DevLogin`
+  (Keyling's old name); the secret-use and update logs in `~/Library/Logs/Keyling`. Both folders
+  are 0700; proxy.log and secrets.log are 0600.
   Logs never hold a token, header or body.
 - **What leaves your Mac:** the requests the proxy forwards, the Discord alerts you switch on,
   update checks against GitHub, and, only when you click **Ask Claude**, the findings you picked
