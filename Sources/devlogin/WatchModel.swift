@@ -355,11 +355,16 @@ enum WatchSnooze {
 
     /// For a status line: "Banners paused until 09:30", or nil when not paused.
     static func describe(_ settings: WatchSettings, now: Date = Date()) -> String? {
+        untilText(settings, now: now).map { "Banners paused until \($0). Fake password windows and keychain grabs still show." }
+    }
+
+    /// "09:30" today, with the date on another day; nil when not paused.
+    static func untilText(_ settings: WatchSettings, now: Date = Date()) -> String? {
         guard let until = settings.snoozedUntil, until > now else { return nil }
         let f = DateFormatter()
         f.dateStyle = Calendar.current.isDate(until, inSameDayAs: now) ? .none : .short
         f.timeStyle = .short
-        return "Banners paused until \(f.string(from: until)). Fake password windows and keychain grabs still show."
+        return f.string(from: until)
     }
 }
 
@@ -377,14 +382,22 @@ enum WatchFiles {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(value) else { return }
+        try? write(data, to: path)
+    }
+
+    /// Replaces the file whole, and it is never readable by others, not even for a moment.
+    static func write(_ data: Data, to path: String) throws {
         let dir = URL(fileURLWithPath: path).deletingLastPathComponent().path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let tmp = path + ".tmp"
         let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { return }
+        guard fd >= 0 else { throw CLIError("could not write \(tmp): \(String(cString: strerror(errno)))") }
         fchmod(fd, 0o600)
-        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let written = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         close(fd)
-        rename(tmp, path)
+        guard written == data.count, rename(tmp, path) == 0 else {
+            unlink(tmp)
+            throw CLIError("could not write \(path)")
+        }
     }
 }

@@ -121,7 +121,6 @@ final class WatchRenderTests: XCTestCase {
     static func snapshot(_ events: [WatchEvent], paused: Bool = false, off: Set<WatchDetector> = []) -> Watcher.Snapshot {
         var s = RenderPagesTests.snapshot
         s.events = events
-        s.unseenAlerts = events.filter { $0.severity == .alert && !$0.seen }.count
         s.settings.off = off
         s.settings.snoozedUntil = paused ? Date().addingTimeInterval(3600) : nil
         return s

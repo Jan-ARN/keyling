@@ -34,8 +34,8 @@ enum IconRenderer {
         return data
     }
 
-    private static let accent = rgb(0x3d8bff)
-    private static let accent2 = rgb(0x5fb0ff)
+    private static let accent = AccentChoice.blue.stops(dark: true).fill.cgColor
+    private static let accent2 = AccentChoice.blue.stops(dark: true).fill2.cgColor
     private static let keyhole = "M21 20.6 32 130H-32L-21 20.6A62 62 0 1 1 21 20.6Z"
 
     private static func draw(in ctx: CGContext, simple: Bool, tiny: Bool) {
@@ -46,9 +46,9 @@ enum IconRenderer {
 
         if !simple {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: rgb(0x000000, 0.35))
+            ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: .hex(0x000000, alpha: 0.35))
             ctx.addPath(tile)
-            ctx.setFillColor(rgb(0x060708))
+            ctx.setFillColor(.hex(0x060708))
             ctx.fillPath()
             ctx.restoreGState()
         }
@@ -56,7 +56,7 @@ enum IconRenderer {
         ctx.saveGState()
         ctx.addPath(tile)
         ctx.clip()
-        let graphite = CGGradient(colorsSpace: space, colors: [rgb(0x22262d), rgb(0x060708)] as CFArray, locations: [0, 1])!
+        let graphite = CGGradient(colorsSpace: space, colors: [CGColor.hex(0x22262d), .hex(0x060708)] as CFArray, locations: [0, 1])!
         ctx.drawLinearGradient(graphite, start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
 
         ctx.translateBy(x: 512, y: 500)
@@ -89,9 +89,8 @@ enum IconRenderer {
         }
         ctx.restoreGState()
 
-        // Thin inner border, like Apple's icons.
         ctx.addPath(CGPath(roundedRect: body.insetBy(dx: 1, dy: 1), cornerWidth: 184, cornerHeight: 184, transform: nil))
-        ctx.setStrokeColor(rgb(0xffffff, 0.1))
+        ctx.setStrokeColor(.hex(0xffffff, alpha: 0.1))
         ctx.setLineWidth(simple ? 6 : 2)
         ctx.strokePath()
     }
@@ -104,14 +103,15 @@ enum IconRenderer {
     /// The design's iconSvg: short lines along the keyhole's contours, brighter and longer near it.
     private static func field(simple: Bool) -> [Line] {
         let n = simple ? 9 : 25, step: Double = simple ? 74 : 26, half = Double(n - 1) * step / 2, e = 0.01
+        let distance = FieldShape.keyhole.distance
         var lines: [Line] = []
         for i in 0..<n {
             for j in 0..<n {
                 let x = -half + Double(i) * step, y = -half + Double(j) * step + 10
-                let d = KeyholeArt.distance(x, y), r = hypot(x, y)
+                let d = distance(x, y), r = hypot(x, y)
                 if d < 6 || r > 330 { continue }
-                let nx = KeyholeArt.distance(x + e, y) - KeyholeArt.distance(x - e, y)
-                let ny = KeyholeArt.distance(x, y + e) - KeyholeArt.distance(x, y - e)
+                let nx = distance(x + e, y) - distance(x - e, y)
+                let ny = distance(x, y + e) - distance(x, y - e)
                 let m = hypot(nx, ny) == 0 ? 1 : hypot(nx, ny)
                 let tx = -ny / m, ty = nx / m, near = exp(-d / 80)
                 let length = (simple ? 22 : 8) * (0.5 + 0.6 * near)
@@ -123,8 +123,4 @@ enum IconRenderer {
         return lines
     }
 
-    private static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
-        CGColor(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                blue: CGFloat(hex & 0xff) / 255, alpha: alpha)
-    }
 }

@@ -14,10 +14,7 @@ struct VaultStrip: View {
 
     static let height: CGFloat = 52
 
-    /// Soonest to close first.
-    private var open: [SecretOps.Info] {
-        secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
-    }
+    private var open: [SecretOps.Info] { UnlockMenu.openSoonestFirst(secrets) }
 
     private var tint: Color? { alerts > 0 ? Theme.warning : open.isEmpty ? nil : Theme.accent }
 
@@ -128,11 +125,9 @@ struct VaultStrip: View {
     @ViewBuilder
     private var summary: some View {
         if let first = open.first {
-            // One clock read for both: a second read could land past `until` and trap the range.
-            let now = Date.now
             Group {
-                if let until = first.unlockedUntil, until > now {
-                    Text("\(first.id) locks first, in \(Text(timerInterval: now...until, countsDown: true))")
+                if let left = UnlockCountdown.remaining(until: first.unlockedUntil) {
+                    Text("\(first.id) locks first, in \(Text(timerInterval: left, countsDown: true))")
                 } else {
                     Text("\(first.id) and \(open.count - 1) more")
                 }
@@ -219,6 +214,16 @@ struct UnlockMenu: View {
     /// gh first (the one the user unlocks by hand most), then by name.
     static func order(_ secrets: [SecretOps.Info]) -> [SecretOps.Info] {
         secrets.sorted { ($0.id == "gh" ? 0 : 1, $0.id) < ($1.id == "gh" ? 0 : 1, $1.id) }
+    }
+
+    /// The open secrets, soonest to close first: that is the one the user is most likely to care about.
+    static func openSoonestFirst(_ secrets: [SecretOps.Info]) -> [SecretOps.Info] {
+        secrets.filter(\.unlocked).sorted { closesFirst(($0.unlockedUntil, $0.id), ($1.unlockedUntil, $1.id)) }
+    }
+
+    /// Soonest close time first, no close time last, then by name.
+    static func closesFirst(_ a: (until: Date?, id: String), _ b: (until: Date?, id: String)) -> Bool {
+        (a.until ?? .distantFuture, a.id) < (b.until ?? .distantFuture, b.id)
     }
 
     var body: some View {

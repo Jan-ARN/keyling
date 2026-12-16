@@ -45,7 +45,6 @@ final class ShellRenderTests: XCTestCase {
     private static var quietSnapshot: Watcher.Snapshot {
         var s = RenderPagesTests.snapshot
         s.events = s.events.map { var e = $0; e.seen = true; return e }
-        s.unseenAlerts = 0
         return s
     }
 

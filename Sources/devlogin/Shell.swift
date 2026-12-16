@@ -38,7 +38,7 @@ enum Space: String, CaseIterable, Identifiable {
     init(tag: String) {
         if tag == ContentView.security {
             self = .watch
-        } else if tag.hasPrefix("secret:") {
+        } else if tag.hasPrefix(SecretOps.Info.tagPrefix) {
             self = .secrets
         } else if Tool(tag: tag) != nil {
             self = .tools
@@ -52,6 +52,7 @@ enum Space: String, CaseIterable, Identifiable {
 
 struct Rail: View {
     static let width: CGFloat = 68
+    private static let trafficLightInset: CGFloat = 44
 
     let space: Space?
     let watchAlert: Bool
@@ -77,8 +78,7 @@ struct Rail: View {
             RailButton(title: "Help", symbol: "questionmark.circle", selected: helpOpen, dot: nil, action: onHelp)
                 .help("Help: commands, tiers, real prompts")
         }
-        // Clears the window's traffic lights, which sit over the rail.
-        .padding(.top, 44)
+        .padding(.top, Self.trafficLightInset)
         .padding(.bottom, 12)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
@@ -166,7 +166,6 @@ struct SpaceList<Rows: View>: View {
     /// Once the window has room to spare.
     static var wideWidth: CGFloat { 272 }
 
-    /// The column's width for a window this wide.
     static func width(window: CGFloat) -> CGFloat { window >= 1000 ? wideWidth : width }
 
     var body: some View {

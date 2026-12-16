@@ -29,8 +29,7 @@ struct DiscordAlertSettings: Codable, Equatable {
         if path == Self.path { try Support.ensureFolder() }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(self).write(to: URL(fileURLWithPath: path), options: .atomic)
-        chmod(path, 0o600)
+        try WatchFiles.write(encoder.encode(self), to: path)
     }
 }
 
@@ -196,8 +195,7 @@ struct AlertLedger: Codable, Equatable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         guard let data = try? encoder.encode(self) else { return }
-        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
-        chmod(path, 0o600)
+        try? WatchFiles.write(data, to: path)
     }
 }
 

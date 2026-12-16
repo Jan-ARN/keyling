@@ -16,13 +16,11 @@ struct HomeView: View {
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
 
-    private var open: [SecretOps.Info] {
-        secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
-    }
+    private var open: [SecretOps.Info] { UnlockMenu.openSoonestFirst(secrets) }
 
     private var alerts: Int { watch.snapshot.unseenAlerts }
 
-    var art: KeyholeArt.State {
+    var art: FieldArt.State {
         if unlocking != nil { return .scanning }
         if alerts > 0 { return .alert }
         return open.isEmpty ? .locked : .unlocked
@@ -77,16 +75,13 @@ struct HomeView: View {
         let side = min(480, height - 24)
         let shift = Self.artShift(width: width, art: side)
         return ZStack(alignment: .bottomLeading) {
-            KeyholeArt(state: art)
+            FieldArt(.keyhole, state: art)
                 .frame(width: side, height: side)
                 .offset(x: shift)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 12)
             VStack(alignment: .leading, spacing: 6) {
-                Text("RIGHT NOW")
-                    .font(Theme.sectionFont)
-                    .tracking(1.1)
-                    .foregroundStyle(Theme.muted)
+                Eyebrow(text: "Right now")
                 Text(headline)
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .lineLimit(1)
@@ -151,12 +146,10 @@ struct HomeView: View {
             return Text("\(Plural.count(alerts, "unseen warning")). Nothing was blocked; have a look.")
         }
         guard let first = open.first else { return Text("The next use of a secret asks for Touch ID.") }
-        // One clock read for both: a second read could land past `until` and trap the range.
-        let now = Date.now
-        guard let until = first.unlockedUntil, until > now else {
+        guard let remaining = UnlockCountdown.remaining(until: first.unlockedUntil) else {
             return Text(open.count == 1 ? "Open until you lock it." : "Open until you lock them.")
         }
-        let left = Text(timerInterval: now...until, countsDown: true)
+        let left = Text(timerInterval: remaining, countsDown: true)
         return open.count == 1 ? Text("Locks in \(left) if unused.") : Text("\(first.id) locks first, in \(left).")
     }
 
@@ -185,10 +178,7 @@ private struct CardHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title.uppercased())
-                .font(Theme.sectionFont)
-                .tracking(1.1)
-                .foregroundStyle(Theme.muted)
+            Eyebrow(text: title)
             Spacer(minLength: 8)
             if let link, let action {
                 Button(action: action) {
@@ -206,7 +196,6 @@ private struct CardHeader: View {
     }
 }
 
-/// A row inside a card that highlights under the pointer.
 private struct HoverRow<Content: View>: View {
     let action: () -> Void
     @ViewBuilder let content: Content
@@ -237,10 +226,7 @@ struct StatCard<Content: View>: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(title.uppercased())
-                        .font(Theme.sectionFont)
-                        .tracking(1.1)
-                        .foregroundStyle(Theme.muted)
+                    Eyebrow(text: title)
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
@@ -274,8 +260,7 @@ struct HomeSecretsCard: View {
 
     /// Open first (soonest to close), then the locked ones, gh first.
     private var ordered: [SecretOps.Info] {
-        let open = secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
-        return open + UnlockMenu.order(secrets.filter { !$0.unlocked })
+        UnlockMenu.openSoonestFirst(secrets) + UnlockMenu.order(secrets.filter { !$0.unlocked })
     }
 
     var body: some View {
@@ -312,7 +297,7 @@ struct HomeSecretsCard: View {
     }
 
     private func row(_ secret: SecretOps.Info) -> some View {
-        HoverRow(action: { onPick("secret:\(secret.id)") }) {
+        HoverRow(action: { onPick(secret.tag) }) {
             HStack(spacing: 10) {
                 ItemTile(icon: secret.icon, name: secret.id, size: 28, unlocked: secret.unlocked, ring: Theme.surface, placeholder: "key.fill")
                 VStack(alignment: .leading, spacing: 1) {
@@ -330,9 +315,8 @@ struct HomeSecretsCard: View {
 
     private func status(_ secret: SecretOps.Info) -> Text {
         guard secret.unlocked else { return Text(secret.policy.isProxy && secret.policy.tierValue == .c ? "Locked · no Touch ID needed" : "Locked") }
-        let now = Date.now
-        guard let until = secret.unlockedUntil, until > now else { return Text("Open until you lock it") }
-        return Text("Open · locks in \(Text(timerInterval: now...until, countsDown: true))")
+        guard let left = UnlockCountdown.remaining(until: secret.unlockedUntil) else { return Text("Open until you lock it") }
+        return Text("Open · locks in \(Text(timerInterval: left, countsDown: true))")
     }
 
     @ViewBuilder
@@ -420,7 +404,7 @@ struct HomeWatchCard: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 6)
-                            Text(Self.ago(event.lastDate ?? event.date))
+                            Text(ago(event.lastDate ?? event.date))
                                 .font(.system(size: 11.5).monospacedDigit())
                                 .foregroundStyle(Theme.muted)
                                 .lineLimit(1)
@@ -435,14 +419,6 @@ struct HomeWatchCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .card()
     }
-
-    private static let relative: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .short
-        return f
-    }()
-
-    static func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
 }
 
 /// The logins: how many, Dev or Prod, and whether agents may fill them.

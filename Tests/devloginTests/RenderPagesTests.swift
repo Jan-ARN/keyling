@@ -164,7 +164,6 @@ final class RenderPagesTests: XCTestCase {
             WatchEvent(date: now.addingTimeInterval(-7200), detector: .unlockUse, severity: .info,
                        title: "A new app used the open gh window", detail: "Cursor Helper (Plugin) ← Cursor ← launchd", seen: true),
         ]
-        s.unseenAlerts = 1
         s.switches = [.sip: .protected, .gatekeeper: .protected, .fileVault: .protected, .developerMode: .unprotected,
                       .firewall: .unprotected, .xprotect: .unknown]
         for d in WatchDetector.allCases { s.lastChecked[d] = now.addingTimeInterval(-90) }

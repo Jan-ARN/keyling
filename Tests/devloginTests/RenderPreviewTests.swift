@@ -88,7 +88,7 @@ final class RenderPreviewTests: XCTestCase {
             let image = try XCTUnwrap(renderer.nsImage)
             try write(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))!, dir.appendingPathComponent("frame-\(name).png"))
         }
-        // SecretHeader as it is today: PixelSpriteView in a 72 pt tile with 10 pt padding.
+        // SecretHeader's layout: PixelSpriteView in a 72 pt tile with 10 pt padding.
         for awake in [true, false] {
             let header = ZStack {
                 RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.gray.opacity(0.5))

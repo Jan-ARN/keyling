@@ -209,7 +209,6 @@ struct ApplyRow: View {
     }
 }
 
-/// A plain sentence inside a card.
 struct RowText: View {
     let text: String
     init(_ text: String) { self.text = text }

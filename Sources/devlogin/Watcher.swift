@@ -42,33 +42,29 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
     }
 
     func post(title: String, body: String, actions: UnlockActions) {
-        guard bundled else { return AgentNotify.log("\(title): \(body)") }
-        let content = UNMutableNotificationContent()
-        content.title = PromptText.clean(title, cap: 80)
-        content.body = PromptText.clean(body)
         // No sound: a new caller on an open unlock is worth a glance, not an interruption.
-        content.categoryIdentifier = UnlockActions.category
-        content.userInfo = actions.userInfo
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(title: title, body: body, sound: false, category: UnlockActions.category, userInfo: actions.userInfo)
     }
 
     func post(title: String, body: String) {
-        guard bundled else { return AgentNotify.log("\(title): \(body)") }
-        let content = UNMutableNotificationContent()
-        content.title = PromptText.clean(title, cap: 80)
-        content.body = PromptText.clean(body)
-        content.sound = .default
-        content.userInfo = ["watch": true]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        deliver(title: title, body: body, userInfo: ["watch": true])
     }
 
     /// A banner that opens the app rather than Watch (a finished release).
     func postPlain(title: String, body: String) {
+        deliver(title: title, body: body)
+    }
+
+    /// `didReceive` routes a tap by `userInfo`, and `willPresent` stays silent when there is no sound.
+    private func deliver(title: String, body: String, sound: Bool = true, category: String? = nil,
+                         userInfo: [AnyHashable: Any] = [:]) {
         guard bundled else { return AgentNotify.log("\(title): \(body)") }
         let content = UNMutableNotificationContent()
         content.title = PromptText.clean(title, cap: 80)
         content.body = PromptText.clean(body)
-        content.sound = .default
+        if sound { content.sound = .default }
+        if let category { content.categoryIdentifier = category }
+        content.userInfo = userInfo
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -108,12 +104,13 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
 final class Watcher {
     struct Snapshot {
         var events: [WatchEvent] = []
-        var unseenAlerts = 0
         var switches: [WatchSwitch: WatchSwitchState] = [:]
         var lastChecked: [WatchDetector: Date] = [:]
         var settings = WatchSettings()
         var rules: [WatchRule] = []
         var canInspectWindows = true
+
+        var unseenAlerts: Int { events.filter(\.isNew).count }
     }
 
     let queue = DispatchQueue(label: "keyling.watch", qos: .utility)
@@ -646,7 +643,7 @@ final class Watcher {
     }
 
     private func push() {
-        let snapshot = Snapshot(events: log.events.reversed(), unseenAlerts: log.unseenAlerts, switches: switches,
+        let snapshot = Snapshot(events: log.events.reversed(), switches: switches,
                                 lastChecked: lastChecked, settings: settings, rules: rules, canInspectWindows: windowSource.canInspect)
         publish(snapshot)
     }
