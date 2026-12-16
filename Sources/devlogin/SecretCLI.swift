@@ -70,10 +70,10 @@ enum SecretCLI {
         switch raw[0] {
         case "exec": try exec(Array(raw.dropFirst()))
         case "unlock":
-            guard raw.count == 2 else { throw CLIError("usage: keyling unlock <id>") }
+            guard raw.count == 2 else { throw CLIError("usage: keyling unlock <id>", kind: .usage) }
             try unlockCommand(raw[1])
         case "lock":
-            guard raw.count <= 2 else { throw CLIError("usage: keyling lock [<id>]") }
+            guard raw.count <= 2 else { throw CLIError("usage: keyling lock [<id>]", kind: .usage) }
             if raw.count == 2 {
                 guard try SecretOps.all().contains(where: { $0.id == raw[1] }) else { throw CLIError("no secret named \(raw[1])") }
                 print(Agent.lock(id: raw[1]).isEmpty ? "ok: \(raw[1]) was not unlocked" : "ok: locked \(raw[1])")
@@ -83,12 +83,12 @@ enum SecretCLI {
             }
         case "repin":
             let args = try CommandArgs(Array(raw.dropFirst()), options: ["exec"])
-            guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]", kind: .usage) }
             let policy = try repinAndUnlock(id, program: args.options["exec"])
             print("ok: \(id) now trusts \(policy.binary) and is unlocked")
         case "policy":
             let args = Array(raw.dropFirst())
-            guard args.first == "allow", (2...3).contains(args.count) else { throw CLIError("usage: keyling policy allow [<id>] '<METHOD /path>'") }
+            guard args.first == "allow", (2...3).contains(args.count) else { throw CLIError("usage: keyling policy allow [<id>] '<METHOD /path>'", kind: .usage) }
             let id = args.count == 3 ? args[1] : "gh"
             let policy = try SecretOps.allow(id, rule: args.last!)
             print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
@@ -142,7 +142,7 @@ enum SecretCLI {
         case "add":
             let options = try profileOptions(args)
             guard let id = args.positional.first, let exec = args.options["exec"], options != nil || args.options["env"] != nil else {
-                throw CLIError("usage: keyling secret add <id> --exec <path> (--env <VAR> | --profile <name> …) [--window <minutes>] [--expires <date>]")
+                throw CLIError("usage: keyling secret add <id> --exec <path> (--env <VAR> | --profile <name> …) [--window <minutes>] [--expires <date>]", kind: .usage)
             }
             let expires = try args.options["expires"].flatMap(Expiry.parse)
             let window = try minutes(args.options["window"] ?? "15")
@@ -159,27 +159,27 @@ enum SecretCLI {
             try GhSetup.write(user: args.options["user"])
             print("ok: wrote \(GhSetup.configDir)/config.yml" + (args.options["user"] == nil ? "" : " and hosts.yml"))
         case "expires":
-            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret expires <id> <YYYY-MM-DD|90d|none>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret expires <id> <YYYY-MM-DD|90d|none>", kind: .usage) }
             let date = try Expiry.parse(args.positional[1])
             try SecretOps.setExpiry(args.positional[0], date)
             print("ok: \(args.positional[0]) " + (date.map { "expires \(Expiry.describe($0))" } ?? "has no expiry"))
         case "environment":
             guard args.positional.count == 2, ["prod", "dev"].contains(args.positional[1]) else {
-                throw CLIError("usage: keyling secret environment <id> <prod|dev>")
+                throw CLIError("usage: keyling secret environment <id> <prod|dev>", kind: .usage)
             }
             try SecretOps.setEnvironment(args.positional[0], args.positional[1])
             print("ok: \(args.positional[0]) now uses the \(args.positional[1]) rules")
         case "renew-url":
-            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret renew-url <id> <url|none>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret renew-url <id> <url|none>", kind: .usage) }
             let url = args.positional[1] == "none" ? nil : args.positional[1]
             try SecretOps.setRenewURL(args.positional[0], url)
             print("ok")
         case "remove":
-            guard let id = args.positional.first else { throw CLIError("usage: keyling secret remove <id>") }
+            guard let id = args.positional.first else { throw CLIError("usage: keyling secret remove <id>", kind: .usage) }
             try SecretOps.remove(id)
             print("removed \(id)")
         case "window":
-            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret window <id> <minutes>") }
+            guard args.positional.count == 2 else { throw CLIError("usage: keyling secret window <id> <minutes>", kind: .usage) }
             let policy = try SecretOps.setWindow(args.positional[0], minutes: try minutes(args.positional[1]))
             print("ok: \(policy.id) stays unlocked for \(policy.windowSeconds / 60) idle min after Touch ID")
         default:
@@ -215,9 +215,9 @@ enum SecretCLI {
     // MARK: exec
 
     private static func exec(_ raw: [String]) throws {
-        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>") }
+        guard raw.count >= 2, raw[1] == "--" else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>", kind: .usage) }
         let ids = raw[0].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-        guard !ids.contains(""), Set(ids).count == ids.count else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>") }
+        guard !ids.contains(""), Set(ids).count == ids.count else { throw CLIError("usage: keyling exec <id>[,<id>…] -- <args…>", kind: .usage) }
         let programArgs = Array(raw.dropFirst(2))
         let records = try ids.map { id in
             let record = try Secrets.load(id)
@@ -450,10 +450,8 @@ enum SecretCLI {
                     told = true
                 }
                 usleep(UInt32(min(max(until.timeIntervalSinceNow, 0.05), 0.25) * 1_000_000))
-            case .refuse(let message):
-                // The broker's cooldown after repeated denials ("not asking again for 30 s").
-                let seconds = ExitKind.seconds(in: message)
-                throw CLIError("\(id): \(message)", kind: seconds == nil ? .needsUser : .retryLater(seconds: seconds))
+            case .refuse(let message, let kind):
+                throw CLIError("\(id): \(message)", kind: kind)
             }
         }
         throw CLIError("\(id): another Touch ID prompt is still open", kind: .retryLater(seconds: Int(PromptBroker.spacing)))

@@ -70,12 +70,114 @@ final class ExitKindTests: XCTestCase {
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "not-allowed", message: "blocked by Keyling: write POST /x not allowed"),
                        "blocked by Keyling: Refused by policy: write POST /x not allowed (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "locked",
-                                                  message: "blocked by Keyling: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s)"),
+                                                  message: "blocked by Keyling: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s)",
+                                                  cause: .retryLater(seconds: 30)),
                        "blocked by Keyling: Try again in 30 s: gh is locked (Touch ID was denied 3 times in a row; not asking again for 30 s) (see: keyling rules)")
+        XCTAssertTrue(ProxyRefusal.clientMessage(status: 403, rule: "locked", message: "blocked by Keyling: gh is locked (not asking again for 30 s)")
+                        .hasPrefix("blocked by Keyling: Needs the user:"), "the cause decides, not the wording")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 403, rule: "merge:background", message: "blocked by Keyling: merge needs Touch ID"),
                        "blocked by Keyling: Needs the user: merge needs Touch ID; do not retry. (see: keyling rules)")
         XCTAssertEqual(ProxyRefusal.clientMessage(status: 502, rule: "bad-secret", message: "Keyling: the stored value cannot go in a header"),
                        "Keyling: the stored value cannot go in a header", "server errors are left alone")
+    }
+}
+
+/// Each documented exit code, reached through a real failure. The kind travels with the error,
+/// so rewording a message can never change the code an agent sees.
+final class ExitKindPathTests: XCTestCase {
+    private func failure(_ body: () throws -> Void) -> Error? {
+        do { try body() } catch { return error }
+        return nil
+    }
+
+    private func assertCode(_ code: Int32, _ error: Error?, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let error else { return XCTFail("\(name) did not fail", file: file, line: line) }
+        XCTAssertEqual(ExitKind.of(error).code, code, name, file: file, line: line)
+        let reworded = CLIError(String(String(describing: error).reversed()), kind: (error as? CLIError)?.kind)
+        XCTAssertEqual(ExitKind.of(reworded).code, code, "\(name): the code must not depend on the wording", file: file, line: line)
+    }
+
+    func testEachDocumentedCodeFromARealFailure() {
+        assertCode(64, failure { _ = try CommandArgs(["--devcie", "x"], options: ["device"]) }, "unknown option")
+        assertCode(64, failure { _ = try CommandArgs(["--device"], options: ["device"]) }, "missing value")
+        XCTAssertEqual(runCLI(["remove"]), 64, "keyling remove without an id")
+        XCTAssertEqual(runCLI(["unlock"]), 64, "keyling unlock without an id")
+
+        let expired = SecretRecord(policy: Data("{}".utf8), enclaveKey: Data(), ephemeralPublicKey: Data(), sealed: Data(),
+                                   expires: Date(timeIntervalSinceNow: -3 * 86400))
+        assertCode(69, failure { _ = try Expiry.check(expired, id: "gh") }, "expired token")
+
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        for _ in 0..<PromptBroker.deniesBeforeBackoff {
+            XCTAssertEqual(broker.begin("gh"), .go)
+            broker.end("gh", approved: false)
+            clock.advance(10)
+        }
+        let cooldown = failure { try broker.run("gh") { XCTFail("no prompt during a cooldown") } }
+        assertCode(75, cooldown, "Touch ID cooldown")
+        XCTAssertEqual(cooldown.map(ExitKind.of), .retryLater(seconds: 20), "starts with \"Touch ID was denied\" yet is retried later")
+
+        assertCode(77, failure {
+            try FillTools.run("/bin/echo", [], stdin: "", secret: nil, requirement: #"identifier "com.example.not-echo""#)
+        }, "unsigned tool")
+
+        assertCode(1, failure { _ = try RoutePattern.parseExtra("GET nowhere") }, "bad rule")
+    }
+
+    func testKindCrossesTheAgentSocket() throws {
+        let sent = Agent.Response(failure: CLIError("not during a Touch ID cooldown", kind: .retryLater(seconds: nil)))
+        let received = try JSONDecoder().decode(Agent.Response.self, from: JSONEncoder().encode(sent))
+        XCTAssertEqual(received.kind, .retryLater(seconds: nil))
+        let cooldown = Agent.Response(ok: true, error: "reworded", admission: "refuse", kind: .retryLater(seconds: 30))
+        XCTAssertEqual(try JSONDecoder().decode(Agent.Response.self, from: JSONEncoder().encode(cooldown)).kind, .retryLater(seconds: 30))
+        XCTAssertEqual(Agent.Response(failure: KeychainError(message: LoginKeychain.lockedMessage)).kind, .needsUser)
+    }
+
+    func testKindCrossesTheWebFillHelper() {
+        for kind in [ExitKind.usage, .needsUser, .retryLater(seconds: nil), .refused, .other] {
+            let answer = WebFill.failureAnswer(CLIError("any: wording", kind: kind))
+            let error = WebFill.failure(inAnswer: answer)
+            XCTAssertEqual(error.kind, kind)
+            XCTAssertEqual(error.description, "any: wording")
+        }
+        XCTAssertEqual(WebFill.failure(inAnswer: "garbled").description, "garbled")
+    }
+
+    /// Keyling's own messages set their kind where they are thrown: a literal that classify would
+    /// recognise but that has no `kind:` would again tie the exit code to its wording.
+    func testNoOwnMessageReliesOnClassify() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/devlogin")
+        let literal = try NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
+        for file in try FileManager.default.contentsOfDirectory(atPath: sources.path) where file.hasSuffix(".swift") {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            var rest = text[...]
+            while let start = rest.range(of: "CLIError(") {
+                let call = Self.call(in: rest[start.upperBound...])
+                rest = rest[start.upperBound...]
+                guard !call.contains("kind:") else { continue }
+                let range = NSRange(call.startIndex..., in: call)
+                let words = literal.matches(in: String(call), range: range).map { (String(call) as NSString).substring(with: $0.range(at: 1)) }
+                let message = words.joined()
+                guard !message.isEmpty else { continue }
+                XCTAssertEqual(ExitKind.classify(message: message), .other, "\(file): \"\(message)\" needs an explicit kind")
+            }
+        }
+    }
+
+    /// The arguments of a call, up to its closing parenthesis; parentheses inside string literals do not count.
+    private static func call(in text: Substring) -> Substring {
+        var depth = 1, inString = false, escaped = false
+        for i in text.indices {
+            let c = text[i]
+            if escaped { escaped = false; continue }
+            if c == "\\" { escaped = true; continue }
+            if c == "\"" { inString.toggle(); continue }
+            guard !inString else { continue }
+            if c == "(" { depth += 1 }
+            if c == ")" { depth -= 1; if depth == 0 { return text[..<i] } }
+        }
+        return text
     }
 }
 

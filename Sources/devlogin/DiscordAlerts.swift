@@ -139,7 +139,7 @@ final class AlertCenter {
     func notify(_ raw: String, who: String, repo: String?, caller group: String) throws -> NotifyOutcome {
         let caller = String(group.prefix { $0 != "|" })
         let text = AlertText.cleanAgentText(raw)
-        guard !text.isEmpty else { throw CLIError("usage: keyling notify \"<message>\" (nothing left to send)") }
+        guard !text.isEmpty else { throw CLIError("usage: keyling notify \"<message>\" (nothing left to send)", kind: .usage) }
         let settings = settings()
         return try lock.withLock {
             let t = now()
