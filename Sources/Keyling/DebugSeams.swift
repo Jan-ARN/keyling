@@ -90,16 +90,17 @@ enum Support {
 
     /// Moves the old folder in one rename, so nothing is ever half copied. Runs before anything
     /// inside is read or created. Returns the folder to use: the old one only if it could not move.
+    /// A link under the new name is not taken over: the sandbox's rules see where it leads.
     static func moveOldFolder(from old: URL, to new: URL) -> URL {
-        var info = stat()
-        guard lstat(new.path, &info) != 0, lstat(old.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return new }
+        let isReal = LogFolder.isRealFolder
+        guard !isReal(new.path), isReal(old.path) else { return new }
         // RENAME_EXCL: a plain rename would replace an empty folder another process just made.
         if renamex_np(old.path, new.path, UInt32(RENAME_EXCL)) == 0 {
             GhSetup.followMove(from: old.path, to: new.path)
             return new
         }
         // The app, agent and a hook can start together after an update: one of them may have won.
-        return lstat(new.path, &info) == 0 || lstat(old.path, &info) != 0 ? new : old
+        return isReal(new.path) || !isReal(old.path) ? new : old
     }
 
     /// The folder's name before or after the rename, next to it. The sandbox protects it too, so
@@ -158,7 +159,7 @@ enum LogFolder {
         return true
     }
 
-    private static func isRealFolder(_ path: String) -> Bool {
+    static func isRealFolder(_ path: String) -> Bool {
         var info = stat()
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }

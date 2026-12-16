@@ -103,6 +103,17 @@ final class OldNamesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: new.path))
     }
 
+    func testLinkUnderTheNewNameIsNotTakenOver() throws {
+        let root = try temporaryRoot()
+        let old = try makeOldFolder(in: root), new = root.appendingPathComponent("Keyling")
+        let planted = root.appendingPathComponent("planted")
+        try FileManager.default.createDirectory(at: planted, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: new, withDestinationURL: planted)
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: new), old)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.appendingPathComponent("lazy-unlock").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: planted.appendingPathComponent("lazy-unlock").path))
+    }
+
     func testSupportFolderThatCannotMoveIsUsedWhereItIs() throws {
         let root = try temporaryRoot()
         let old = try makeOldFolder(in: root)
