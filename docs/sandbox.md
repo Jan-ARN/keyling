@@ -48,7 +48,8 @@ in Settings > Secret files, with Touch ID.
 ## Agents can't loosen the rules
 
 Claude Code's settings and hooks, a repo's `.mcp.json`, Keyling itself, shell startup files,
-`~/.gitconfig`, LaunchAgents and `~/.ssh` are write-protected in Bash. When Claude Code's Write or Edit tools
+`~/.gitconfig`, LaunchAgents and `~/.ssh` are write-protected in Bash, and can't be deleted there
+without your approval either. When Claude Code's Write or Edit tools
 try to change one of these files, the delete guard asks you first. `osascript`, `open`, `launchctl`, `crontab`,
 `sudo` and `tmux` are refused.
 
