@@ -124,7 +124,11 @@ enum Proxy {
             }
             // Records with a fixed upstream (PostHog) name it, from the sealed policy: the
             // same path means something else on prod than on dev.
-            var what = PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: detail)
+            var target = detail
+            if rule.hasPrefix("graphql:"), let node = detail, let secret, let authorization = profile.authorization(secret) {
+                target = GitHubLookup.pullRequest(node: node, authorization: authorization) ?? node
+            }
+            var what = PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: target)
             if let host = profile.upstream(session.policy) {
                 what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
             }

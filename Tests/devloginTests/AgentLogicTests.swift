@@ -180,6 +180,9 @@ final class PromptTextTests: XCTestCase {
         XCTAssertEqual(action("release-update", "PATCH", "/repos/a/b/releases/5"), "edit a release in a/b")
         XCTAssertEqual(action("release-upload", "POST", "/repos/a/b/releases/5/assets?name=x.zip"), "upload a release file to a/b")
         XCTAssertEqual(action("graphql:mergePullRequest", "POST", "/graphql", "PR_kwDO"), "merge pull request PR_kwDO")
+        XCTAssertEqual(action("workflow-dispatch", "POST", "/repos/a/b/actions/workflows/deploy.yml/dispatches", "ref main, inputs env=prod"),
+                       "run workflow deploy.yml in a/b (ref main, inputs env=prod)")
+        XCTAssertEqual(action("graphql:mergePullRequest", "POST", "/graphql", "a/b#12"), "merge pull request a/b#12")
         XCTAssertEqual(action("graphql:enablePullRequestAutoMerge", "POST", "/graphql", "PR_kwDO"),
                        "turn on auto-merge for pull request PR_kwDO")
         XCTAssertEqual(action("graphql:approve", "POST", "/graphql", "PR_kwDO"), "approve a review of pull request PR_kwDO")
@@ -436,5 +439,20 @@ final class ToolsSpaceTests: XCTestCase {
     func testToolsSpaceOnlyWithAnAddOnTool() {
         XCTAssertEqual(Space.shown.contains(.tools), !Tool.tabOrder.isEmpty)
         XCTAssertEqual(Space.shown.filter { $0 != .tools }, [.home, .logins, .secrets, .watch])
+    }
+}
+
+final class StepUpDetailTests: XCTestCase {
+    func testDispatchNamesRefAndInputs() {
+        let body = Array(#"{"ref":"main","inputs":{"env":"prod","dry":"false"}}"#.utf8)
+        XCTAssertEqual(GitHubPolicy.dispatchDetail(body), "ref main, inputs dry=false, env=prod")
+        XCTAssertEqual(GitHubPolicy.dispatchDetail(Array(#"{"ref":"v1"}"#.utf8)), "ref v1")
+        XCTAssertNil(GitHubPolicy.dispatchDetail([]))
+    }
+
+    func testPullRequestNameComesFromGitHubsAnswer() {
+        let answer = #"{"data":{"node":{"number":12,"repository":{"nameWithOwner":"a/b"}}}}"#
+        XCTAssertEqual(GitHubLookup.name(fromAnswer: Data(answer.utf8)), "a/b#12")
+        XCTAssertNil(GitHubLookup.name(fromAnswer: Data(#"{"data":{"node":{}}}"#.utf8)), "not a pull request")
     }
 }
