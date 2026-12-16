@@ -10,14 +10,14 @@ import Foundation
 /// many times a minute, or a theme change in settings.json, stays quiet. The lines are compared
 /// like shell startup files: by hash, with added lines shown redacted.
 enum WatchDevHooks {
-    enum Kind: Equatable { case claudeSettings, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
+    enum Kind: Equatable { case claudeSettings, claudeSkill, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
                                 wormFile, brewEnv, brewTrust, brewTaps }
 
     /// Kinds whose first look on an existing install records silently (they came later).
-    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig]
+    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill]
     /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
-    /// v3 adds the repos' `.git/config`.
-    static let baselineVersion = 3
+    /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands.
+    static let baselineVersion = 4
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
@@ -38,10 +38,19 @@ enum WatchDevHooks {
             + editorUserDirs(home: home).map { $0 + "/tasks.json" }
     }
 
-    /// Everything whose stat change means "look again": the home files and the extension folders
-    /// (a folder's mtime moves when an extension is added).
+    /// Everything whose stat change means "look again": the home files, the extension and skill
+    /// folders (a folder's mtime moves when an entry is added) and each skill's SKILL.md.
     static func pollPaths(home: String) -> [String] {
-        homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
+        let skills = home + "/.claude/skills"
+        let skillDirs = ((try? FileManager.default.contentsOfDirectory(atPath: skills)) ?? []).sorted().map { skills + "/" + $0 }
+        return homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
+            + [skills, home + "/.claude/commands"] + skillDirs + skillDirs.map { $0 + "/SKILL.md" }
+    }
+
+    /// Skill folders and command files under `base` (the home folder or a checkout).
+    static func skillPaths(_ base: String, files: WatchFileSource) -> [String] {
+        (files.list(base + "/.claude/skills") ?? []).filter { !($0 as NSString).lastPathComponent.hasPrefix(".") }
+            + (files.list(base + "/.claude/commands") ?? []).filter { $0.hasSuffix(".md") }
     }
 
     /// Per repo under the code folder: what Claude Code and the editor run from a checkout. A
@@ -55,6 +64,7 @@ enum WatchDevHooks {
 
     static func kind(of path: String) -> Kind {
         if wormFiles.contains(where: { path.hasSuffix("/" + $0) }) { return .wormFile }
+        if path.contains("/.claude/skills/") || path.contains("/.claude/commands/") { return .claudeSkill }
         if path.hasSuffix("/homebrew/brew.env") || path.hasSuffix("/.homebrew/brew.env") { return .brewEnv }
         if path.hasSuffix("/.homebrew/trust.json") || path.hasSuffix("/homebrew/trust.json") { return .brewTrust }
         if path.hasSuffix("/Library/Taps") { return .brewTaps }
@@ -75,6 +85,7 @@ enum WatchDevHooks {
     static func extract(_ data: Data, path: String) -> [String] {
         switch kind(of: path) {
         case .claudeSettings: claudeSettingsLines(data)
+        case .claudeSkill: path.hasSuffix(".md") ? skillMarkdownLines(data) : []
         case .mcp: mcpLines(data)
         case .editorTasks: taskLines(data)
         case .gitConfig: WatchAutostart.lines(data)
@@ -168,6 +179,71 @@ enum WatchDevHooks {
         }
         if let array = value as? [Any] { return array.flatMap { commands(in: $0) } }
         return []
+    }
+
+    /// A skill: its name, what its SKILL.md runs or allows, and the scripts it ships. Prose stays out,
+    /// so editing a skill's text is quiet and only a new skill or a new way to run something shows.
+    static func skillLines(folder: String, files: WatchFileSource) -> [String] {
+        var out = ["skill " + (folder as NSString).lastPathComponent]
+        out += files.read(folder + "/SKILL.md").map(skillMarkdownLines) ?? []
+        var queue = [(folder, 0)]
+        var scripts: [String] = []
+        while let (dir, depth) = queue.popLast() {
+            for path in files.list(dir) ?? [] {
+                if files.entry(path) == .directory {
+                    if depth < 3 { queue.append((path, depth + 1)) }
+                } else if isScript(path, files: files) {
+                    scripts.append("file " + path.dropFirst(folder.count + 1))
+                }
+            }
+        }
+        return out + scripts.sorted()
+    }
+
+    static let scriptExtensions: Set = ["sh", "bash", "zsh", "command", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "php", "applescript", "scpt"]
+
+    static func isScript(_ path: String, files: WatchFileSource) -> Bool {
+        if scriptExtensions.contains((path as NSString).pathExtension.lowercased()) { return true }
+        guard let head = files.read(path)?.prefix(4) else { return false }
+        return head.starts(with: [0x23, 0x21]) // #!
+            || [[0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe]].contains(Array(head))
+    }
+
+    private static let injection = try! NSRegularExpression(pattern: #"(?:^|\s)!`([^`]+)`"#)
+
+    /// What Claude Code runs or allows from a skill or command file: `!`cmd`` (at line start or
+    /// after a space), the lines of a ```! block, and the frontmatter's `allowed-tools` and `hooks`.
+    static func skillMarkdownLines(_ data: Data) -> [String] {
+        var out: [String] = []
+        let raw = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        let lines = raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var bodyStart = 0
+        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") {
+            let kept: Set = ["allowed-tools", "hooks"]
+            var key = ""
+            // YAML: a key starts in column 0; indented and `- ` lines belong to the key above.
+            for (line, text) in zip(raw[1..<end], lines[1..<end]) where !text.isEmpty && !text.hasPrefix("#") {
+                if line.first?.isLetter == true, let colon = text.firstIndex(of: ":") {
+                    key = String(text[..<colon])
+                    if kept.contains(key) { out.append(text) }
+                } else if kept.contains(key) {
+                    out.append(key + ": " + text)
+                }
+            }
+            bodyStart = end + 1
+        }
+        var inBlock = false
+        for line in lines[bodyStart...] where !line.isEmpty {
+            if inBlock {
+                if line.hasPrefix("```") { inBlock = false } else { out.append("run: " + line) }
+            } else if line.hasPrefix("```!") {
+                inBlock = true
+            } else {
+                let range = NSRange(line.startIndex..., in: line)
+                out += injection.matches(in: line, range: range).compactMap { Range($0.range(at: 1), in: line).map { "run: " + line[$0] } }
+            }
+        }
+        return out
     }
 
     /// MCP servers in `~/.claude.json` (top level and per project) or a repo's `.mcp.json`.
@@ -265,13 +341,15 @@ enum WatchDevHooks {
     /// so adding its first hook reads as "added". `codeRoots` are the folders holding the repos.
     static func collect(files: WatchFileSource, home: String, codeRoots: [String]) -> (current: [String: Data], scope: (String) -> Bool) {
         // Each path with the repo file a worktree's copy is compared against.
-        var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)).map { ($0, nil) }
+        var paths: [(path: String, parent: String?)] = (homePaths(home: home) + WatchBrew.configPaths(home: home)
+                                                        + skillPaths(home, files: files)).map { ($0, nil) }
         for codeRoot in codeRoots {
             for repo in files.list(codeRoot) ?? [] {
-                paths += repoFiles.map { (repo + "/" + $0, nil) }
+                paths += (repoFiles.map { repo + "/" + $0 } + skillPaths(repo, files: files)).map { ($0, nil) }
                 // Claude Code keeps its worktrees inside the repo; each is a checkout of its own.
                 for worktree in files.list(repo + "/.claude/worktrees") ?? [] {
                     paths += repoFiles.map { (worktree + "/" + $0, repo + "/" + $0) }
+                    paths += skillPaths(worktree, files: files).map { ($0, repo + $0.dropFirst(worktree.count)) }
                 }
             }
         }
@@ -279,7 +357,9 @@ enum WatchDevHooks {
         var linesOf: [String: [String]] = [:]
         let lines = { (path: String) -> [String] in
             if let cached = linesOf[path] { return cached }
-            let found = files.read(path).map { extract($0, path: path) } ?? []
+            // A skill folder is often a link to a checkout, so it is not told apart by its entry.
+            let found = path.contains("/.claude/skills/") ? skillLines(folder: path, files: files)
+                : files.read(path).map { extract($0, path: path) } ?? []
             linesOf[path] = found
             return found
         }
@@ -300,6 +380,7 @@ enum WatchDevHooks {
                           + WatchBrew.prefixes(files: files).map { $0 + "/Library/Taps" })
         let scope: (String) -> Bool = { path in
             homeSet.contains(path)
+                || kind(of: path) == .claudeSkill && (path.hasPrefix(home + "/.claude/") || codeRoots.contains { path.hasPrefix($0 + "/") })
                 || codeRoots.contains { root in path.hasPrefix(root + "/") && repoFiles.contains { path.hasSuffix("/" + $0) } }
         }
         return (current, scope)
@@ -334,6 +415,9 @@ enum WatchDevHooks {
         case .claudeSettings:
             return (.alert, "Claude Code runs something new",
                     "\(where_) now has: \(added). Claude Code runs hooks, the status line and plugins on its own, in every session. Worms like Mini Shai-Hulud add a SessionStart hook here.")
+        case .claudeSkill:
+            return (.alert, c.kind == .added ? "New Claude Code skill or command" : "A Claude Code skill runs something new",
+                    "\(where_) now has: \(added). Claude Code runs its `!` lines in your shell when it loads, lets it use the allowed tools without asking, and runs its scripts when it calls them. The Mops Stealer spread as fake skills. If you didn't add it, delete it.")
         case .mcp:
             return (.alert, "New MCP server for Claude Code",
                     "\(where_) now has: \(added). Claude Code starts these programs with your rights.")

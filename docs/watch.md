@@ -15,7 +15,7 @@ icon turns red and you get a notification. Watch warns; it never blocks, except 
 ## What it catches
 
 Fake password prompts, keychain grabs, browser cookie and password theft, new autostart entries,
-hooks planted in dev tools (where recent npm worms hide), suspicious installers and Homebrew
+hooks and Claude Code skills planted in dev tools (where recent worms hide), suspicious installers and Homebrew
 tampering, and safety switches like SIP or Gatekeeper turned off. It also looks for secret
 scanners, keys saved in plain text and new apps using an open unlock. All checks are on by
 default, and each can be switched off. How each check works:
