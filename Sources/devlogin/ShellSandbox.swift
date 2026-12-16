@@ -624,19 +624,20 @@ enum ShellSandbox {
         let ownPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
             .deletingLastPathComponent().appendingPathComponent("keyling").path
         let shell = "/bin/zsh"
-        if let server = trustedServer(shellString, home: home) {
-            for name in ProcessInfo.processInfo.environment.keys
-            where name.hasPrefix("DYLD_") || ["NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT"].contains(name) {
+        // Outside the sandbox no variable may make the program load other code.
+        func unsetCodeLoadingVariables(_ extra: [String]) {
+            let names = ["NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT"] + extra
+            for name in ProcessInfo.processInfo.environment.keys where name.hasPrefix("DYLD_") || names.contains(name) {
                 unsetenv(name)
             }
+        }
+        if let server = trustedServer(shellString, home: home) {
+            unsetCodeLoadingVariables([])
             return executeSearchingPath(server)
         }
         if isTrustedHook(shellString, home: home, ownPath: ownPath) {
-            // Outside the sandbox: no variable may make the shell or the hook load other code.
-            for name in ProcessInfo.processInfo.environment.keys
-            where name.hasPrefix("DYLD_") || ["ZDOTDIR", "BASH_ENV", "ENV", "NODE_OPTIONS", "PYTHONSTARTUP", "PYTHONPATH", "PERL5OPT", "RUBYOPT", "GIT_CONFIG_PARAMETERS"].contains(name) {
-                unsetenv(name)
-            }
+            // The hook runs through the shell, so its startup files and git's config count too.
+            unsetCodeLoadingVariables(["ZDOTDIR", "BASH_ENV", "ENV", "GIT_CONFIG_PARAMETERS"])
             setenv("PATH", "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1)
             return execute([shell, "-f", "-c", shellString])
         }
@@ -652,12 +653,13 @@ enum ShellSandbox {
                 FileHandle.standardError.write(Data("keyling: The user's approval could not be used (\(why)). What it approved will fail in this call; tell the user, do not retry another way.\n".utf8))
             }
         }
-        let git = gitAllowance(evalPayload(shellString) ?? "", pass: redeemed.pass, cwd: FileManager.default.currentDirectoryPath,
-                               home: DeleteGuard.canonical(home))
         // Only Bash calls arrive wrapped in `eval`.
+        let payload = evalPayload(shellString)
+        let git = gitAllowance(payload ?? "", pass: redeemed.pass, cwd: FileManager.default.currentDirectoryPath,
+                               home: DeleteGuard.canonical(home))
         let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
-                              hook: evalPayload(shellString) == nil)
+                              hook: payload == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
         // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.

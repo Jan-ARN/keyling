@@ -52,23 +52,24 @@ enum LoginKeychain {
         _ = SecKeychainUnlock(keychain, 0, nil, false)
     }
 
-    static func pinned(_ query: [String: Any]) throws -> [String: Any] {
+    /// Opened fresh for every query, so the locked check runs before each one.
+    private static func openUnlocked() throws -> SecKeychain {
         var keychain: SecKeychain?
         let status = SecKeychainOpen(path, &keychain)
         guard status == errSecSuccess, let keychain else { throw KeychainError(status) }
         guard !isLocked(keychain) else { throw KeychainError(message: lockedMessage) }
+        return keychain
+    }
+
+    static func pinned(_ query: [String: Any]) throws -> [String: Any] {
         var q = query
-        q[kSecMatchSearchList as String] = [keychain]
+        q[kSecMatchSearchList as String] = [try openUnlocked()]
         return q
     }
 
     static func forAdding(_ query: [String: Any]) throws -> [String: Any] {
-        var keychain: SecKeychain?
-        let status = SecKeychainOpen(path, &keychain)
-        guard status == errSecSuccess, let keychain else { throw KeychainError(status) }
-        guard !isLocked(keychain) else { throw KeychainError(message: lockedMessage) }
         var q = query
-        q[kSecUseKeychain as String] = keychain
+        q[kSecUseKeychain as String] = try openUnlocked()
         return q
     }
 }
