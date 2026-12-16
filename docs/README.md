@@ -29,7 +29,6 @@ Each picture links to its page. The page has the short version; the security pag
 | [Watch](watch.md) | What the app watches for and what to do with an alert |
 | [Alerts](alerts.md) | Discord alerts and `keyling notify` |
 | [For agents](agents.md) | What an agent should do when Keyling blocks it |
-| [Disk space](tools.md) | Cleaning build folders, caches and old simulators |
 | [Updates](updates-and-releases.md) | How updates reach you and what is checked |
 
 ## Security

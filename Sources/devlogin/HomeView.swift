@@ -1,25 +1,7 @@
 import SwiftUI
 
-/// The models Home reads besides the store. Render tests swap in fixtures.
-@MainActor
-struct HomeModels {
-    var disk: DiskSpaceModel
-
-    #if DEBUG
-    static var override: HomeModels?
-    #endif
-
-    static var current: HomeModels {
-        #if DEBUG
-        if let override { return override }
-        #endif
-        return HomeModels(disk: .shared)
-    }
-}
-
 /// The first screen: the keyhole field with what is open right now, then a card each for the
-/// secrets (Unlock and Lock right there), Watch's latest findings, any add-on cards, disk space and
-/// logins.
+/// secrets (Unlock and Lock right there), Watch's latest findings, any add-on cards and logins.
 struct HomeView: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
@@ -33,7 +15,6 @@ struct HomeView: View {
     let onNewLogin: () -> Void
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
-    var models = HomeModels.current
 
     private var open: [SecretOps.Info] {
         secrets.filter(\.unlocked).sorted { ($0.unlockedUntil ?? .distantFuture, $0.id) < ($1.unlockedUntil ?? .distantFuture, $1.id) }
@@ -62,7 +43,6 @@ struct HomeView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .top, spacing: Self.gap) {
                         ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
-                        HomeDiskCard(disk: models.disk) { onTool(.diskSpace) }
                         HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -463,63 +443,6 @@ struct HomeWatchCard: View {
     }()
 
     static func ago(_ date: Date) -> String { relative.localizedString(for: date, relativeTo: Date()) }
-}
-
-/// Free space on the home volume: read from the volume, no scan. What a scan found to remove, once
-/// one has run.
-struct HomeDiskCard: View {
-    @ObservedObject var disk: DiskSpaceModel
-    let action: () -> Void
-    @State private var measured: Measured?
-
-    struct Measured: Equatable {
-        var free: Int64
-        var total: Int64
-    }
-
-    private var free: Measured? { disk.free.map { Measured(free: $0.free, total: $0.total) } ?? measured }
-
-    var body: some View {
-        StatCard(title: "Disk", action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(free.map { DeleteGuard.size($0.free) + " free" } ?? "Disk space")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if let free, free.total > 0 {
-                    let used = 1 - Double(free.free) / Double(free.total)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.well)
-                            Capsule()
-                                .fill(used > 0.9 ? Theme.warning : Theme.accentFill.opacity(0.7))
-                                .frame(width: max(geo.size.width * used, 6))
-                        }
-                    }
-                    .frame(height: 6)
-                }
-                Text(detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .task {
-            guard disk.free == nil else { return }
-            let home = Home.path
-            measured = await Task.detached(priority: .utility) {
-                DiskSpace.freeSpace(home: home).map { Measured(free: $0.free, total: $0.total) }
-            }.value
-        }
-    }
-
-    private var detail: String {
-        if disk.snapshot.safeBytes > 0 { return "\(DeleteGuard.size(disk.snapshot.safeBytes)) can go safely" }
-        guard let free else { return "What takes space, what can go" }
-        return "of \(DeleteGuard.size(free.total)) · scan to see what can go"
-    }
 }
 
 /// The logins: how many, Dev or Prod, and whether agents may fill them.

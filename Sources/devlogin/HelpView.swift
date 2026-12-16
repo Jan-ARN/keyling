@@ -64,12 +64,6 @@ struct HelpView: View {
                 RowDivider()
                 HelpTerm("Prompt check", "Add `keyling prompt-check` as a UserPromptSubmit hook in ~/.claude/settings.json and Claude Code refuses prompts that contain a key.")
             }
-            FormSection("Tools", symbol: "shippingbox") {
-                RowText("""
-                **Disk space** shows what takes space and what can go: build folders, caches and old \
-                simulators. Nothing is removed until you click, and each removal asks for Touch ID.
-                """)
-            }
             FormSection("Windows and tiers", symbol: "timer") {
                 RowText("""
                 One Touch ID opens a **window** for one secret. While it is open, requests go through without asking.

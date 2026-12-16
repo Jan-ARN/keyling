@@ -378,7 +378,7 @@ struct ContentView: View {
             case .secrets:
                 selection = valid(lastPick[.secrets]) ?? store.secrets.first.map { "secret:\($0.id)" }
             case .tools:
-                selection = lastPick[.tools] ?? Tool.tabOrder[0].tag
+                selection = lastPick[.tools] ?? Tool.tabOrder.first?.tag
             }
             space = target
         }
@@ -439,9 +439,11 @@ struct ContentView: View {
                     .id(Self.security)
                     .transition(.opacity)
             case .tools:
-                ToolsSpace(tool: Tool(tag: selection) ?? Tool.tabOrder[0], toast: showToast) { pick($0.tag) }
-                    .id("tools")
-                    .transition(.opacity)
+                if let tool = Tool(tag: selection) ?? Tool.tabOrder.first {
+                    ToolsSpace(tool: tool, toast: showToast) { pick($0.tag) }
+                        .id("tools")
+                        .transition(.opacity)
+                }
             case .secrets:
                 secretDetail
             case .logins:
@@ -549,7 +551,7 @@ struct ContentView: View {
         items.append(.init(id: "new-login", symbol: "person.badge.plus", title: "New login", kind: "Action", run: startCreating))
         items.append(.init(id: "new-secret", symbol: "key", title: "New secret", kind: "Action", run: startCreatingSecret))
         items.append(.init(id: "settings", symbol: "gearshape", title: "Settings", kind: "Action", run: { openSettings() }))
-        for item in Space.allCases {
+        for item in Space.shown {
             items.append(.init(id: "space:\(item.rawValue)", symbol: item.symbol, title: "Go to \(item.title)", kind: "⌘\(item.shortcut.character)") {
                 go(item)
             })

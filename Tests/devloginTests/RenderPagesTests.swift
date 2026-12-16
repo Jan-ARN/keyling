@@ -32,8 +32,6 @@ final class RenderPagesTests: XCTestCase {
         _ = NSApplication.shared
         let store = Store(preview: Self.accounts, secrets: Self.secrets)
         WatchCenter.shared.preview(Self.snapshot)
-        HomeModels.override = ShellRenderTests.homeModels
-        defer { HomeModels.override = nil }
         let alert = Self.snapshot.events[0].id
 
         let pages: [(String, AnyView, Bool)] = [
@@ -47,7 +45,6 @@ final class RenderPagesTests: XCTestCase {
             ("new-secret", AnyView(ContentView(selection: nil, creatingSecret: true)), true),
             ("new-login", AnyView(ContentView(selection: nil, creating: true)), true),
             ("help", AnyView(ContentView(selection: nil, help: true)), true),
-            ("tool-disk-space", AnyView(ContentView(selection: Tool.diskSpace.tag)), true),
         ]
         let only = ProcessInfo.processInfo.environment["KEYLING_RENDER_ONLY"]
         for (name, view, tall) in pages where only == nil || name == only {

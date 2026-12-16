@@ -15,7 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WatchCenter.shared.start()
         WatchCenter.shared.refreshPermission()
         AddOns.start()
-        DiskSpaceNudge.start()
         UpdateCenter.shared.start()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let closing = note.object as? NSWindow
