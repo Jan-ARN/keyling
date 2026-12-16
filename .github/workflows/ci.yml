@@ -30,6 +30,9 @@ jobs:
         run: swift build --build-tests
       - name: Test
         run: scripts/test.sh
+      # The sandbox suites can't run here, but the generated profile must at least compile.
+      - name: Sandbox profile compiles
+        run: swift test --skip-build --filter SandboxProfileTests
       - name: Proxy end to end
         run: Tests/integration/proxy.sh
       - name: Scripts parse

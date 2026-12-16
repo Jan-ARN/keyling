@@ -5,6 +5,22 @@ import XCTest
 final class SandboxProfileTests: XCTestCase {
     private let home = "/Users/someone", support = "/Users/someone/Library/Application Support/Keyling"
 
+    /// sandbox-exec refuses a profile it can't parse, and keyling-shell then runs nothing.
+    func testTheFullProfileCompiles() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] == "1", "sandboxes can't nest")
+        let git = ShellSandbox.GitAllowance(repo: home + "/workspace/app", keep: [home + "/workspace/app/new.rs", home + "/workspace/app/src/"])
+        for profile in [ShellSandbox.profile(home: home, support: support, allowed: [home + "/x"], writes: [home + "/workspace/app/.mcp.json"],
+                                             git: git, secretReadExceptions: [home + "/workspace/app/.env"]),
+                        ShellSandbox.profile(home: home, support: support, secretReadExceptions: [], hook: true, protectsRepoConfig: false)] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            p.arguments = ["-p", profile, "/usr/bin/true"]
+            try p.run()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0)
+        }
+    }
+
     /// Some macOS versions' Seatbelt compares paths case-sensitively; the rules mustn't rely on either.
     func testProtectedWriteRulesIgnoreCase() throws {
         let rules = ShellSandbox.protectedWrites(home: home, support: support)
