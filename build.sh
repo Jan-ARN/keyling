@@ -17,14 +17,23 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    printf 'usage: ./build.sh [install | bundle | update --pid <pid> --expect <40-hex commit> [--source <checkout>]\n' >&2
-    printf '                  | install-prebuilt --pid <pid> --expect <40-hex commit> --zip <path> --sha256 <hex> [--source <checkout>]]\n' >&2
+    cat >&2 <<'USAGE'
+usage: ./build.sh [build | install | bundle]
+  build     build/Keyling.app, signed (the default)
+  install   build, sign, install in ~/Applications and link the CLI into ~/.local/bin
+  bundle    build/Keyling.app, not signed
+
+  KEYLING_SIGN_IDENTITY   SHA-1 of your Apple Development signing identity (build, install)
+  KEYLING_SIGN_KEYCHAIN   keychain holding its key (default ~/Library/Keychains/signing.keychain-db)
+
+To build and test without a signing identity: swift build --build-tests && scripts/test.sh
+USAGE
     exit 64
 }
 # Before anything else, so a wrong call never builds or touches the signing keychain.
 MODE=build PID= EXPECT= SOURCE= ZIP= SHA256=
 case "${1:-}" in
-    "") ;;
+    "" | build) [[ $# -le 1 ]] || usage ;;
     install) MODE=install; [[ $# -eq 1 ]] || usage ;;
     bundle) MODE=bundle; [[ $# -eq 1 ]] || usage ;;
     update | install-prebuilt)
@@ -65,8 +74,12 @@ if [[ $MODE == update || $MODE == prebuilt ]]; then SWAPS=YES; fi
 IDENTITY="${KEYLING_SIGN_IDENTITY:-}"
 SIGNING_KEYCHAIN="${KEYLING_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
 if [[ $MODE != bundle && ! $IDENTITY =~ ^[0-9A-Fa-f]{40}$ ]]; then
-    printf 'Set KEYLING_SIGN_IDENTITY to the SHA-1 of your Apple Development signing identity.
-' >&2
+    cat >&2 <<'MISSING'
+Set KEYLING_SIGN_IDENTITY to the SHA-1 of your Apple Development signing identity:
+  security find-identity -v -p codesigning
+lists your identities; take the 40-hex SHA-1 of one named "Apple Development: …".
+To build and test without one: swift build --build-tests && scripts/test.sh
+MISSING
     exit 64
 fi
 # Keychain ACLs, the designated requirement, Accessibility, notifications and the login item are
