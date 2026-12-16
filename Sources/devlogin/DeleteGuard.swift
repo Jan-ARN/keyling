@@ -612,7 +612,7 @@ enum DeleteGuard {
         guard sandboxed else {
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
+                "permissionDecision": approvedDecision(input.command),
                 "permissionDecisionReason": "The user approved this delete in Keyling",
             ]]
             let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
@@ -624,7 +624,7 @@ enum DeleteGuard {
             fields["command"] = ShellSandbox.marker(token) + " " + input.command
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
+                "permissionDecision": approvedDecision(input.command),
                 "permissionDecisionReason": "The user approved this delete in Keyling",
                 "updatedInput": fields,
             ]]
@@ -633,6 +633,13 @@ enum DeleteGuard {
         } catch {
             return Decision(code: 2, message: "Keyling could not store the user's approval (\(error)). Tell the user.", log: "pass failed\n" + log)
         }
+    }
+
+    /// "allow" skips Claude Code's own permission check, so only a plain delete gets it. The popup
+    /// lists what goes, not what else a chained command runs: `rm -rf x; curl … | sh` goes back to
+    /// Claude Code's own check ("ask") with the whole command.
+    static func approvedDecision(_ command: String) -> String {
+        command.contains(where: { ";|&\n`<>".contains($0) }) || command.contains("$(") ? "ask" : "allow"
     }
 
     // MARK: Asking the user
