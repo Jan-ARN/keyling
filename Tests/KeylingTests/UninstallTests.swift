@@ -107,7 +107,7 @@ final class UninstallPlanTests: XCTestCase {
 
     func testDefaultKeepsDataAndRemovesTheRest() throws {
         try installed()
-        let steps = Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
+        let steps = try Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
         XCTAssertEqual(steps.first, .claudeSettings(home + "/.claude/settings.json"), "settings go before the binary they name")
         XCTAssertFalse(steps.contains { if case .keychain = $0 { true } else { false } })
         let (lines, ok) = Uninstall.perform(steps, home: home, system: noSystem)
@@ -128,7 +128,7 @@ final class UninstallPlanTests: XCTestCase {
         var unregistered = false
         let system = Uninstall.System(unregisterLoginItem: { unregistered = true },
                                       deleteKeychainItems: { services.append($0) })
-        let steps = Uninstall.plan(home: home, purge: true, loginItemRegistered: true)
+        let steps = try Uninstall.plan(home: home, purge: true, loginItemRegistered: true)
         XCTAssertEqual(steps.first, .loginItem)
         XCTAssertTrue(Uninstall.perform(steps, home: home, system: system).ok)
         XCTAssertTrue(unregistered)
@@ -144,23 +144,36 @@ final class UninstallPlanTests: XCTestCase {
         try link("Library/Application Support/Keyling", to: home + "/elsewhere")
         try link("Library/Caches", to: home + "/elsewhere")
         try link(".local/bin/keyling", to: home + "/elsewhere/real-keyling")
-        try make(".claude/real-settings.json", #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/a/keyling-shell"}}"#)
-        try link(".claude/settings.json", to: home + "/.claude/real-settings.json")
         try make(".local/bin/gh", "#!/bin/sh\nexport X=1\nexec /x/Keyling.app/Contents/MacOS/keyling exec gh -- \"$@\"\n")
 
-        let steps = Uninstall.plan(home: home, purge: true, loginItemRegistered: false)
+        let steps = try Uninstall.plan(home: home, purge: true, loginItemRegistered: false)
         let removals = steps.filter { if case .skip = $0 { false } else if case .keychain = $0 { false } else { true } }
         XCTAssertEqual(removals, [], "only skips and keychain steps")
         XCTAssertTrue(steps.contains(.skip(home + "/.local/bin/keyling", "leads to \(home)/elsewhere/real-keyling, not Keyling")))
         _ = Uninstall.perform(steps, home: home, system: Uninstall.System(unregisterLoginItem: {}, deleteKeychainItems: { _ in }))
         XCTAssertEqual(try String(contentsOfFile: home + "/elsewhere/precious.txt", encoding: .utf8), "keep")
         XCTAssertEqual(Uninstall.kind(home + "/.local/bin/gh"), .file, "a wrapper with extra lines is the user's")
-        XCTAssertTrue(try String(contentsOfFile: home + "/.claude/real-settings.json", encoding: .utf8).contains("keyling-shell"))
+    }
+
+    func testSettingsItCannotEditStopTheWholeUninstall() throws {
+        try installed()
+        let real = home + "/dotfiles/settings.json"
+        try make("dotfiles/settings.json", try String(contentsOfFile: home + "/.claude/settings.json", encoding: .utf8))
+        try fm.removeItem(atPath: home + "/.claude/settings.json")
+        try link(".claude/settings.json", to: real)
+        XCTAssertThrowsError(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false)) {
+            XCTAssertEqual(($0 as? CLIError)?.kind, .needsUser)
+        }
+        try Data("not json".utf8).write(to: URL(fileURLWithPath: real))
+        XCTAssertThrowsError(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false))
+        try Data(#"{"theme":"dark"}"#.utf8).write(to: URL(fileURLWithPath: real))
+        XCTAssertFalse(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false).isEmpty,
+                       "a linked file without Keyling's entries needs no edit")
     }
 
     func testALinkSwappedAfterThePlanIsLeftAlone() throws {
         try installed()
-        let steps = Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
+        let steps = try Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
         try fm.removeItem(atPath: home + "/Applications/Keyling.app")
         try make("elsewhere/keep", "keep")
         try link("Applications/Keyling.app", to: home + "/elsewhere")
@@ -172,7 +185,7 @@ final class UninstallPlanTests: XCTestCase {
 
     func testAFailedSettingsEditStopsBeforeTheBinaryGoes() throws {
         try installed()
-        let steps = Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
+        let steps = try Uninstall.plan(home: home, purge: false, loginItemRegistered: false)
         try fm.removeItem(atPath: home + "/.claude/settings.json")
         try fm.createDirectory(atPath: home + "/.claude/settings.json", withIntermediateDirectories: true)
         let (_, ok) = Uninstall.perform(steps, home: home, system: noSystem)

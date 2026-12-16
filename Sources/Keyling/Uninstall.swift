@@ -36,19 +36,21 @@ enum Uninstall {
     // MARK: Plan (reads the file system, changes nothing)
 
     /// What to remove under `home` (a path with no links in it), in the order to remove it: the
-    /// settings that point at the binary go before the binary.
-    static func plan(home: String, purge: Bool, loginItemRegistered: Bool) -> [Step] {
+    /// settings that point at the binary go before the binary. Throws when Claude Code's settings
+    /// may name Keyling but can't be edited here: removing the binary would break every Bash call.
+    static func plan(home: String, purge: Bool, loginItemRegistered: Bool) throws -> [Step] {
         var steps: [Step] = loginItemRegistered ? [.loginItem] : []
         let settings = home + "/.claude/settings.json"
-        switch kind(settings) {
-        case .missing: break
-        case .file where isDirect(settings):
+        if kind(settings) != .missing {
+            // Read through a link (only writing through one is refused).
             switch FileManager.default.contents(atPath: settings).map(ClaudeSettings.removingKeyling) {
-            case .some(.edited): steps.append(.claudeSettings(settings))
             case .some(.unchanged): break
-            default: steps.append(.skip(settings, "not readable JSON; remove Keyling's entries by hand"))
+            case .some(.edited) where kind(settings) == .file && isDirect(settings): steps.append(.claudeSettings(settings))
+            default:
+                throw CLIError("~/.claude/settings.json is a link, reached through one, or not plain JSON, so uninstall does not edit it. "
+                    + "Remove Keyling's env and hook entries from it by hand, outside Claude Code, then run keyling uninstall again.",
+                    kind: .needsUser)
             }
-        default: steps.append(.skip(settings, "is or is reached through a link, or is not a file; remove Keyling's entries by hand"))
         }
         let bin = home + "/.local/bin"
         steps += ["keyling", ShellSandbox.executableName, "devlogin"].compactMap { linkStep(bin + "/" + $0, home: home) }
@@ -184,15 +186,20 @@ enum Uninstall {
 
     static func main(_ args: CommandArgs) throws {
         guard args.positional.isEmpty else { throw CLIError("usage: keyling uninstall [--yes] [--purge]", kind: .usage) }
-        // Inside Claude Code, or anywhere a person is not proven, the hooks it would take out are
-        // the ones that guard that caller.
-        guard Callers.describe(pid: getpid()).callerClass == .human else {
-            throw CLIError("keyling uninstall runs only from the user's own terminal", kind: .needsUser)
+        // The hooks it takes out are the ones that guard an agent, so an agent may not run it.
+        // A caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N
+        // at a terminal itself; --yes is only for a proven one.
+        let caller = Callers.describe(pid: getpid()).callerClass
+        let mayUseYes = caller == .human
+        guard caller != .claudeCode, mayUseYes || (isatty(0) == 1 && !args.flags.contains("yes")) else {
+            throw CLIError("keyling uninstall runs only from the user's own terminal, and --yes only where Keyling sees "
+                + "a terminal app; without --yes it asks y/N", kind: .needsUser)
         }
         let purge = args.flags.contains("purge")
         let home = Doctor.resolvedPath(Home.path) ?? Home.path
         let login = SMAppService.mainApp.status
-        let steps = plan(home: home, purge: purge, loginItemRegistered: login == .enabled || login == .requiresApproval)
+        let loginItemRegistered = login == .enabled || login == .requiresApproval
+        let steps = try plan(home: home, purge: purge, loginItemRegistered: loginItemRegistered)
         let removals = steps.filter { if case .skip = $0 { false } else { true } }
         print("keyling uninstall will stop Keyling and remove:")
         print(removals.isEmpty ? "  nothing found" : removals.map { "  " + $0.text(home: home) }.joined(separator: "\n"))
@@ -200,6 +207,9 @@ enum Uninstall {
         if !skipped.isEmpty { print("Left alone:\n" + skipped.map { "  " + $0.text(home: home) }.joined(separator: "\n")) }
         if !purge {
             print("Kept: stored logins and secrets (keychain), settings and logs. `keyling uninstall --purge` removes them too.")
+        }
+        if !loginItemRegistered {
+            print("If Keyling still shows in System Settings › General › Login Items, remove it there.")
         }
         guard !removals.isEmpty else { return }
         if !args.flags.contains("yes") {
@@ -220,6 +230,7 @@ enum Uninstall {
         }, deleteKeychainItems: deleteKeychainItems)
         let (lines, ok) = perform(steps, home: home, system: system)
         print(lines.joined(separator: "\n"))
+        print("Restart open Claude Code sessions: running ones still have the old settings.")
         if !ok { throw CLIError("some parts were not removed (FAILED lines above)") }
     }
 
