@@ -106,6 +106,33 @@ final class DeleteGuardTests: XCTestCase {
         }
     }
 
+    /// master changes .mcp.json after `plain` branched off; `plain` itself never touches it.
+    func testAMergeAsksOnlyAboutWhatTheIncomingSideChanges() throws {
+        try repoWithMCPBranch()
+        try #"{"mcpServers":{}}"#.write(toFile: home + "/workspace/app/.mcp.json", atomically: false, encoding: .utf8)
+        git("commit", "-qam", "local")
+        let merge = decide(input("git merge --no-edit plain")) { _ in XCTFail("asked about a file only master changed") }
+        XCTAssertEqual(merge.output, "")
+        for command in ["git checkout plain", "git rebase plain"] {
+            var asked: DeleteGuard.Ask?
+            _ = decide(input(command)) { asked = $0 }
+            XCTAssertEqual(asked?.title, "Claude wants git to change “.mcp.json” in “app”", command)
+        }
+    }
+
+    func testPullRebasesByFlagOrConfig() throws {
+        try repoWithMCPBranch()
+        let repo = home + "/workspace/app"
+        XCTAssertFalse(GitSafetyChanges.pullRebases([], repo: repo, home: home))
+        XCTAssertTrue(GitSafetyChanges.pullRebases(["-r", "origin"], repo: repo, home: home))
+        git("config", "pull.rebase", "true")
+        XCTAssertTrue(GitSafetyChanges.pullRebases([], repo: repo, home: home))
+        XCTAssertFalse(GitSafetyChanges.pullRebases(["--no-rebase"], repo: repo, home: home))
+        git("config", "pull.rebase", "false")
+        try "[branch \"master\"]\n\trebase = merges\n".write(toFile: home + "/.gitconfig", atomically: false, encoding: .utf8)
+        XCTAssertTrue(GitSafetyChanges.pullRebases([], repo: repo, home: home))
+    }
+
     func testRefusingAGitChangeBlocksIt() throws {
         try repoWithMCPBranch()
         var issued = false

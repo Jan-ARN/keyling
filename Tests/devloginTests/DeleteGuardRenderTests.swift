@@ -106,4 +106,15 @@ final class DeleteGuardRenderTests: XCTestCase {
         XCTAssertEqual(alert.buttons[1].keyEquivalent, "")
         XCTAssertEqual(alert.window.defaultButtonCell?.title, "Don't Delete")
     }
+
+    func testTheGitPopupRefusesWithoutSayingDelete() {
+        _ = NSApplication.shared
+        let change = GitSafetyChanges.Change(path: "/Users/me/app/.mcp.json", state: .changed, starts: [])
+        let ask = GitSafetyChanges.ask([change], repo: "/Users/me/app", home: home)
+        let alert = DeleteGuard.popup(ask)
+        alert.layout()
+        XCTAssertEqual(alert.buttons.map(\.title), ["Don't Change", "Approve…"])
+        XCTAssertEqual(alert.window.defaultButtonCell?.title, "Don't Change")
+        XCTAssertFalse((ask.title + ask.body + ask.refuse).contains("Delete"))
+    }
 }
