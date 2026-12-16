@@ -26,10 +26,12 @@ protocol WatchProcessSource {
     func isBrowser(_ pid: Int32) -> Bool
     /// File descriptor 0 is a pipe: a shell fed by `curl … |`.
     func stdinIsPipe(_ pid: Int32) -> Bool
+    func openFiles(_ pid: Int32) -> [String]
 }
 
 extension WatchProcessSource {
     func stdinIsPipe(_ pid: Int32) -> Bool { false }
+    func openFiles(_ pid: Int32) -> [String] { [] }
 }
 
 /// The kernel: sysctl KERN_PROC_ALL for the table (one call for every process), KERN_PROCARGS2 for
@@ -86,6 +88,23 @@ struct SystemProcessSource: WatchProcessSource {
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count) * stride)
         guard got > 0 else { return false }
         return fds.prefix(Int(got / stride)).contains { $0.proc_fd == 0 && $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }
+    }
+
+    func openFiles(_ pid: Int32) -> [String] {
+        let stride = Int32(MemoryLayout<proc_fdinfo>.stride)
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return [] }
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed / stride) + 8)
+        let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count) * stride)
+        guard got > 0 else { return [] }
+        return fds.prefix(Int(got / stride)).compactMap { fd in
+            guard fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) else { return nil }
+            var info = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { return nil }
+            var path = info.pvip.vip_path
+            return withUnsafeBytes(of: &path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
     }
 
     func isKeyling(_ pid: Int32, path: String) -> Bool {
@@ -192,6 +211,8 @@ final class WatchProcessScanner {
         var subject: WatchSubject
         var suggested: WatchRule?
         var critical = false
+        /// Pause this program now (a decoy reader), before anyone looks.
+        var freeze: WatchProcess? = nil
     }
 
     private let source: WatchProcessSource
@@ -209,6 +230,9 @@ final class WatchProcessScanner {
     /// The process table of the last scan.
     private(set) var table: [WatchProcEntry] = []
 
+    /// Decoys planted now, for commands that name one.
+    var decoys: [WatchDecoys.Planted] = []
+
     /// Processes Watch should keep an eye on between scans (for the fork/exec burst).
     private(set) var runnerPids: Set<Int32> = []
 
@@ -224,7 +248,7 @@ final class WatchProcessScanner {
         for e in entries {
             alive.insert(e.key)
             if known[e.key] != nil { continue }
-            var k = Known(entry: e, path: source.path(e.pid) ?? e.comm, arguments: source.arguments(e.pid) ?? [e.comm])
+            var k = learn(e)
             let name = WatchRules.base(k.path)
             // `claude` too, so the shells Claude Code starts are seen right after they fork.
             // Claude Code's binary is named after its version (~/.local/share/claude/versions/2.1.319).
@@ -384,6 +408,10 @@ final class WatchProcessScanner {
                                                         note: "browser file access I expected")))
             }
         }
+        if enabled(.decoys), let decoy = WatchDecoys.match(k.arguments, planted: decoys),
+           let finding = decoyFinding(k, decoy: decoy, how: "names", byPid: byPid) {
+            out.append(finding)
+        }
         if !firstScan, enabled(.installs) {
             out += installerFindings(k, me: me, byPid: byPid, now: Date())
             out += brewFindings(k, byPid: byPid)
@@ -391,13 +419,59 @@ final class WatchProcessScanner {
         return out
     }
 
+    private func learn(_ e: WatchProcEntry) -> Known {
+        Known(entry: e, path: source.path(e.pid) ?? e.comm, arguments: source.arguments(e.pid) ?? [e.comm])
+    }
+
+    // MARK: Decoys
+
+    /// Who read a tripped decoy: a process that still has it open, else one whose command names it.
+    /// Nil when the reader is gone; then only the file is reported.
+    func decoyReader(_ tripped: [WatchDecoys.Planted]) -> Finding? {
+        let entries = source.list()
+        let byPid = Dictionary(entries.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        for e in entries {
+            let open = Set(source.openFiles(e.pid))
+            if let decoy = tripped.first(where: { open.contains(home + "/" + $0.path) }) {
+                return decoyFinding(known[e.key] ?? learn(e), decoy: decoy, how: "read", byPid: byPid)
+            }
+        }
+        for e in entries {
+            let k = known[e.key] ?? learn(e)
+            if let decoy = WatchDecoys.match(k.arguments, planted: tripped) { return decoyFinding(k, decoy: decoy, how: "read", byPid: byPid) }
+        }
+        return nil
+    }
+
+    private func decoyFinding(_ k: Known, decoy: WatchDecoys.Planted, how: String, byPid: [Int32: WatchProcEntry]) -> Finding? {
+        let chain = self.chain(of: k.entry, byPid: byPid)
+        var me = WatchProc(pid: k.entry.pid, name: WatchRules.base(k.path), path: k.path, arguments: k.arguments)
+        me.isKeyling = source.isKeyling(k.entry.pid, path: k.path)
+        me.isClaudeCode = !me.isKeyling && isClaudeCode(k.entry, path: k.path)
+        guard !me.isKeyling, !chain.contains(where: \.isKeyling) else { return nil }
+        let typed = WatchRules.isInteractive(chain, home: home)
+        let target = WatchDecoys.freezeTarget(reader: me, readerSigner: source.signer(k.entry.pid),
+                                              chain: chain.map { ($0, source.signer($0.pid)) }, home: home)
+        let freeze = target.flatMap { t in byPid[t.pid].map { record(known[$0.key] ?? learn($0), chain: []) } }
+        let proc = record(k, chain: chain)
+        let agent = (me.isClaudeCode || chain.contains(where: \.isClaudeCode)) ? " Claude Code started it: check what it was asked to do." : ""
+        return Finding(detector: .decoys, severity: typed ? .info : .alert,
+                       title: "\(me.name) \(how) a decoy: ~/\(decoy.path)",
+                       detail: "Keyling planted this fake for stealers; nothing normal touches it."
+                           + (freeze.map { " Keyling paused \($0.name) (pid \($0.pid)). Stop it, or resume it if you know it." } ?? "") + agent,
+                       process: proc,
+                       subject: WatchSubject(detector: .decoys, program: k.path, arguments: proc.arguments),
+                       suggested: WatchRule(detector: .decoys, program: WatchRules.versionWildcard(k.path),
+                                            argumentsContain: [Self.argumentText(proc.arguments)], note: "decoy read I expected"),
+                       critical: !typed, freeze: freeze)
+    }
+
     /// Ancestors, nearest first, named and checked for Keyling and Claude Code.
     func chain(of entry: WatchProcEntry, byPid: [Int32: WatchProcEntry], limit: Int = 8) -> [WatchProc] {
         var out: [WatchProc] = []
         var ppid = entry.ppid
         while out.count < limit, ppid > 1, let parent = byPid[ppid] {
-            let k = known[parent.key] ?? Known(entry: parent, path: source.path(parent.pid) ?? parent.comm,
-                                               arguments: source.arguments(parent.pid) ?? [parent.comm])
+            let k = known[parent.key] ?? learn(parent)
             let name = WatchRules.base(k.path)
             var p = WatchProc(pid: parent.pid, name: name, path: k.path, arguments: k.arguments)
             p.isKeyling = source.isKeyling(parent.pid, path: k.path)

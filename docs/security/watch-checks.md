@@ -29,8 +29,15 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.
+- **Decoy secrets (opt-in).** Fake files that nothing normal reads, each armed with an access time
+  in 2001. APFS updates the access time on a read when it is older than the modification time, so
+  a poll of `lstat` every second sees any read; Keyling never opens a decoy itself. The reader is
+  the process that still has the file open, or one whose arguments name the decoy or its app
+  folder. Keyling pauses (`SIGSTOP`) the nearest program in its chain that Apple didn't sign, or
+  the reader itself. Its own key scan excludes the decoys, and reads in the first two minutes after
+  planting only re-arm them.
 - **Also:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
-  using an open unlock. Every check is on by default and can be switched off.
+  using an open unlock. Every check except decoys is on by default and can be switched off.
 
 ## Privacy
 
@@ -45,6 +52,12 @@ an empty folder, with key-like strings blanked and the log fenced. A crafted log
 verdict but cannot make it run anything.
 
 ## Blind spots
+
+Decoys: a clone (`ditto`, `cp -c`, Finder's Duplicate) doesn't read the file, so only a command
+that names the decoy is caught; a stealer that clones a whole folder of its own choosing is not.
+The read has happened by the time Keyling looks, and a short-lived reader may be gone; then the
+alert names only the file. The decoy paths are in this public repo, so a stealer written with
+Keyling in mind can skip them.
 
 No Endpoint Security entitlement, so processes are polled; a command that lives a few
 milliseconds can slip through. Arguments only: a stealer that opens files from its own code, or
