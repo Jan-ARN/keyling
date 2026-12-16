@@ -1,0 +1,322 @@
+import AppKit
+import Foundation
+import UserNotifications
+
+/// The agent process: unlock windows, proxy sessions, the prompt broker, and the proxy
+/// listener. It stays alive while any session, window, prompt or cooldown exists.
+enum AgentServer {
+    static let windows = WindowStore()
+    static let sessions = SessionTable()
+    static let broker = PromptBroker()
+    static let alerts = AlertCenter()
+    static let webFills = InFlight()
+    private static let started = Date()
+    /// The agent raises Touch ID itself on the first request that needs the window. Off until
+    /// the user confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
+    /// then the CLI unlocks before it execs.
+    static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
+
+    static func main() -> Never {
+        // No NSApplication here: touching it registers this process with LaunchServices as the
+        // Keyling app, and Launchpad or the Dock would then try to activate the windowless agent.
+        do { try Support.ensureFolder() } catch { exit(1) }
+        let existing = UnixSocket.connect(Agent.socketPath)
+        if existing >= 0 { close(existing); exit(0) }
+        guard let server = try? UnixSocket.listen(Agent.socketPath) else { exit(1) }
+        restoreCooldown()
+        broker.onCooldownChange = { writeCooldown($0) }
+        serve(server, label: "agent", handler: handle)
+        for profile in ProxyProfile.all {
+            do {
+                try Proxy.start(profile: profile)
+            } catch {
+                AgentNotify.log("\(profile.name) proxy did not start: \(error)")
+            }
+        }
+
+        let sweep = DispatchSource.makeTimerSource(queue: .global())
+        sweep.schedule(deadline: .now() + 5, repeating: 5)
+        sweep.setEventHandler {
+            windows.sweep()
+            sessions.drain()
+            alerts.tick(unlocked: Set(windows.openWindows().keys))
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty, webFills.isEmpty { stop() }
+        }
+        sweep.resume()
+
+        windows.closeOnLockAndEnd(center: NSWorkspace.shared.notificationCenter)
+        windows.closeOnLockAndEnd(center: DistributedNotificationCenter.default())
+        SleepWatch.start { windows.closeAll() }
+        AgentNotify.requestPermission()
+        RunLoop.main.run()
+        exit(0)
+    }
+
+    static func stop() -> Never {
+        writeCooldown(broker.cooldownUntil)
+        unlink(Agent.socketPath)
+        for socket in ProxyProfile.all.compactMap(\.socketName) { unlink(Support.path(socket)) }
+        exit(0)
+    }
+
+    /// Accepts on `server` and handles each connection on its own queue, so a slow request
+    /// (a Touch ID prompt, an upstream call) never blocks the others.
+    static func serve(_ server: Int32, label: String, handler: @escaping (Int32) -> Void) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: server, queue: DispatchQueue(label: "keyling.accept.\(label)"))
+        source.setEventHandler {
+            let client = accept(server, nil, nil)
+            guard client >= 0 else { return }
+            UnixSocket.noSigPipe(client)
+            DispatchQueue.global().async {
+                handler(client)
+                close(client)
+            }
+        }
+        source.resume()
+        acceptSources.append(source)
+    }
+
+    private static var acceptSources: [DispatchSourceRead] = []
+
+    // MARK: agent.sock
+
+    private static func handle(_ fd: Int32) {
+        guard PeerCheck.isKeyling(socket: fd), let peer = PeerIdentity.of(socket: fd),
+              let line = UnixSocket.readLine(fd), let request = try? JSONDecoder().decode(Agent.Request.self, from: line)
+        else { return }
+        var response: Agent.Response
+        do {
+            response = try respond(to: request, peer: peer)
+        } catch {
+            response = Agent.Response(failure: error)
+        }
+        if let data = try? JSONEncoder().encode(response) { try? UnixSocket.writeLine(fd, data) }
+        if request.op == "shutdown", response.ok { stop() }
+    }
+
+    /// Loads the record itself and checks it is the one the caller saw, so the cache can only
+    /// ever serve the exact record the user unlocked.
+    private static func record(_ request: Agent.Request) throws -> (String, SecretRecord, SecretPolicy) {
+        guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
+        let record = try Secrets.load(id)
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again", kind: .retryLater(seconds: nil)) }
+        return (id, record, try record.decodedPolicy())
+    }
+
+    /// For `status` only, which the CLI polls 4 times a second while Touch ID is up: served from
+    /// the record cache, so a poll reads attributes and never the bytes. It only reports whether
+    /// a window is open; every op that hands out a value or opens a window uses record().
+    private static func cachedDigest(_ request: Agent.Request) throws -> (String, String) {
+        guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
+        let record = try Secrets.cachedLoad(id)
+        guard record.digest == digest else { throw CLIError("the stored \(id) record changed; try again", kind: .retryLater(seconds: nil)) }
+        return (id, digest)
+    }
+
+    /// No app name: macOS shows it already, in the dialog's title.
+    static func checkReason(by who: String?) -> String {
+        PromptText.touchID("test Touch ID from the background helper", by: who, context: "unlocks nothing")
+    }
+
+    private static func respond(to request: Agent.Request, peer: PeerIdentity) throws -> Agent.Response {
+        var response = Agent.Response(ok: true)
+        switch request.op {
+        case "get":
+            let (id, record, policy) = try record(request)
+            if !policy.isProxy {
+                let key = WindowStore.Key(id: id, digest: record.digest)
+                response.value = windows.use(key, extend: request.noPrompt != true)
+                if response.value != nil {
+                    // The parent now: the CLI execs right after. Naming the chain checks signatures, so
+                    // it happens after the reply, never in its way.
+                    let parent = Callers.parent(of: peer.pid)
+                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: Callers.describe(from: parent), pid: peer.pid) }
+                }
+            }
+        case "put":
+            let (id, record, policy) = try record(request)
+            guard let value = request.value else { throw CLIError("bad put") }
+            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue,
+                         opener: Callers.describe(pid: peer.pid).group)
+            // No banner after a Touch ID the user just gave; one when nothing asked (tier C, no prompt pending).
+            let prompted = policy.tierValue != .c && broker.isBusy
+            broker.end(id, approved: true)
+            let settings = WatchFiles.load(WatchSettings.self, from: WatchPaths.support.settings) ?? WatchSettings()
+            if !prompted, settings.allows(.unlock) {
+                AgentNotify.post("\(id) unlocked", body: "It opened without a Touch ID prompt. If that wasn't you, lock it from the menu bar.")
+            }
+        case "status":
+            let (id, digest) = try cachedDigest(request)
+            response.windowOpen = windows.isOpen(.init(id: id, digest: digest))
+        case "session-open":
+            (response.windowOpen, response.port) = try openSession(request, peer: peer)
+        case "prompt-begin":
+            guard let id = request.id else { throw CLIError("missing id") }
+            switch broker.begin(id, asker: peer.pid) {
+            case .go:
+                response.admission = "go"
+                alerts.begin("touch:\(id)", kind: .touchID, secretId: id, caller: Callers.describe(pid: peer.pid), pid: peer.pid)
+            case .wait(let until):
+                response.admission = "wait"
+                response.waitSeconds = max(until.timeIntervalSinceNow, 0.05)
+            case .refuse(let message, let kind):
+                response.admission = "refuse"
+                response.error = message
+                response.kind = kind
+            }
+        case "prompt-end":
+            if let id = request.id {
+                broker.end(id, approved: request.approved ?? false)
+                alerts.end("touch:\(id)", approved: request.approved ?? false)
+            }
+        case "notify":
+            let caller = Callers.describe(pid: peer.pid)
+            let (who, repo) = AlertCenter.origin(caller: caller, pid: peer.pid)
+            switch try alerts.notify(request.note ?? "", who: who, repo: repo, caller: caller.group) {
+            case .discord: response.value = "ok: sent to the user's Discord"
+            case .local(let why): response.value = "ok: shown as a notification on the Mac (\(why))"
+            }
+        case "stuck-begin":
+            // Only the delete guard's popup arrives this way; gh and Touch ID are noted in here.
+            guard let key = request.id, key.count <= 64, request.note == StuckKind.deleteApproval.rawValue else { throw CLIError("bad stuck event") }
+            alerts.begin("hook:" + key, kind: .deleteApproval, caller: Callers.describe(pid: peer.pid), pid: peer.pid)
+        case "stuck-end":
+            if let key = request.id { alerts.end("hook:" + key, approved: request.approved ?? false) }
+        case "list":
+            let open = windows.openWindows()
+            response.ids = open.keys.sorted()
+            response.until = open.mapValues(\.timeIntervalSince1970)
+        case "lock":
+            // With an id only that window closes; an agent that ignored the id would lock more, never less.
+            response.ids = request.id.map { windows.close(id: $0) } ?? windows.closeAll()
+        case "shutdown":
+            // Stopping the agent would forget the backoff; during one, only the user's pkill stops it.
+            if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown", kind: .retryLater(seconds: nil)) }
+        case "web-fill":
+            // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.
+            let (id, field) = try webFillRequest(request)
+            webFills.enter()
+            defer { webFills.leave() }
+            response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
+        case "check-touch-id":
+            let who = Callers.describe(pid: peer.pid).who
+            try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }
+        #if DEBUG
+        case "debug-prompt":
+            try TouchID.confirm(checkReason(by: Callers.describe(pid: peer.pid).who))
+        #endif
+        default:
+            throw CLIError("unknown op")
+        }
+        return response
+    }
+
+    static func webFillRequest(_ request: Agent.Request) throws -> (id: String, field: String) {
+        guard let id = request.id, !id.isEmpty, id.count <= 128, id == "-" || !id.hasPrefix("-"), !id.contains(where: \.isNewline),
+              let field = request.field, WebFill.fields.contains(field)
+        else { throw CLIError("bad web fill request") }
+        return (id, field)
+    }
+
+    /// Proxy windows last at least a minute: gh makes several requests per command. Tiers B
+    /// and C last the whole 8 h.
+    static func idleSeconds(_ policy: SecretPolicy) -> TimeInterval {
+        if policy.isProxy, policy.tierValue != .a { return Tier.longWindow }
+        return TimeInterval(policy.isProxy ? max(policy.windowSeconds, 60) : policy.windowSeconds)
+    }
+
+    private static func openSession(_ request: Agent.Request, peer: PeerIdentity) throws -> (Bool, Int?) {
+        let (id, record, policy) = try record(request)
+        guard policy.isProxy, let name = policy.profile, let profile = ProxyProfile.named(name), policy.cdhash != nil else {
+            throw CLIError("\(id) is not a proxy secret")
+        }
+        guard let capability = request.capability, capability.hasPrefix("dlcap_"), capability.count == 70 else {
+            throw CLIError("bad capability")
+        }
+        let caller = Callers.describe(pid: peer.pid)
+        // The listener comes first: once the session exists, its program may start any moment.
+        let port = profile.isTCP ? Int(try TCPListeners.ensure(id: id, policy: policy, profile: profile)) : nil
+        try sessions.open(.init(pid: peer.pid, id: id, digest: record.digest, capability: capability,
+                                noPrompt: request.noPrompt ?? false, caller: caller, policy: policy, record: record))
+        return (windows.isOpen(.init(id: id, digest: record.digest)) || policy.tierValue == .c, port)
+    }
+
+    // MARK: Cooldown across restarts
+
+    private static var cooldownFile: String { Support.path("cooldown-until") }
+
+    /// Written the moment the cooldown changes and when the agent stops, so a restart keeps it.
+    static func writeCooldown(_ until: Date?) {
+        if let until, until > Date() {
+            try? String(until.timeIntervalSince1970).write(toFile: cooldownFile, atomically: true, encoding: .utf8)
+            chmod(cooldownFile, 0o600)
+        } else {
+            unlink(cooldownFile)
+        }
+    }
+
+    /// A restart during a cooldown keeps the cooldown and says so. (Deleting the file first
+    /// still resets it: same-user code can do that, which is why this is a brake, not a wall.)
+    private static func restoreCooldown() {
+        guard let text = try? String(contentsOfFile: cooldownFile, encoding: .utf8), let t = Double(text) else { return }
+        let until = Date(timeIntervalSince1970: t)
+        guard until > Date() else {
+            unlink(cooldownFile)
+            return
+        }
+        broker.restore(cooldownUntil: min(until, Date().addingTimeInterval(PromptBroker.maxBackoff)))
+        AgentNotify.post("Keyling restarted during a Touch ID cooldown",
+                         body: "Something stopped the agent after repeated denials. The cooldown continues. If that wasn't you, check ~/Library/Logs/Keyling.")
+    }
+}
+
+/// Requests still running, so the idle sweep does not stop the agent under them.
+final class InFlight {
+    private let lock = NSLock()
+    private var count = 0
+
+    func enter() { lock.withLock { count += 1 } }
+    func leave() { lock.withLock { count -= 1 } }
+    var isEmpty: Bool { lock.withLock { count == 0 } }
+}
+
+/// Notifications from the agent. A non-bundled DEBUG binary can't use UserNotifications, so
+/// there (and in the harness) they go to notifications.log instead.
+enum AgentNotify {
+    private static var useLog: Bool { DebugSeams.harness || Bundle.main.bundleIdentifier == nil }
+
+    static func requestPermission() {
+        guard !useLog else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    static func post(_ title: String, body: String) {
+        let title = PromptText.clean(title, cap: 80)
+        let body = PromptText.clean(body)
+        guard !useLog else { return log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    static func log(_ line: String) {
+        AppendLog.write("\(ISO8601DateFormatter().string(from: Date()))  \(PromptText.clean(line))\n",
+                        to: Support.path("notifications.log"))
+    }
+}
+
+/// Appends to a 0600 log file.
+enum AppendLog {
+    private static let lock = NSLock()
+
+    static func write(_ line: String, to path: String) {
+        lock.withLock {
+            let fd = Darwin.open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            fchmod(fd, 0o600)
+            _ = line.utf8CString.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count - 1) }
+        }
+    }
+}

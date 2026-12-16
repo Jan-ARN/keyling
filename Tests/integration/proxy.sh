@@ -16,7 +16,7 @@ if [[ -z ${GH_REAL:-} ]]; then
 fi
 [[ -x ${GH_REAL:-} ]] || { echo "no gh binary found; install gh or set GH_REAL"; exit 1; }
 swift build >/dev/null || exit 1
-T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/dlit.XXXX")
+T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/keyling-it.XXXX")
 # A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
 cp .build/debug/keyling "$T/keyling"
 BIN=$T/keyling

