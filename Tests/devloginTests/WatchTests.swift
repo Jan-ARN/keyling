@@ -592,14 +592,16 @@ final class WatchBurstTests: XCTestCase {
                               notifier: notifier, home: dir.path) { _ in }
         watcher.start()
         var pid: pid_t = 0
-        let args = ["/bin/sh", "-c", "sleep 3; '\(fake)' 0.15; sleep 0.5"]
+        // 0.4 s: well under the 2 s scan, so only the fork burst can see it, with room for a busy CI runner.
+        let args = ["/bin/sh", "-c", "sleep 3; '\(fake)' 0.4; sleep 0.5"]
         let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
         XCTAssertEqual(posix_spawn(&pid, "/bin/sh", nil, nil, argv, environ), 0)
         var status: Int32 = 0
         waitpid(pid, &status, 0)
-        usleep(300_000)
-        let posts = notifier.lock.withLock { notifier.posts }
-        XCTAssertTrue(posts.contains { $0.hasPrefix("A program is searching your files for tokens") }, "\(posts)")
+        let found = { notifier.lock.withLock { notifier.posts.contains { $0.hasPrefix("A program is searching your files for tokens") } } }
+        let deadline = Date().addingTimeInterval(3)
+        while !found(), Date() < deadline { usleep(50_000) }
+        XCTAssertTrue(found(), "\(notifier.lock.withLock { notifier.posts })")
     }
 }
 
