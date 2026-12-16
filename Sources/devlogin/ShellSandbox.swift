@@ -164,7 +164,8 @@ enum ShellSandbox {
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
-                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName]
+                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
+                                        WatchDecoys.fileName]
 
     static func protectedWrites(home: String, support: String) -> [String] {
         protectedFiles.map { "(literal \(q(home + "/" + $0)))" }

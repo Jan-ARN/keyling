@@ -4,7 +4,7 @@ import Foundation
 
 /// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs
+    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys
 
     var id: String { rawValue }
 
@@ -19,6 +19,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .unlockUse: "New apps using an unlock"
         case .plaintextKeys: "Keys saved in plain text"
         case .installs: "Installers and Homebrew"
+        case .decoys: "Decoy secrets"
         }
     }
 
@@ -42,6 +43,8 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
             "A daily offline trufflehog scan of old Claude Code chats, shell history, downloads and .env files. Malware finds keys there with a plain search, no Touch ID needed."
         case .installs:
             "Installer commands piped from the internet into a shell, new Homebrew taps and trusted entries, tools in Homebrew's bin folder replaced by something outside Homebrew, and Homebrew's safety settings."
+        case .decoys:
+            "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one is paused until you resume or stop it. Off until you turn it on: it adds files to your home folder."
         }
     }
 }
@@ -78,6 +81,8 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     var seen: Bool = false
     /// What "That was me" would allow. Nil when there is nothing precise to allow.
     var suggestedRule: WatchRule? = nil
+    /// The program Keyling paused (SIGSTOP) for this event, until the user resumes or stops it.
+    var frozen: WatchProcess? = nil
     /// Set by checks whose finding is a stealer's or worm's own move (a loader file, a dead-man
     /// switch, a Homebrew tool swapped for something else, a lookalike brew site). See `rank`.
     var critical: Bool? = nil
@@ -292,8 +297,10 @@ struct WatchSettings: Codable, Equatable {
     /// Optional so a file written before these existed still decodes.
     var notificationsOff: Bool? = nil
     var mutedKinds: Set<NotifyKind>? = nil
+    /// Decoys add files to the home folder, so they are off until the user turns them on.
+    var decoysOn: Bool? = nil
 
-    func isOn(_ d: WatchDetector) -> Bool { !off.contains(d) }
+    func isOn(_ d: WatchDetector) -> Bool { d == .decoys ? decoysOn == true : !off.contains(d) }
 
     func isSnoozed(at now: Date = Date()) -> Bool { snoozedUntil.map { $0 > now } ?? false }
 

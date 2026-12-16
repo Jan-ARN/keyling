@@ -331,6 +331,9 @@ struct WatchLogRow: View {
         return event.file.map { URL(fileURLWithPath: $0).lastPathComponent }
     }
 
+    /// The paused program if Keyling paused one, else the one the event is about.
+    private var target: WatchProcess? { event.frozen ?? event.process }
+
     private var when: String {
         (event.count > 1 ? "\(event.count)× · " : "") + ago(event.lastDate ?? event.date)
     }
@@ -342,16 +345,16 @@ struct WatchLogRow: View {
             if open { details.transition(.opacity) }
         }
         .background(open ? Theme.hover.opacity(0.5) : .clear)
-        .confirmationDialog("Stop \(event.process?.name ?? "it")?", isPresented: $confirmStop) {
-            Button("Stop \(event.process?.name ?? "it")", role: .destructive) {
-                guard let p = event.process else { return }
-                WatchCenter.shared.watcher?.stop(p) { ok in
+        .confirmationDialog("Stop \(target?.name ?? "it")?", isPresented: $confirmStop) {
+            Button("Stop \(target?.name ?? "it")", role: .destructive) {
+                guard let p = target else { return }
+                WatchCenter.shared.watcher?.send(SIGKILL, to: p) { ok in
                     toast(ok ? "Stopped \(p.name)" : "\(p.name) is not running anymore")
                     if ok { WatchCenter.shared.watcher?.markSeen(event.id) }
                 }
             }
         } message: {
-            Text(verbatim: "Keyling ends this program right away (pid \(event.process?.pid ?? 0)). Unsaved work in it is lost.")
+            Text(verbatim: "Keyling ends this program right away (pid \(target?.pid ?? 0)). Unsaved work in it is lost.")
         }
     }
 
@@ -405,6 +408,7 @@ struct WatchLogRow: View {
                 if event.count > 1 {
                     fact("Seen", "\(event.count) times, last \(ago(event.lastDate ?? event.date))")
                 }
+                if let f = event.frozen { fact("Paused", "\(f.name) (pid \(f.pid))") }
                 if let p = event.process {
                     fact("Program", "\(p.name) (pid \(p.pid))")
                     fact("Path", p.path, mono: true)
@@ -454,8 +458,15 @@ struct WatchLogRow: View {
                     .buttonStyle(.accent)
                     .help("Adds a precise exception to the allowlist")
                 }
-                if event.process != nil {
+                if target != nil {
                     Button("Stop it…", role: .destructive) { confirmStop = true }
+                }
+                if let frozen = event.frozen {
+                    Button("Resume \(frozen.name)") {
+                        WatchCenter.shared.watcher?.send(SIGCONT, to: frozen) { ok in
+                            toast(ok ? "Resumed \(frozen.name)" : "\(frozen.name) is not running anymore")
+                        }
+                    }
                 }
                 if let reveal {
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
@@ -475,6 +486,9 @@ extension WatchEvent {
         let repeats = count > 1 ? " Repeats only add to the count." : ""
         if detector == .unlockUse {
             return "Logged it. A fresh one makes a banner with Lock and Lock & Stop App, unless banners are paused or it came from your terminal or Claude Code." + repeats
+        }
+        if let frozen {
+            return "Paused \(frozen.name) and made a banner, even while banners are paused. It stays paused until you resume or stop it." + repeats
         }
         switch rank {
         case 3: return "Makes a banner, even while banners are paused. Keyling warns, it doesn't block." + repeats
@@ -555,7 +569,7 @@ struct WatchingList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            FormSection("Checks", footer: "Keyling only looks; it never blocks anything. Turning a check off shows in the menu bar.") {
+            FormSection("Checks", footer: "Keyling only looks, except that Decoy secrets pauses what reads a decoy. Turning a check off shows in the menu bar.") {
                 ForEach(Array(WatchDetector.allCases.enumerated()), id: \.element) { index, d in
                     if index > 0 { RowDivider() }
                     let on = snapshot.settings.isOn(d)
