@@ -788,14 +788,7 @@ enum DeleteGuard {
     static func audit(_ details: String) {
         try? Support.ensureFolder()
         let line = "=== \(ISO8601DateFormatter().string(from: Date())) " + details + "\n\n"
-        let path = Support.path("delete-guard.log")
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(Data(line.utf8))
-            try? handle.close()
-        } else {
-            FileManager.default.createFile(atPath: path, contents: Data(line.utf8), attributes: [.posixPermissions: 0o600])
-        }
+        AppendLog.write(line, to: Support.path("delete-guard.log"))
     }
 
     static func main() -> Int32 {
