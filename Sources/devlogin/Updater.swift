@@ -75,7 +75,7 @@ struct BuildStamp: Equatable {
         lines.append(commitLine)
         if let baseVersion, version.flatMap(SemVer.init(tag:)) == nil { lines.append("based on \(baseVersion)") }
         if let builtAt { lines.append("built \(Self.format(builtAt, "yyyy-MM-dd HH:mm"))") }
-        lines.append("source \(Doctor.shortPath(sourcePath, home: home))")
+        lines.append("source \(Home.tilde(sourcePath, home: home))")
         return lines.joined(separator: "\n")
     }
 
@@ -280,7 +280,7 @@ enum UpdateCheck {
         var o = UpdateOffer(kind: .release(r), target: r.commit, signature: .unreadable)
         let f = facts(exists: exists, git: git)
         guard f.exists else {
-            o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
+            o.blockers = mainBlockers(f, path: Home.tilde(installed.sourcePath, home: Home.path))
             return o
         }
         o.signature = signature(r)
@@ -330,7 +330,7 @@ enum UpdateCheck {
         if let installed = installed.commit, git(["merge-base", "--is-ancestor", main, installed]) != nil { return nil }
         var o = UpdateOffer(kind: .latestMain, target: main, place: .checkout)
         (o.commits, o.more) = commits(from: installed.commit, to: main, git: git)
-        o.blockers = mainBlockers(f, path: Doctor.shortPath(installed.sourcePath, home: Home.path))
+        o.blockers = mainBlockers(f, path: Home.tilde(installed.sourcePath, home: Home.path))
         return o
     }
 

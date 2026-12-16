@@ -300,7 +300,7 @@ enum KeyScan {
         let located = try scan(home: home, extra: extra)
         let report = report(located, denied: lastDenied)
         save(report)
-        let short = { (path: String) in path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path }
+        let short = { (path: String) in Home.tilde(path, home: home) }
         if !lastDenied.isEmpty {
             print("Not scanned (macOS didn't allow it): \(lastDenied.map(short).joined(separator: ", "))")
         }

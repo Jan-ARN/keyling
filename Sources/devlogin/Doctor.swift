@@ -73,7 +73,7 @@ enum Doctor {
     /// finds it before the real gh.
     static func ghWrapperCheck(wrapper: String, wrapperText: String?, pathVariable: String, home: String,
                                isExecutable: (String) -> Bool) -> Check {
-        let short = shortPath(wrapper, home: home)
+        let short = Home.tilde(wrapper, home: home)
         guard let text = wrapperText else {
             return Check(.fix, "gh wrapper", "\(short) is missing; the user writes it (see scripts/setup-proxy.sh)")
         }
@@ -82,10 +82,10 @@ enum Doctor {
         }
         let dirs = pathVariable.split(separator: ":").map { String($0).replacingOccurrences(of: "~", with: home) }
         let first = dirs.map { ($0.hasSuffix("/") ? String($0.dropLast()) : $0) + "/gh" }.first(where: isExecutable)
-        guard let first else { return Check(.fix, "gh wrapper", "no gh on PATH; put \(shortPath((wrapper as NSString).deletingLastPathComponent, home: home)) on it") }
+        guard let first else { return Check(.fix, "gh wrapper", "no gh on PATH; put \(Home.tilde((wrapper as NSString).deletingLastPathComponent, home: home)) on it") }
         guard first == wrapper else {
-            return Check(.fix, "gh wrapper", "PATH finds \(shortPath(first, home: home)) first; put "
-                + "\(shortPath((wrapper as NSString).deletingLastPathComponent, home: home)) before its folder")
+            return Check(.fix, "gh wrapper", "PATH finds \(Home.tilde(first, home: home)) first; put "
+                + "\(Home.tilde((wrapper as NSString).deletingLastPathComponent, home: home)) before its folder")
         }
         return Check(.ok, "gh wrapper", "\(short) runs gh through Keyling and comes first on PATH")
     }
@@ -142,10 +142,6 @@ enum Doctor {
     static func versionString(_ info: [String: Any]) -> String? {
         guard let short = info["CFBundleShortVersionString"] as? String else { return nil }
         return (info["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
-    }
-
-    static func shortPath(_ path: String, home: String) -> String {
-        path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     // MARK: Probes (read-only, no prompts)

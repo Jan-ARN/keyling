@@ -425,10 +425,7 @@ enum DeleteGuard {
     }
 
     static func display(_ path: String, home: String) -> String {
-        if path.isEmpty { return "(empty)" }
-        let h = home.hasSuffix("/") ? String(home.dropLast()) : home
-        if path == h { return "~" }
-        return path.hasPrefix(h + "/") ? "~" + path.dropFirst(h.count) : path
+        path.isEmpty ? "(empty)" : Home.tilde(path, home: home)
     }
 
     /// "the folder “workspace” in your home folder"
