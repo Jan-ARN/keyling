@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 
@@ -207,34 +208,69 @@ enum FillTools {
         return nil
     }
 
+    /// Any process of the user's can read the simulator pasteboard and the Mac clipboard it syncs to,
+    /// so a password goes there only for a person at a terminal. simctl has no way to type text,
+    /// so for an agent there is no direct path: refuse. The email is no secret (`keyling list` shows it).
+    static func iosPasteboardRefusal(id: String, field: String, caller: CallerClass) -> String? {
+        guard field == "password", caller != .human else { return nil }
+        return "Keyling does not put a password on the simulator pasteboard for an agent: any program can read it there. "
+            + "Ask the user to type the password in the simulator, or to run `keyling fill \(id) password --target ios` in their own terminal."
+    }
+
     // MARK: Pasteboard cleanup
 
     static let clearLaterCommand = "__clear-later"
     static let clearDelay: UInt32 = 120
 
-    /// Clears the simulator's and the Mac's pasteboard after 120 s if they still hold the value,
-    /// in a detached process so the CLI can return now. False when that process didn't start.
-    @discardableResult
-    static func clearLater(device: String, value: String) -> Bool {
-        let argv = [ChildProcess.ownExecutable, clearLaterCommand, device, Hex.sha256(value)]
-        return ChildProcess.spawnDetached(argv, env: environment().map { "\($0.key)=\($0.value)" }) == 0
+    /// The login whose password `keyling fill` last put on the pasteboard. Only the id: a hash of
+    /// the password, as kept here before, is an offline-crackable copy of it.
+    static var pasteboardOwnerURL: URL { Home.caches.appendingPathComponent("Keyling/pasteboard-login") }
+    private static let legacyHashName = "pasteboard-sha256"
+
+    static func rememberPasteboard(id: String, at url: URL = pasteboardOwnerURL) throws {
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try id.write(to: url, atomically: true, encoding: .utf8)
+        forgetPasteboard(at: url, keepOwner: true)
     }
 
-    static func clearLaterMain(_ args: [String]) -> Int32 {
-        guard args.count == 2, isSimulator(args[0]), args[1].count == 64 else { return 2 }
+    /// Also removes the password hash older versions left next to it.
+    static func forgetPasteboard(at url: URL = pasteboardOwnerURL, keepOwner: Bool = false) {
+        if !keepOwner { try? FileManager.default.removeItem(at: url) }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent(legacyHashName))
+    }
+
+    static func pasteboardOwner(at url: URL = pasteboardOwnerURL) -> String? {
+        (try? String(contentsOf: url, encoding: .utf8)).flatMap { isClearLaterID($0) ? $0 : nil }
+    }
+
+    static func isClearLaterID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 128 && !id.hasPrefix("-") && !id.contains(where: \.isNewline)
+    }
+
+    /// The login id, never anything derived from the password: this argv is visible to `ps`.
+    static func clearLaterArguments(device: String, id: String) -> [String] {
+        [ChildProcess.ownExecutable, clearLaterCommand, device, id]
+    }
+
+    /// Clears the simulator's and the Mac's pasteboard after 120 s if they still hold the login's
+    /// password, in a detached process so the CLI can return now. False when that process didn't start.
+    @discardableResult
+    static func clearLater(device: String, id: String) -> Bool {
+        ChildProcess.spawnDetached(clearLaterArguments(device: device, id: id), env: environment().map { "\($0.key)=\($0.value)" }) == 0
+    }
+
+    static func clearLaterMain(_ args: [String], password: (String) -> String? = { try? Keychain.password($0) }) -> Int32 {
+        guard args.count == 2, isSimulator(args[0]), isClearLaterID(args[1]) else { return 2 }
         sleep(clearDelay)
-        if let current = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil), Hex.sha256(current) == args[1] {
+        // Without the password to compare, still wipe the simulator's (a test device); leave the Mac's.
+        let value = password(args[1])
+        let simulator = try? run(xcrun, ["simctl", "pbpaste", args[0]], stdin: "", secret: nil)
+        if value == nil || simulator == value {
             _ = try? run(xcrun, ["simctl", "pbcopy", args[0]], stdin: "", secret: nil)
         }
-        let mac = Process()
-        mac.executableURL = URL(fileURLWithPath: "/usr/bin/pbpaste")
-        let out = Pipe()
-        mac.standardOutput = out
-        if (try? mac.run()) != nil {
-            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            mac.waitUntilExit()
-            if Hex.sha256(text) == args[1] { _ = try? run("/usr/bin/pbcopy", [], stdin: "", secret: nil) }
-        }
+        if let value, NSPasteboard.general.string(forType: .string) == value { NSPasteboard.general.clearContents() }
+        if pasteboardOwner() == args[1] { forgetPasteboard() }
         return 0
     }
 }
