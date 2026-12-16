@@ -82,7 +82,7 @@ enum SecretCLI {
                 print(closed.isEmpty ? "ok: nothing was unlocked" : "ok: locked \(closed.joined(separator: ", "))")
             }
         case "repin":
-            let args = try ArgList(Array(raw.dropFirst()), allowed: ["exec"])
+            let args = try CommandArgs(Array(raw.dropFirst()), options: ["exec"])
             guard let id = args.positional.first else { throw CLIError("usage: keyling repin <id> [--exec <path>]") }
             let policy = try repinAndUnlock(id, program: args.options["exec"])
             print("ok: \(id) now trusts \(policy.binary) and is unlocked")
@@ -133,7 +133,7 @@ enum SecretCLI {
         guard let sub = raw.first else { throw CLIError("usage: keyling secret <add|list|remove|setup-gh|expires|renew-url|window|environment> …", kind: .usage) }
         // `keyling secret repin` is the same command as `keyling repin`.
         if sub == "repin" { return try run(["repin"] + raw.dropFirst()) }
-        let args = try ArgList(Array(raw.dropFirst()), allowed: sub == "setup-gh" ? ["user"]
+        let args = try CommandArgs(Array(raw.dropFirst()), options: sub == "setup-gh" ? ["user"]
             : sub == "add" ? ["exec", "env", "profile", "window", "expires", "renew-url", "upstream", "environment", "tier", "port",
                               "origin-port", "projects"] : [])
         switch sub {
@@ -506,7 +506,7 @@ enum SecretCLI {
     }
 
     /// `--profile` and what it takes, or nil without one.
-    private static func profileOptions(_ args: ArgList) throws -> ProfileOptions? {
+    private static func profileOptions(_ args: CommandArgs) throws -> ProfileOptions? {
         guard let name = args.options["profile"] else {
             let extra = ["upstream", "environment", "tier", "port", "origin-port", "projects"].filter { args.options[$0] != nil }
             if let first = extra.first { throw CLIError("--\(first) needs --profile", kind: .usage) }
@@ -596,29 +596,6 @@ enum BrewReceipt {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm"
         return PromptText.clean("\(name) \(version)" + (installed.map { ", installed \(f.string(from: $0))" } ?? ""), cap: 60)
-    }
-}
-
-/// `--key value` options and positional words, for the secret subcommands.
-private struct ArgList {
-    var positional: [String] = []
-    var options: [String: String] = [:]
-
-    /// A misspelled option must fail: `repin gh --exce /path` would otherwise repin the default path.
-    init(_ raw: [String], allowed: Set<String>) throws {
-        var it = raw.makeIterator()
-        while let arg = it.next() {
-            if arg.hasPrefix("--") {
-                let name = String(arg.dropFirst(2))
-                guard allowed.contains(name) else {
-                    throw CLIError("unknown option \(arg)" + (allowed.isEmpty ? "" : " (known: " + allowed.sorted().map { "--" + $0 }.joined(separator: ", ") + ")"))
-                }
-                guard let value = it.next() else { throw CLIError("missing value for \(arg)") }
-                options[name] = value
-            } else {
-                positional.append(arg)
-            }
-        }
     }
 }
 
