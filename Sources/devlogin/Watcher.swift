@@ -171,6 +171,8 @@ final class Watcher {
             WatchFiles.save(baseline, to: paths.baseline)
             rcSignature = WatchStat.signature(WatchAutostart.rcFiles(home: home))
             devHookSignature = WatchStat.signature(WatchDevHooks.pollPaths(home: home))
+            // Before the first scan, so the shells it finds are watched from the start, not from the next tick.
+            forkWatch = WatchForkWatch(queue: queue) { [weak self] in self?.burst() }
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
@@ -186,7 +188,6 @@ final class Watcher {
             folderStream = WatchFolderStream(paths: WatchAutostart.launchDirs(home: home) + [WatchAutostart.btmDir(home: home)], queue: queue) { [weak self] in
                 self?.checkAutostart(silent: false)
             }
-            forkWatch = WatchForkWatch(queue: queue) { [weak self] in self?.burst() }
             push()
         }
     }

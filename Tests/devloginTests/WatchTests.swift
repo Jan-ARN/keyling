@@ -590,21 +590,44 @@ final class WatchBurstTests: XCTestCase {
         try "#!/bin/sh\n/bin/sleep \"$1\"\n".write(toFile: fake, atomically: true, encoding: .utf8)
         chmod(fake, 0o755)
 
-        let notifier = Collect()
-        let watcher = Watcher(paths: WatchPaths(folder: dir.path), windows: NoWindows(), runner: NoCommands(),
-                              notifier: notifier, home: dir.path) { _ in }
-        watcher.start()
+        // The shell waits on its stdin (`read` is a builtin, no fork) until Watch has scanned once,
+        // so it is running, and watched, before it starts the scanner.
+        var gate: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&gate), 0)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawn_file_actions_adddup2(&actions, gate[0], 0)
+        posix_spawn_file_actions_addclose(&actions, gate[1])
+        defer { posix_spawn_file_actions_destroy(&actions) }
         var pid: pid_t = 0
-        // 0.4 s: well under the 2 s scan, so only the fork burst can see it, with room for a busy CI runner.
-        let args = ["/bin/sh", "-c", "sleep 3; '\(fake)' 0.4; sleep 0.5"]
+        // 0.4 s: well under the 2 s scan, so only the fork burst can see it.
+        let args = ["/bin/sh", "-c", "read _; '\(fake)' 0.4 </dev/null; sleep 0.5"]
         let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
-        XCTAssertEqual(posix_spawn(&pid, "/bin/sh", nil, nil, argv, environ), 0)
+        XCTAssertEqual(posix_spawn(&pid, "/bin/sh", &actions, nil, argv, environ), 0)
+        close(gate[0])
+
+        let scanned = expectation(description: "first process scan")
+        let found = expectation(description: "this test's scanner reported")
+        let lock = NSLock()
+        var scannedOnce = false, foundOnce = false
+        // Other test runs on the same Mac start the same fake scanner; only this one counts.
+        let watcher = Watcher(paths: WatchPaths(folder: dir.path), windows: NoWindows(), runner: NoCommands(),
+                              notifier: Collect(), home: dir.path) { snapshot in
+            lock.withLock {
+                if !scannedOnce, snapshot.lastChecked[.scanners] != nil { scannedOnce = true; scanned.fulfill() }
+                if !foundOnce, snapshot.events.contains(where: { $0.detector == .scanners && $0.process?.arguments.contains(fake) == true }) {
+                    foundOnce = true
+                    found.fulfill()
+                }
+            }
+        }
+        watcher.start()
+        wait(for: [scanned], timeout: 60)
+        _ = write(gate[1], "\n", 1)
+        close(gate[1])
         var status: Int32 = 0
         waitpid(pid, &status, 0)
-        let found = { notifier.lock.withLock { notifier.posts.contains { $0.hasPrefix("A program is searching your files for tokens") } } }
-        let deadline = Date().addingTimeInterval(3)
-        while !found(), Date() < deadline { usleep(50_000) }
-        XCTAssertTrue(found(), "\(notifier.lock.withLock { notifier.posts })")
+        wait(for: [found], timeout: 10)
     }
 }
 
