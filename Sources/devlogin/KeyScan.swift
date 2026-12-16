@@ -72,7 +72,7 @@ enum KeyScan {
         #"/node_modules/"#, #"/\.git/"#, #"/\.build/"#, #"/build/"#, #"/dist/"#, #"/Pods/"#, #"/DerivedData/"#,
         #"/\.gradle/"#, #"/\.next/"#, #"/\.cache/"#,
         #"/\.claude/plugins/"#, #"/\.claude/statsig/"#,
-        #"/Library/Application Support/DevLogin"#,
+        #"/Library/Application Support/Keyling"#, #"/Library/Application Support/DevLogin"#,
     ]
 
     /// In the code folder only the files where keys are saved on purpose: a whole-repo scan would

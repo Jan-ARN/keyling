@@ -468,20 +468,19 @@ enum WebFillChecks {
     /// Firefox as Mozilla ships it: Apple-anchored Developer ID of Mozilla's team.
     static let firefoxRequirement = "anchor apple generic and certificate leaf[subject.OU] = \"43AQ936H96\""
 
-    /// Kept on purpose after the rename to Keyling: the temp folder and its `devlogin-` files.
     static var statusFolder: URL {
-        Home.temporary.appendingPathComponent("DevLogin", isDirectory: true)
+        Home.temporary.appendingPathComponent("Keyling", isDirectory: true)
     }
 
     static func newStatusPath() throws -> URL {
         try FileManager.default.createDirectory(at: statusFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return statusFolder.appendingPathComponent("devlogin-\(UUID().uuidString)")
+        return statusFolder.appendingPathComponent("keyling-\(UUID().uuidString)")
     }
 
     /// The helper only writes its answer to a fresh file directly inside the status folder.
     static func isValidStatusPath(_ path: String, folder: URL = statusFolder) -> Bool {
         let url = URL(fileURLWithPath: path)
-        guard url.lastPathComponent.range(of: #"^devlogin-[0-9A-F-]{36}$"#, options: .regularExpression) != nil,
+        guard url.lastPathComponent.range(of: #"^keyling-[0-9A-F-]{36}$"#, options: .regularExpression) != nil,
               let parent = realpath(url.deletingLastPathComponent().path), let expected = realpath(folder.path)
         else { return false }
         return parent == expected && (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil

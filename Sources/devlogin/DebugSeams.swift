@@ -73,17 +73,42 @@ enum DebugSeams {
 /// Where Keyling keeps its sockets, logs and gh config. DEBUG builds use their own folder, so
 /// developing Keyling never closes or reuses the installed app's unlock window.
 enum Support {
-    /// Named DevLogin because the user's lazy-unlock flag, cooldown, logs, gh config and the
-    /// sockets (agent.sock, gh.sock) already live there.
+    /// New name to old: the folder was DevLogin before the rename.
+    static let renamed = ["Keyling": "DevLogin", "Keyling-Debug": "DevLogin-Debug"]
+
     static let folder: URL = {
         if let dir = DebugSeams.supportDir { return URL(fileURLWithPath: dir, isDirectory: true) }
-        let home = Home.url
+        let base = Home.url.appendingPathComponent("Library/Application Support", isDirectory: true)
         #if DEBUG
-        return home.appendingPathComponent("Library/Application Support/DevLogin-Debug", isDirectory: true)
+        let name = "Keyling-Debug"
         #else
-        return home.appendingPathComponent("Library/Application Support/DevLogin", isDirectory: true)
+        let name = "Keyling"
         #endif
+        return moveOldFolder(from: base.appendingPathComponent(renamed[name]!, isDirectory: true),
+                             to: base.appendingPathComponent(name, isDirectory: true))
     }()
+
+    /// Moves the old folder in one rename, so nothing is ever half copied. Runs before anything
+    /// inside is read or created. Returns the folder to use: the old one only if it could not move.
+    static func moveOldFolder(from old: URL, to new: URL) -> URL {
+        var info = stat()
+        guard lstat(new.path, &info) != 0, lstat(old.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return new }
+        // RENAME_EXCL: a plain rename would replace an empty folder another process just made.
+        if renamex_np(old.path, new.path, UInt32(RENAME_EXCL)) == 0 {
+            GhSetup.followMove(from: old.path, to: new.path)
+            return new
+        }
+        // The app, agent and a hook can start together after an update: one of them may have won.
+        return lstat(new.path, &info) == 0 || lstat(old.path, &info) != 0 ? new : old
+    }
+
+    /// The folder's name before or after the rename, next to it. The sandbox protects it too, so
+    /// nothing can plant files there for a later Keyling to pick up.
+    static func otherName(of folder: String) -> String? {
+        let url = URL(fileURLWithPath: folder), name = url.lastPathComponent
+        guard let other = renamed[name] ?? renamed.first(where: { $0.value == name })?.key else { return nil }
+        return url.deletingLastPathComponent().appendingPathComponent(other).path
+    }
 
     static func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
 

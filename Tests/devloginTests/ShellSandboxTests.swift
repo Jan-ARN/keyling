@@ -363,6 +363,16 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(ShellSandbox.isProtected(home + "/workspace/x/src/a.ts", home: home, support: support))
     }
 
+    func testTheSupportFolderUnderItsOtherNameIsProtected() {
+        let old = home + "/Library/Application Support/DevLogin"
+        XCTAssertTrue(ShellSandbox.isProtected(old + "/watch-allowlist.json", home: home, support: support))
+        XCTAssertTrue(ShellSandbox.isProtected(home + "/Library/Application Support/Keyling/x", home: home, support: old))
+        XCTAssertFalse(ShellSandbox.isProtected(support + "/proxy.log", home: home, support: support))
+        run("mkdir -p '\(old)' && echo '[]' > '\(old)/watch-allowlist.json'")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old))
+        XCTAssertEqual(run("echo x > '\(support!)/proxy.log'"), 0)
+    }
+
     func testRepoMCPConfigsAreProtected() {
         XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.mcp.json", home: home, support: support))
         XCTAssertTrue(ShellSandbox.isProtected(home + "/workspace/app/.MCP.json", home: home, support: support))

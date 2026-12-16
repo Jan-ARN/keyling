@@ -456,9 +456,8 @@ private func add(_ args: CommandArgs) throws {
 
 /// The Simulator syncs its pasteboard to the Mac, so remember a hash of what we put there
 /// to clear the Mac clipboard only if it still holds our value.
-/// A pending clear may still use this path.
 private let pasteboardStateURL = Home.caches
-    .appendingPathComponent("devlogin/pasteboard-sha256")
+    .appendingPathComponent("Keyling/pasteboard-sha256")
 
 private func rememberPasteboard(_ value: String) throws {
     try FileManager.default.createDirectory(at: pasteboardStateURL.deletingLastPathComponent(), withIntermediateDirectories: true)

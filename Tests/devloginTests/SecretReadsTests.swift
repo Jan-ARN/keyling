@@ -4,7 +4,7 @@ import XCTest
 /// The secret-file rules as profile text. Never runs sandbox-exec, so it also runs inside a sandbox.
 final class SecretReadsTests: XCTestCase {
     private let home = "/Users/me"
-    private let support = "/Users/me/Library/Application Support/DevLogin"
+    private let support = "/Users/me/Library/Application Support/Keyling"
 
     private func denied(_ relative: String, exceptions: [String] = []) -> Bool {
         SecretReads.isDenied(home + "/" + relative, home: home, exceptions: exceptions)

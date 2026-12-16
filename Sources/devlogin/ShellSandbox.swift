@@ -172,13 +172,16 @@ enum ShellSandbox {
             + protectedFolders.map { "(subpath \(q(home + "/" + $0)))" }
             + protectedPatterns.map { "(regex \(re($0)))" }
             + protectedSupportFiles.map { "(subpath \(q(support + "/" + $0)))" }
+            + (Support.otherName(of: support).map { ["(subpath \(q($0)))"] } ?? [])
             + protectedSystemFolders.map { "(subpath \(q($0)))" }
     }
 
     /// Case-insensitive, like APFS: `.claude/Settings.local.json` is the same file to Claude Code.
     static func isProtected(_ path: String, home: String, support: String) -> Bool {
+        let other = Support.otherName(of: support)?.lowercased()
         let path = path.lowercased(), home = home.lowercased(), support = support.lowercased()
         let under = { (folder: String) in path == folder || path.hasPrefix(folder + "/") }
+        if let other, under(other) { return true }
         if protectedFiles.contains(where: { path == home + "/" + $0.lowercased() }) { return true }
         if protectedFolders.contains(where: { under(home + "/" + $0.lowercased()) }) { return true }
         if protectedSupportFiles.contains(where: { under(support + "/" + $0.lowercased()) }) { return true }

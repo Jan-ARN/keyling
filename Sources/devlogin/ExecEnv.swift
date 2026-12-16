@@ -103,6 +103,13 @@ enum GhSetup {
         }
     }
 
+    /// config.yml names gh.sock by its full path, so it follows the support folder's rename.
+    static func followMove(from old: String, to new: String) {
+        let url = URL(fileURLWithPath: new).appendingPathComponent("gh/config.yml")
+        guard let text = try? String(contentsOf: url, encoding: .utf8), text.contains(old + "/") else { return }
+        try? write(text.replacingOccurrences(of: old + "/", with: new + "/"), to: url)
+    }
+
     private static func write(_ text: String, to url: URL) throws {
         try Data(text.utf8).write(to: url, options: .atomic)
         chmod(url.path, 0o600)

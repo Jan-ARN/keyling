@@ -30,17 +30,17 @@ final class FillTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dl-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let good = folder.appendingPathComponent("devlogin-\(UUID().uuidString)").path
+        let good = folder.appendingPathComponent("keyling-\(UUID().uuidString)").path
         XCTAssertTrue(WebFillChecks.isValidStatusPath(good, folder: folder))
         let bad = [
             folder.appendingPathComponent("../keyling-\(UUID().uuidString)").path,
-            folder.deletingLastPathComponent().appendingPathComponent("devlogin-\(UUID().uuidString)").path,
+            folder.deletingLastPathComponent().appendingPathComponent("keyling-\(UUID().uuidString)").path,
             folder.appendingPathComponent("evil").path,
             "/Users/me/.zshrc",
             folder.path + "/sub/keyling-\(UUID().uuidString)",
         ]
         for path in bad { XCTAssertFalse(WebFillChecks.isValidStatusPath(path, folder: folder), path) }
-        let link = folder.appendingPathComponent("devlogin-\(UUID().uuidString)")
+        let link = folder.appendingPathComponent("keyling-\(UUID().uuidString)")
         try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/tmp/x")
         XCTAssertFalse(WebFillChecks.isValidStatusPath(link.path, folder: folder))
     }

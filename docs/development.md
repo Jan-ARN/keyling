@@ -56,6 +56,8 @@ Brand icons are path data from Simple Icons (CC0); the trademarks belong to thei
 ## Old names
 
 Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
-and `dev-login-secret`, and `~/Library/Application Support/DevLogin`. Logs are in
+and `dev-login-secret`. Settings, sockets and the gh config are in
+`~/Library/Application Support/Keyling`; the first run of any Keyling process renames the old
+`DevLogin` folder to it in one step (if it can't, it keeps using the old one). Logs are in
 `~/Library/Logs/Keyling`; the first run moves secrets.log over from `~/Library/Logs/DevLogin`.
 The variables are `KEYLING_*`; the old `DEVLOGIN_*` names are still read.

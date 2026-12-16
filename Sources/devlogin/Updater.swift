@@ -826,6 +826,9 @@ final class UpdateCenter: NSObject, ObservableObject {
     private static func removeWorktree(source: String) {
         guard FileManager.default.fileExists(atPath: UpdateCommand.worktree) else { return }
         _ = SafeGit.run(SafeGit.tool, source, ["worktree", "remove", "--force", UpdateCommand.worktree], writes: true)
+        // git knows a worktree by its full path, so after the support folder's rename it no longer
+        // recognises this one: then it is only a leftover build folder.
+        try? FileManager.default.removeItem(atPath: UpdateCommand.worktree)
         _ = SafeGit.run(SafeGit.tool, source, ["worktree", "prune"], writes: true)
     }
 

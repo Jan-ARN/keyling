@@ -55,4 +55,69 @@ final class OldNamesTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: target.appendingPathComponent("secrets.log").path))
         XCTAssertFalse(fm.fileExists(atPath: other.path))
     }
+
+    private func makeOldFolder(in root: URL) throws -> URL {
+        let old = root.appendingPathComponent("DevLogin")
+        try FileManager.default.createDirectory(at: old.appendingPathComponent("gh"), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try "lazy\n".write(to: old.appendingPathComponent("lazy-unlock"), atomically: false, encoding: .utf8)
+        try "http_unix_socket: \(old.path)/gh.sock\n".write(to: old.appendingPathComponent("gh/config.yml"), atomically: false, encoding: .utf8)
+        return old
+    }
+
+    private func temporaryRoot() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("support-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    func testOldSupportFolderMovesWholeAndGhFollows() throws {
+        let root = try temporaryRoot()
+        let old = try makeOldFolder(in: root), new = root.appendingPathComponent("Keyling")
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: new), new)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertEqual(try String(contentsOf: new.appendingPathComponent("lazy-unlock"), encoding: .utf8), "lazy\n")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: new.path)[.posixPermissions] as? Int, 0o700)
+        XCTAssertEqual(try String(contentsOf: new.appendingPathComponent("gh/config.yml"), encoding: .utf8),
+                       "http_unix_socket: \(new.path)/gh.sock\n")
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: new), new)
+    }
+
+    func testExistingNewSupportFolderWinsAndTheOldOneStays() throws {
+        let root = try temporaryRoot()
+        let old = try makeOldFolder(in: root), new = root.appendingPathComponent("Keyling")
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: new), new)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.appendingPathComponent("lazy-unlock").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: new.appendingPathComponent("lazy-unlock").path))
+    }
+
+    func testLinkedOldSupportFolderIsIgnored() throws {
+        let root = try temporaryRoot()
+        let target = try makeOldFolder(in: root.appendingPathComponent("elsewhere"))
+        let old = root.appendingPathComponent("DevLogin"), new = root.appendingPathComponent("Keyling")
+        try FileManager.default.createSymbolicLink(at: old, withDestinationURL: target)
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: new), new)
+        XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: old.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: new.path))
+    }
+
+    func testSupportFolderThatCannotMoveIsUsedWhereItIs() throws {
+        let root = try temporaryRoot()
+        let old = try makeOldFolder(in: root)
+        let locked = root.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        chmod(locked.path, 0o500)
+        defer { chmod(locked.path, 0o700) }
+        XCTAssertEqual(Support.moveOldFolder(from: old, to: locked.appendingPathComponent("Keyling")), old)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.appendingPathComponent("lazy-unlock").path))
+    }
+
+    func testOtherSupportName() {
+        let base = "/Users/me/Library/Application Support/"
+        XCTAssertEqual(Support.otherName(of: base + "Keyling"), base + "DevLogin")
+        XCTAssertEqual(Support.otherName(of: base + "DevLogin-Debug"), base + "Keyling-Debug")
+        XCTAssertNil(Support.otherName(of: "/tmp/it/support"))
+    }
 }
