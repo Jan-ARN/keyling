@@ -339,7 +339,8 @@ enum UpdateCheck {
     static let protocols = ["-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always"]
 
     static func environment(home: String, agentSocket: String?) -> [String: String] {
-        var env = ["PATH": "/usr/bin:/bin", "HOME": home, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+        // GIT_NO_REPLACE_OBJECTS: a `refs/replace/` ref could show another tree under the signed SHA.
+        var env = ["PATH": "/usr/bin:/bin", "HOME": home, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_REPLACE_OBJECTS": "1",
                    "GIT_SSH_COMMAND": "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=15", "LANG": "en_US.UTF-8"]
         if let agentSocket { env["SSH_AUTH_SOCK"] = agentSocket }
         return env
