@@ -39,7 +39,8 @@ The sandbox refuses writes to Claude Code settings and hooks, `~/.claude.json`, 
 shell startup files, `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks (also in submodules and
 `.husky/`), repo MCP configs (`.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`), the bin
 folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings, delete passes and
-update-build folder. These rules ignore case, like APFS. It refuses `osascript`, `open`, Apple
+update-build folder. These rules ignore case, like APFS. Repo configs and git hooks count only
+below the home folder: a test's fake home in the temp folder is free. It refuses `osascript`, `open`, Apple
 events, `launchctl`, `crontab`, `at`, `batch`, `shortcuts`, `automator`, `sudo`, `su`, `login`,
 `sfltool`, `screen`, `tmux`, ssh to this Mac, the Docker and Podman sockets (Docker Desktop,
 Colima, OrbStack) and the sockets of tmux servers, so a tmux started outside, or a copy of tmux,
