@@ -230,6 +230,7 @@ enum Secrets {
         if DebugSeams.harness {
             let silent = (try? record.decodedPolicy())?.tierValue == .c
             if !silent { DebugSeams.notePrompt(reason) }
+            if !silent, DebugSeams.isAway { throw CLIError("nobody confirmed Touch ID within 60 s", kind: .needsUser) }
             guard silent || DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: record.enclaveKey)
             return try SecretCrypto.open(record) { try key.sharedSecretFromKeyAgreement(with: $0) }
@@ -363,6 +364,7 @@ enum TouchID {
     static func confirm(_ reason: String) throws {
         if DebugSeams.harness {
             DebugSeams.notePrompt(reason)
+            if DebugSeams.isAway { throw CLIError("nobody confirmed Touch ID within 60 s", kind: .needsUser) }
             guard DebugSeams.promptApproves else { throw CLIError("Touch ID was denied", kind: .needsUser) }
             return
         }

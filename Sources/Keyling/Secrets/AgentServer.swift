@@ -9,7 +9,8 @@ enum AgentServer {
     static let sessions = SessionTable()
     static let broker = PromptBroker()
     static let alerts = AlertCenter()
-    static let webFills = InFlight()
+    static let requestsRunning = InFlight()
+    static let queue = GitHubQueue()
     private static let started = Date()
 
     static func main() -> Never {
@@ -36,7 +37,8 @@ enum AgentServer {
             grants.sweep()
             sessions.drain()
             alerts.tick()
-            if Date().timeIntervalSince(started) > 30, grants.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, webFills.isEmpty { stop() }
+            if Date().timeIntervalSince(started) > 30, grants.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
+               !queue.hasWaiting { stop() }
         }
         sweep.resume()
 
@@ -205,9 +207,24 @@ enum AgentServer {
         case "web-fill":
             // The caller is the peer the kernel names, so the Firefox is chosen from its process tree.
             let (id, field) = try webFillRequest(request)
-            webFills.enter()
-            defer { webFills.leave() }
+            requestsRunning.enter()
+            defer { requestsRunning.leave() }
             response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
+        case "queue-approve", "queue-reject":
+            // The queue is the user's: an agent running `keyling queue` may neither approve nor reject
+            // (rejecting needs no Touch ID, and could drop another session's work).
+            let caller = Callers.describe(pid: peer.pid)
+            guard caller.callerClass != .claudeCode else {
+                throw CLIError("only the user approves or rejects queued GitHub actions", kind: .refused)
+            }
+            requestsRunning.enter()
+            defer { requestsRunning.leave() }
+            if request.op == "queue-reject" {
+                queue.reject(Set(request.ids ?? []))
+                response.queue = queue.entries
+            } else {
+                response.queue = try queue.approve(Set(request.ids ?? []), by: caller.who ?? caller.label)
+            }
         case "check-touch-id":
             let who = Callers.describe(pid: peer.pid).who
             try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }

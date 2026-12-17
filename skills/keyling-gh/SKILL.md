@@ -28,9 +28,13 @@ N s": wait that long, then try once. Exit 77, "Refused by policy": never retry. 
 
 - **"waiting for Touch ID…"**: the user is being asked. Wait for it, and start no parallel gh calls
   to speed it up; they share the one prompt.
-- **Queued for the user's approval**: the action waits in Keyling's queue until the user approves
-  it. Keep working on whatever doesn't depend on it. Don't retry, don't poll, don't check on it in a
-  loop. Say in your reply which action is queued.
+- **"Queued by Keyling for the user's approval as #N (…)"**: while the user is away, opening a PR,
+  merging, reviewing, commenting and dispatching a workflow wait in Keyling's queue until the user
+  approves them. gh still exits 1 and shows it after `HTTP 423:`, `gh:` or `GraphQL:` (a GraphQL
+  error of type `KEYLING_QUEUED`), so recognise it by this text, not by the exit code. It has not
+  happened yet: keep working on whatever doesn't depend on it. Don't retry, don't poll, don't do it
+  another way, and don't run `keyling queue approve` or `reject` (only the user may). Say in your
+  reply which action is queued and its number.
 - **"Needs the user: gh is locked" or "blocked by Keyling: … is locked for this caller and this call
   may not ask"**: your session has no approval and this call was not allowed to raise Touch ID (for example under
   `KEYLING_NO_PROMPT`). Stop and tell the user. A gh call that may ask will raise Touch ID for them.

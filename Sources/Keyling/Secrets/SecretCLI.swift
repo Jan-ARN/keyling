@@ -6,9 +6,9 @@ import Foundation
 /// mode: it only ever holds a capability, and Keyling's agent adds the real token per request.
 enum SecretCLI {
     #if DEBUG
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "debug-prompt"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "queue", "check-touch-id", "debug-prompt"]
     #else
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "queue", "check-touch-id"]
     #endif
 
     static var usage: String { usageHead + profileUsage + usageTail }
@@ -55,6 +55,9 @@ enum SecretCLI {
           KEYLING_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       keyling unlock <id> | lock [<id>]
           Approve this caller now, or end every approval of one secret or of all of them.
+      keyling queue [approve|reject <number>…]
+          GitHub actions agents asked for while you were away. approve runs the ones named after one
+          Touch ID; the menu bar and the Keyling window do the same.
       keyling check-touch-id
           Shows one Touch ID prompt from the background agent (nothing is unlocked).
     """
@@ -87,6 +90,7 @@ enum SecretCLI {
             let id = args.count == 3 ? args[1] : "gh"
             let policy = try SecretOps.allow(id, rule: args.last!)
             print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
+        case "queue": print(try queueCommand(Array(raw.dropFirst())), terminator: "")
         case "check-touch-id":
             // The installed agent (bundled, windowless) raises the prompt, so this proves what
             // every proxy approval relies on. Decrypts nothing.
@@ -98,6 +102,25 @@ enum SecretCLI {
             print("ok: the agent showed Touch ID")
         #endif
         default: try secret(Array(raw.dropFirst()))
+        }
+    }
+
+    // MARK: queue
+
+    static func queueCommand(_ args: [String]) throws -> String {
+        let usage = CLIError("usage: keyling queue [approve|reject <number>…]", kind: .usage)
+        guard let verb = args.first else { return QueueText.list(QueueFile.load().entries) }
+        let ids = try args.dropFirst().map { word in
+            guard let id = Int(word.drop { $0 == "#" }) else { throw usage }
+            return id
+        }
+        guard !ids.isEmpty else { throw usage }
+        switch verb {
+        case "approve": return QueueText.list(try Agent.approveQueued(ids))
+        case "reject":
+            try Agent.rejectQueued(ids)
+            return "ok: rejected \(ids.map { "#\($0)" }.joined(separator: ", "))\n"
+        default: throw usage
         }
     }
 

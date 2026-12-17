@@ -95,8 +95,12 @@ enum AgentRules {
                      + "their own terminal does not unlock it for you. \"the user is away\": nobody answered "
                      + "Touch ID and Keyling has told the user; do not poll, continue other work or stop. \"waiting for Touch ID\": "
                      + "wait, and start no parallel gh calls. Merging a PR and dispatching a workflow ask the user for Touch ID. Never run "
-                     + "`keyling repin`, `secret` or `policy` yourself; tell the user the command.",
-                 recognise: "\"blocked by Keyling: Needs the user | Refused by policy | Try again in N s: …\"; exit 69, 77 or 75."),
+                     + "`keyling repin`, `secret` or `policy` yourself; tell the user the command. "
+                     + "\"\(ProxyQueued.prefix) for the user's approval as #N\": while the user is away, opening a PR, merging, reviewing, "
+                     + "commenting and dispatching a workflow wait in a queue the user approves later. It has not happened yet: keep working "
+                     + "on what doesn't depend on it, don't retry, poll or do it another way, and tell the user it is queued as #N.",
+                 recognise: "\"blocked by Keyling: Needs the user | Refused by policy | Try again in N s: …\"; exit 69, 77 or 75. "
+                     + "\"\(ProxyQueued.prefix) …\" after \"gh:\", \"GraphQL:\" or \"HTTP 423:\" (gh exits 1): queued, not refused."),
             Rule(id: "releases",
                  title: "Releases and store uploads",
                  blocked: "Agents may not create, edit or upload GitHub releases, and never archive, upload or submit an app build.",

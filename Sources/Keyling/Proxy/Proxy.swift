@@ -30,6 +30,10 @@ enum Proxy {
             log.status = outcome.status
             log.rule = outcome.rule
             try? UnixSocket.writeAll(fd, HTTPHead.response(status: outcome.status, message: outcome.clientMessage))
+        } catch let queued as ProxyQueued {
+            log.status = queued.status
+            log.rule = "queued"
+            try? UnixSocket.writeAll(fd, queued.response)
         } catch {
             // A failure after the response head went out is the end of that response, not a
             // second one: the client already has its status line.
@@ -119,38 +123,40 @@ enum Proxy {
         let key = GrantStore.Key(id: session.id, digest: session.digest, grantee: session.grantee)
         let writes = profile.writeTarget(request)
         let namedRepos: Set<String>? = if case .allow = decision, case .repos(let repos) = writes { repos } else { nil }
-        let secret = injects ? try unlockedSecret(key, session: session, head: head, repos: namedRepos) : nil
+        let secret: String?
+        do { secret = injects ? try unlockedSecret(key, session: session, head: head, repos: namedRepos) : nil } catch let refusal as ProxyRefusal where refusal.rule == "locked:away" {
+            throw queueInstead(refusal, request, profile: profile, session: session, authorization: nil)
+        }
+        let authorization = secret.flatMap(profile.authorization)
         if case .stepUp(let rule, let detail) = decision {
             // Records with a fixed upstream (PostHog) name it, from the sealed policy: the
             // same path means something else on prod than on dev.
             var target = detail
-            if rule.hasPrefix("graphql:"), let node = detail, let secret, let authorization = profile.authorization(secret) {
+            if rule.hasPrefix("graphql:"), let node = detail, let authorization {
                 target = GitHubLookup.pullRequest(node: node, authorization: authorization) ?? node
             }
             var what = PromptText.githubAction(rule: rule, method: head.method, path: head.path, target: target)
             if let host = profile.upstream(session.policy) {
                 what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
             }
-            try confirm(what, rule: rule, session: session, head: head)
+            try confirmOrQueue(what, rule: rule, session: session, head: head, request: request, profile: profile, authorization: authorization)
             if case .repos(let repos) = writes { AgentServer.grants.noteWritten(key, repos, approved: false) }
         }
-        if case .allow(let rule) = decision, rule != "follow-up-of-merge", let secret {
-            try confirmFirstWrite(writes, key: key, session: session, head: head, authorization: profile.authorization(secret))
+        if case .allow(let rule) = decision, rule != "follow-up-of-merge", secret != nil {
+            try confirmFirstWrite(writes, key: key, session: session, head: head, request: request, profile: profile, authorization: authorization)
         }
 
         let target: String
-        let authorization: String?
         if let secret {
             do { target = try profile.upstreamTarget(head, secret) } catch {
                 throw ProxyRefusal(403, "no-such-value", "blocked by Keyling: \(error)")
             }
-            authorization = profile.authorization(secret)
             // A stored value with a line break would add headers of its own.
             if let authorization, !authorization.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }) {
                 throw ProxyRefusal(502, "bad-secret", "Keyling: the stored value cannot go in a header")
             }
         } else {
-            (target, authorization) = (head.target, nil)
+            target = head.target
         }
         let upstream = try Upstream(host: host)
         try upstream.connect()
@@ -207,7 +213,8 @@ enum Proxy {
     /// The first write to a repo in a grant asks once, naming the repo. A write Keyling can't place
     /// in a repo (a GraphQL shape it can't read, a node GitHub doesn't name) asks every time.
     private static func confirmFirstWrite(_ writes: WriteTarget, key: GrantStore.Key, session: SessionTable.Session,
-                                          head: HTTPRequestHead, authorization: String?) throws {
+                                          head: HTTPRequestHead, request: ProxyRequest, profile: ProxyProfile,
+                                          authorization: String?) throws {
         let repos: Set<String>?
         let unplaced: String
         switch writes {
@@ -224,17 +231,44 @@ enum Proxy {
         let lasts = key.grantee.callerClass == .claudeCode ? " for 12 h in every Claude Code session" : " until the grant ends"
         let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts }
             ?? "write with \(unplaced) to a repo Keyling can't name"
-        if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts, needs: what) { throw refusal }
+        // A parallel write to the same repo waits for this prompt's answer instead of asking again.
+        try confirmOrQueue(what, rule: "first-write", session: session, head: head, request: request, profile: profile,
+                           authorization: authorization, satisfied: { repos.map { AgentServer.grants.hasWritten(key, $0) } ?? false })
+        if let repos { AgentServer.grants.noteWritten(key, repos, approved: true) }
+    }
+
+    /// Touch ID for `what`, unless the user is away: then the request goes into the queue if it can
+    /// wait, or is refused at once. A prompt nobody answered counts as away; one the user denied doesn't.
+    private static func confirmOrQueue(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead,
+                                       request: ProxyRequest, profile: ProxyProfile, authorization: String?,
+                                       satisfied: () -> Bool = { false }) throws {
+        let alerts = AgentServer.alerts
+        if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: alerts, needs: what) {
+            throw queueInstead(refusal, request, profile: profile, session: session, authorization: authorization)
+        }
         let asked = Date()
         do {
-            // A parallel write to the same repo waits for this prompt's answer instead of asking again.
-            try confirm(what, rule: "first-write", session: session, head: head,
-                        satisfied: { repos.map { AgentServer.grants.hasWritten(key, $0) } ?? false })
+            try confirm(what, rule: rule, session: session, head: head, satisfied: satisfied)
         } catch let refusal as ProxyRefusal {
-            if refusal.cause == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
-            throw refusal
+            guard refusal.cause == .needsUser else { throw refusal }
+            alerts.unlockPromptFailed(session.id, asked: asked)
+            guard awayRefusal(session.id, caller: session.caller.callerClass, alerts: alerts) != nil else { throw refusal }
+            throw queueInstead(refusal, request, profile: profile, session: session, authorization: authorization)
         }
-        if let repos { AgentServer.grants.noteWritten(key, repos, approved: true) }
+    }
+
+    /// A gh action a Claude Code session asked for while the user is away goes into the queue, and
+    /// the agent hears so at once instead of a refusal it would retry. Anything Keyling can't name
+    /// as one such action, and background calls (KEYLING_NO_PROMPT), keep `refusal`.
+    private static func queueInstead(_ refusal: ProxyRefusal, _ request: ProxyRequest, profile: ProxyProfile,
+                                     session: SessionTable.Session, authorization: String?) -> Error {
+        guard profile.name == ProxyProfile.github.name, session.caller.callerClass == .claudeCode, !session.noPrompt,
+              let intent = GitHubIntent.of(request, lookup: authorization.map(GitHubIntent.Lookup.github) ?? .none),
+              let id = AgentServer.queue.add(intent, secretId: session.id, digest: session.digest, caller: session.caller.callerClass,
+                                             askedBy: session.grantee.label(session.caller))
+        else { return refusal }
+        AgentServer.alerts.queued(caller: session.caller, pid: session.pid)
+        return ProxyQueued(id: id, intent: intent, graphQL: GitHubPolicy.segments(request.path) == ["graphql"])
     }
 
     /// One Touch ID for this request alone, naming `what`.
@@ -309,6 +343,29 @@ enum Proxy {
         let x = Array(a.utf8), y = Array(b.utf8)
         guard x.count == y.count else { return false }
         return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+}
+
+/// The answer to a request that went into the queue. gh shows GraphQL errors only from a 200 and
+/// takes any 2xx REST answer as done (`gh workflow run` would print nothing and exit 0), so REST
+/// gets 423 and GraphQL a 200 with an error; gh prints the message either way.
+struct ProxyQueued: Error {
+    let id: Int
+    let intent: GitHubIntent
+    let graphQL: Bool
+
+    static let prefix = "Queued by Keyling"
+
+    var message: String {
+        "\(Self.prefix) for the user's approval as #\(id) (\(intent.summary)). It has not happened yet. Keep working; "
+            + "don't retry, poll or do it another way. The user will approve or reject it later."
+    }
+
+    var status: Int { graphQL ? 200 : 423 }
+
+    var response: Data {
+        graphQL ? HTTPHead.response(status: 200, object: ["data": NSNull(), "errors": [["type": "KEYLING_QUEUED", "message": message]]])
+            : HTTPHead.response(status: 423, message: message)
     }
 }
 

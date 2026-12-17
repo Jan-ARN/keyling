@@ -166,7 +166,7 @@ enum ShellSandbox {
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName, SandboxCLI.allowedFileName,
-                                        WatchDecoys.fileName]
+                                        WatchDecoys.fileName, QueueFile.fileName]
 
     /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
     /// `.mcp.json` to Claude Code.

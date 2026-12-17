@@ -58,6 +58,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var grants: [GrantInfo] = []
     private var repos: [RepoApproval] = []
+    private var queue: [QueueEntry] = []
     private var timer: Timer?
     private var watchSink: AnyCancellable?
 
@@ -77,9 +78,10 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     private func poll() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let latest = Agent.approvals()
+            let queue = QueueFile.load().entries
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                (grants, repos) = (latest.grants, latest.repos)
+                (grants, repos, self.queue) = (latest.grants, latest.repos, queue)
                 show()
             }
         }
@@ -87,7 +89,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     private func show() {
         let alarm = WatchCenter.shared.needsAttention
-        let summary = MenuBarLock.summary(grants)
+        let summary = MenuBarLock.summary(grants, waiting: queue.filter(\.isWaiting).count)
         let image = MenuBarLock.icon(awake: !grants.isEmpty, alert: alarm)
         image.accessibilityDescription = summary.spoken + (alarm ? ", Watch has warnings" : "")
         guard let button = item.button else { return }
@@ -101,12 +103,15 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     }
 
     /// What the menu bar says next to the icon: nothing while locked, the soonest end for one
-    /// grant ("14m"), and the count in front for several ("3 · 9m").
-    static func summary(_ grants: [GrantInfo], now: Date = Date()) -> (title: String, spoken: String) {
-        guard let soonest = grants.map(\.until).min() else { return ("", "Keyling: locked") }
+    /// grant ("14m"), and the count in front for several ("3 · 9m"). Queued GitHub actions come
+    /// first ("2 queued · 14m"): they wait for the user.
+    static func summary(_ grants: [GrantInfo], waiting: Int = 0, now: Date = Date()) -> (title: String, spoken: String) {
+        let queued = waiting > 0 ? "\(waiting) queued" : nil
+        let spokenQueue = waiting > 0 ? ", \(Plural.count(waiting, "GitHub action")) waiting for you" : ""
+        guard let soonest = grants.map(\.until).min() else { return (queued ?? "", "Keyling: locked" + spokenQueue) }
         let count = grants.count > 1 ? "\(grants.count)" : nil
-        let title = [count, short(soonest.timeIntervalSince(now))].compactMap { $0 }.joined(separator: " · ")
-        let spoken = "Keyling: \(grants.count) unlocked, next locks in \(long(soonest.timeIntervalSince(now))) at most"
+        let title = [queued, count, short(soonest.timeIntervalSince(now))].compactMap { $0 }.joined(separator: " · ")
+        let spoken = "Keyling: \(grants.count) unlocked, next locks in \(long(soonest.timeIntervalSince(now))) at most" + spokenQueue
         return (title, spoken)
     }
 
@@ -150,6 +155,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        addQueue(to: menu)
         if grants.isEmpty {
             let locked = disabled("All Locked")
             locked.subtitle = "Each caller's first use asks for Touch ID"
@@ -197,6 +203,75 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         UpdateCenter.shared.addMenuItems(to: menu)
         menu.addItem(.separator())
         menu.addItem(action("Quit Keyling", #selector(quit)))
+    }
+
+    /// Each waiting action with Approve and Reject in its submenu, Approve All below the list, and
+    /// the last hour's results.
+    private func addQueue(to menu: NSMenu) {
+        let waiting = queue.filter(\.isWaiting)
+        let recent = queue.filter { ($0.outcome?.at.timeIntervalSinceNow ?? -.infinity) > -3600 }.suffix(5)
+        guard !waiting.isEmpty || !recent.isEmpty else { return }
+        if !waiting.isEmpty {
+            menu.addItem(.sectionHeader(title: "Waiting for Your Approval"))
+            for entry in waiting.reversed() {
+                let item = NSMenuItem(title: "#\(entry.id) " + MenuBarLock.capitalized(entry.intent.summary), action: nil, keyEquivalent: "")
+                item.subtitle = [entry.intent.text.map { "\u{201C}\($0)\u{201D}" }, "asked by " + QueueText.asked(entry)]
+                    .compactMap { $0 }.joined(separator: "\n")
+                item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+                let choices = NSMenu()
+                let approve = action("Approve…", #selector(approveQueued(_:)))
+                approve.representedObject = [entry.id]
+                let reject = action("Reject", #selector(rejectQueued(_:)))
+                reject.representedObject = [entry.id]
+                choices.addItem(approve)
+                choices.addItem(reject)
+                item.submenu = choices
+                menu.addItem(item)
+            }
+            if waiting.count > 1 {
+                let all = action("Approve All \(waiting.count)…", #selector(approveQueued(_:)))
+                all.representedObject = waiting.map(\.id)
+                all.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+                all.subtitle = "One Touch ID for the actions listed above"
+                menu.addItem(all)
+            }
+        }
+        if !recent.isEmpty {
+            menu.addItem(.sectionHeader(title: "GitHub Queue, Last Hour"))
+            for entry in recent.reversed() {
+                let item = disabled("#\(entry.id) " + MenuBarLock.capitalized(entry.intent.summary))
+                item.subtitle = QueueText.state(entry)
+                menu.addItem(item)
+            }
+        }
+        menu.addItem(.separator())
+    }
+
+    static func capitalized(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
+
+    @objc private func approveQueued(_ sender: NSMenuItem) { changeQueue(sender, approve: true) }
+
+    @objc private func rejectQueued(_ sender: NSMenuItem) { changeQueue(sender, approve: false) }
+
+    /// The agent asks for Touch ID; the results show in the menu and in the Keyling window.
+    private func changeQueue(_ sender: NSMenuItem, approve: Bool) {
+        guard let ids = sender.representedObject as? [Int] else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failure: Error?
+            do {
+                if approve { _ = try Agent.approveQueued(ids) } else { try Agent.rejectQueued(ids) }
+            } catch {
+                failure = error
+            }
+            DispatchQueue.main.async {
+                self?.poll()
+                guard let failure, ExitKind.of(failure) != .needsUser else { return }
+                let alert = NSAlert()
+                alert.messageText = "The GitHub queue did not run"
+                alert.informativeText = ExitKind.message(for: failure)
+                alert.runModal()
+            }
+        }
     }
 
     private func disabled(_ title: String) -> NSMenuItem {

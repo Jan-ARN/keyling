@@ -13,6 +13,7 @@ struct HomeView: View {
     let onNewLogin: () -> Void
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
+    @State private var queue: [QueueEntry] = []
 
     private var open: [SecretOps.Info] { SecretOrder.openSoonestFirst(secrets) }
 
@@ -29,7 +30,10 @@ struct HomeView: View {
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: Self.gap) {
+                    // Waiting actions come first; once none waits, their results move below the picture.
+                    if queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
                     hero(height: Self.heroHeight(geo.size.height), width: min(geo.size.width, 1180) - 40)
+                    if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
                     HStack(alignment: .top, spacing: Self.gap) {
                         HomeSecretsCard(secrets: secrets, onLock: onLock, onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
                         HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
@@ -47,6 +51,13 @@ struct HomeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollEdgeEffectStyle(.soft, for: .bottom)
+        }
+        .task {
+            while !Task.isCancelled {
+                let latest = QueueFile.load().entries
+                if latest != queue { queue = latest }
+                try? await Task.sleep(for: .seconds(3))
+            }
         }
     }
 

@@ -82,6 +82,33 @@ process. It ends when that caller exits, after 8 h, on sleep, logout or `keyling
   and no token. Every other host is refused.
 - `keyling policy allow '<METHOD /path/*>'` adds one write rule, with Touch ID.
 
+### The queue
+
+When a Claude Code session's write would wait for Touch ID and you are away (the prompt went
+unanswered while nobody touched the Mac, or an earlier one did), Keyling may queue it instead of
+refusing it. What it keeps and how it runs:
+
+- **Intents, not requests.** Only an open PR, merge, review, issue or PR comment and workflow
+  dispatch are queued, each as its fields (repo, number, head and base, title, method, ref,
+  inputs). Unknown fields, literal or fragment GraphQL inputs and nodes GitHub can't place are not
+  queued. Approving builds a fresh REST request from those fields; the bytes the agent sent are
+  never replayed.
+- **What you see is what runs.** The file (`github-queue.json`, 0600) is written only by the agent
+  and protected by the sandbox; entries never change and numbers are never reused. Approve names
+  entries by number. Identical waiting actions share one number, and at most 30 wait.
+- **One Touch ID per batch, inside the agent.** It opens the gh record with a prompt that names
+  every action and who sent the approval; it opens no grant. A denied prompt leaves the queue as it
+  was. A Claude Code session can neither approve nor reject entries, not even through `keyling queue`.
+- **Checked again before it runs.** A changed record (new token or policy) skips the entry; the
+  request goes through the policy as it is now, with the caller class that asked; a pull request
+  that is no longer open or has a different head is skipped, and a merge carries the head commit it
+  was queued on, so GitHub refuses it if the head moved in between.
+- **Not queued:** releases (refused for agents), background calls (`KEYLING_NO_PROMPT`), callers
+  other than Claude Code, a prompt you denied, and every read. With a session's grant locked, only
+  REST calls that name everything themselves can be queued.
+- Every outcome (done, failed, skipped, rejected) gets a `proxy.log` line (rule `queue-<outcome>`)
+  and stays in the list for a day.
+
 Other profiles (PostHog and Discord webhooks, and any an [add-on](../add-ons.md) brings) follow
 the same pattern with their own short allowlists, in `*Policy.swift`.
 

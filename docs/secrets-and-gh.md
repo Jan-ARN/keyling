@@ -26,6 +26,25 @@ PostHog keys and Discord webhooks use the same proxy. Some secrets ask once per 
 8 h, or not at all; they are still sealed and never shown to the program. Approvals, prompts and
 their limits: [SECURITY.md](../SECURITY.md#approvals-and-prompts).
 
+## While you are away
+
+When an agent's gh call needs your Touch ID (its first write to a repo, a merge, an approval, a
+workflow dispatch) and nobody answers, the actions that can wait go into a queue instead of
+failing: opening a pull request, merging, reviewing, commenting and dispatching a workflow. The
+agent is told `Queued by Keyling for the user's approval as #3 (merge pull request a/b#12)` and
+keeps working. Releases never queue: agents can't touch them at all.
+
+The menu bar shows how many wait ("2 queued"). The menu and the Home page of the Keyling window
+list each in plain words: what, which repo and pull request, the Claude Code session that asked,
+and when. Approve or reject each, or approve all of them; one Touch ID runs the batch, and the
+prompt names every action again. Before each runs, Keyling checks the policy and the gh secret
+again and skips a pull request that was closed or got new commits since. Results stay in the list
+for a day; waiting entries expire after 24 hours. `keyling queue` does the same from a terminal.
+
+Only actions Keyling can name completely are queued. Anything else (a label, a GraphQL call it
+can't place, a background call with `KEYLING_NO_PROMPT`) is refused as before, and so is every
+read: while gh is locked for a session, most gh commands stop at their first read.
+
 ## What happens behind it
 
 `keyling exec` starts the program with a stand-in. The program talks to Keyling's local proxy,
@@ -55,6 +74,7 @@ keyling secret list | remove <id>
 keyling exec <id> -- <args...>                          # run the pinned program
 keyling unlock <id>  |  keyling lock [<id>]
 keyling repin <id>                                      # trust a program after an update
+keyling queue [approve|reject <number>…]                # what agents left for you while away
 ```
 
 Every change to a secret needs Touch ID.

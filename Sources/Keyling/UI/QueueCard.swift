@@ -1,0 +1,132 @@
+import SwiftUI
+
+/// GitHub actions agents left for the user while they were away, newest first: what, where, who
+/// asked and when, with Approve and Reject each. Approve all sits on the card that lists them all,
+/// and asks one Touch ID that names every action again. Results stay for the day.
+struct QueueCard: View {
+    let entries: [QueueEntry]
+    @State private var running: Set<Int> = []
+    @State private var problem: String?
+
+    private var waiting: [QueueEntry] { entries.filter(\.isWaiting) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Eyebrow(text: waiting.isEmpty ? "GitHub queue" : "Waiting for you")
+                Spacer(minLength: 8)
+                if waiting.count > 1 {
+                    Button { run(approve: true, waiting.map(\.id)) } label: { Label("Approve all \(waiting.count)", systemImage: "checkmark") }
+                        .buttonStyle(.soft(Theme.accent))
+                        .disabled(!running.isEmpty)
+                        .help("One Touch ID for every action listed here")
+                }
+            }
+            Text(waiting.isEmpty ? "Nothing waits. What ran or was rejected stays here for a day."
+                : "Agents asked for these while you were away. Nothing has happened yet; approving runs them with one Touch ID.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { RowDivider() }
+                    QueueRow(entry: entry, isRunning: running.contains(entry.id), isIdle: running.isEmpty,
+                             onApprove: { run(approve: true, [entry.id]) }, onReject: { run(approve: false, [entry.id]) })
+                }
+            }
+            if let problem {
+                Text(problem)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private func run(approve: Bool, _ ids: [Int]) {
+        running = Set(ids)
+        problem = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            var failure: String?
+            do {
+                if approve { _ = try Agent.approveQueued(ids) } else { try Agent.rejectQueued(ids) }
+            } catch {
+                failure = ExitKind.message(for: error)
+            }
+            DispatchQueue.main.async {
+                running = []
+                problem = failure
+            }
+        }
+    }
+}
+
+private struct QueueRow: View {
+    let entry: QueueEntry
+    let isRunning: Bool
+    let isIdle: Bool
+    let onApprove: () -> Void
+    let onReject: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: QueueRow.symbol(entry.intent))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(entry.isWaiting ? Theme.accent : Theme.faint)
+                .frame(width: 20)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("#\(entry.id)  \(entry.intent.summary)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(entry.isWaiting ? Theme.text : Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let text = entry.intent.text {
+                    Text("\u{201C}\(text)\u{201D}")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(2)
+                }
+                Text("asked by \(QueueText.asked(entry))")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 8)
+            if entry.isWaiting {
+                if isRunning {
+                    ProgressView().controlSize(.small)
+                } else {
+                    HStack(spacing: 6) {
+                        Button("Reject", action: onReject).buttonStyle(.soft)
+                        Button("Approve", action: onApprove).buttonStyle(.soft(Theme.accent))
+                    }
+                    .disabled(!isIdle)
+                    .fixedSize()
+                }
+            } else {
+                Text(QueueText.state(entry))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(entry.outcome?.kind == .done ? Theme.ok : entry.outcome?.kind == .rejected ? Theme.muted : Theme.warning)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 220, alignment: .trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 9)
+    }
+
+    static func symbol(_ intent: GitHubIntent) -> String {
+        switch intent {
+        case .openPullRequest: "arrow.triangle.pull"
+        case .merge: "arrow.triangle.merge"
+        case .review: "checkmark.seal"
+        case .dispatch: "play.circle"
+        case .comment: "text.bubble"
+        }
+    }
+}
