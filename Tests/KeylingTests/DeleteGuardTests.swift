@@ -157,10 +157,13 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertFalse(approved.output.contains("updatedInput"))
         XCTAssertTrue(approved.output.contains("allow"))
 
-        var asked: DeleteGuard.Ask?
-        let script = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), sandboxed: false) { asked = $0 }
+        let script = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), sandboxed: false) { _ in
+            XCTFail("nothing to name, so no popup")
+        }
         XCTAssertEqual(script.code, 0)
-        XCTAssertEqual(asked?.title, "Claude wants to run a command that deletes files")
+        XCTAssertEqual(script.output, "", "Claude Code's own permission check still applies")
+        XCTAssertTrue(script.log?.hasPrefix("allowed-unknown\n") == true, script.log ?? "")
+        XCTAssertTrue(script.notice?.contains("shutil.rmtree") == true, script.notice ?? "")
 
         let refused = decide(input("rm -rf ../other"), sandboxed: false) { _ in throw CLIError("no") }
         XCTAssertEqual(refused.code, 2)
@@ -335,5 +338,88 @@ final class DeleteGuardTests: XCTestCase {
         }
         XCTAssertEqual(decide(input("git stash list | cat")) { _ in XCTFail("asked") }.code, 0)
         XCTAssertEqual(decide(input(#"git commit -qam "fix(x): y" && git merge x 2>&1 | tail -5"#)) { _ in XCTFail("asked") }.code, 0)
+    }
+
+    func testDataHeredocsAreNotCode() {
+        for command in ["cat > deploy.sh <<'EOF'\nrm -rf /srv/old\nshutil.rmtree(p)\nEOF",
+                        "cd x && git add -A && git commit -q -F - <<'EOF'\nDon't rm the hooks\nEOF",
+                        "git commit -m \"$(cat <<'EOF'\nIt's fine: rm -rf build\nEOF\n)\" && git push",
+                        "tee -a notes.md <<-EOF\n\trm -rf ~/x\n\tEOF",
+                        "cat >> a.txt <<\\EOF\nrm x\nEOF\ncat > b.txt << \"END\"\nos.remove(y)\nEND",
+                        "cat >> Tests/XTests.swift <<'EOF'\ntry FileManager.default.removeItem(atPath: p)\nEOF\nswift build && swift test",
+                        "cat > notes.md <<'EOF'\nrm -rf x\nEOF\npython3 -I tool.py"] {
+            XCTAssertFalse(DeleteGuard.deletesOutsideQuotes(command), command)
+            XCTAssertFalse(DeleteGuard.matches(DeleteGuard.scriptPatterns, DeleteGuard.withoutDataHeredocs(command)), command)
+        }
+        for command in ["python3 - <<'EOF'\nimport shutil; shutil.rmtree('x')\nEOF",
+                        "bash <<EOF\nrm -rf ~/x\nEOF", "ssh host <<'EOF'\nrm -rf /srv\nEOF",
+                        "timeout 5 zsh <<'EOF'\nrm -rf ~/x\nEOF", "sudo -u x sh <<'EOF'\nrm -rf ~/x\nEOF",
+                        "cat > f <<EOF\n$(rm -rf ~/x)\nEOF", "cat > f <<EOF\n`rm -rf ~/x`\nEOF",
+                        "cat <<'EOF'\nrm -rf ~/x", "cat > x.sh <<'EOF'\nrm -rf ~/x\nEOF\nbash x.sh",
+                        "cat > x.sh <<'EOF'\nrm -rf ~/x\nEOF\nchmod +x x.sh && ./x.sh", "cat <<'EOF' | sh\nrm -rf ~/x\nEOF",
+                        "tee -a run.py <<'EOF'\nimport shutil; shutil.rmtree(p)\nEOF\npython3 run.py",
+                        "echo '<<EOF'\nrm -rf ~/x\nEOF", "x=$((1<<2))\nrm -rf ~/x\n2",
+                        "echo hi # <<EOF\nrm -rf ~/x\nEOF"] {
+            let code = DeleteGuard.withoutDataHeredocs(command)
+            XCTAssertTrue(DeleteGuard.deletesOutsideQuotes(command)
+                          || DeleteGuard.matches(DeleteGuard.scriptPatterns, code), command)
+        }
+    }
+
+    func testOnlyAProgramInCommandPositionRunsQuotedText() {
+        let runs = { (command: String) in DeleteGuard.matches([DeleteGuard.runsQuotedText], command) }
+        for command in ["ls | sh", "bash -c x", "cd x && sh y", "find . -exec sh -c 'rm -rf \"$1\"' _ {} \\;",
+                        "ls | xargs -0 rm", "echo $(bash x)", "env A=1 bash x", "timeout 5 zsh x", "if true; then sh x; fi",
+                        "/bin/sh x", "\"bash\" x", "nice -n 5 bash x", "a\nsource env.sh", "ssh ovh 'rm x'", "python3 -c 'x'"] {
+            XCTAssertTrue(runs(command), command)
+        }
+        for command in ["cat deploy.sh", "ls ~/.ssh/config", "./x.sh", "chmod +x deploy.sh && ./deploy.sh",
+                        "grep -rn bash src", "echo source", "cd ~/.ssh && ls", "git push 2>&1 | tail"] {
+            XCTAssertFalse(runs(command), command)
+        }
+        XCTAssertFalse(DeleteGuard.deletesOutsideQuotes("git commit -m 'rm the old key from ~/.ssh' && ls deploy.sh"))
+    }
+
+    /// A repo at ~/workspace/app with committed `src/a.rs`, `src/b.rs` and `.gitignore` (ignores `.env`).
+    private func committedRepo() throws {
+        let app = home + "/workspace/app"
+        try FileManager.default.removeItem(atPath: app + "/.git")
+        try FileManager.default.createDirectory(atPath: app + "/src", withIntermediateDirectories: true)
+        for (name, text) in [("src/a.rs", "a"), ("src/b.rs", "b"), (".gitignore", ".env\n")] {
+            try text.write(toFile: app + "/" + name, atomically: false, encoding: .utf8)
+        }
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+    }
+
+    private func asks(_ command: String, sandboxed: Bool = false) -> Bool {
+        var asked = false
+        _ = decide(input(command), sandboxed: sandboxed) { _ in asked = true; throw CLIError("no") }
+        return asked
+    }
+
+    func testDeletesGitOrTheSessionCanUndoDontAsk() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: app + "/.claude/worktrees/w", withIntermediateDirectories: true)
+        try "work".write(toFile: app + "/.claude/worktrees/w/x", atomically: false, encoding: .utf8)
+        for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -rf .claude/worktrees/w"] {
+            XCTAssertFalse(asks(command), command)
+        }
+        XCTAssertTrue(asks("rm src/a.rs", sandboxed: true), "sandboxed, the delete needs a pass, and a pass needs the user")
+    }
+
+    func testDeletesThatLoseWorkStillAsk() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "changed".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
+        try "secret".write(toFile: app + "/.env", atomically: false, encoding: .utf8)
+        try "old".write(toFile: app + "/old.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/old.txt")
+        for command in ["rm src/b.rs", "rm -rf src", "rm .env", "rm old.txt", "rm -rf .git", "rm -rf " + app, "rm -f missing.txt"] {
+            XCTAssertTrue(asks(command), command)
+        }
     }
 }

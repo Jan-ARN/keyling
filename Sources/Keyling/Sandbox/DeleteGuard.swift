@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LocalAuthentication
+import UserNotifications
 
 /// Claude Code's PreToolUse hook. The kernel-level block lives in `ShellSandbox` (keyling-shell):
 /// there, deleting in the home folder fails whatever runs it. This hook is the way through it.
@@ -14,7 +15,8 @@ import LocalAuthentication
 /// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
 ///
 /// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
-/// delete just runs, git is not limited, and a delete the preview can't list still asks.
+/// delete just runs and git is not limited. A delete git can restore, or of a file Claude just made,
+/// goes without asking (`RestorableDeletes`), and one the preview can't list runs with a notification.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -53,12 +55,189 @@ enum DeleteGuard {
         matches(deletePatterns, command) || matches(scriptPatterns, command)
     }
 
-    /// Commands that run quoted text as code; their quotes can't be skipped.
-    private static let runsQuotedText = regex(#"\b(eval|sh|bash|zsh|ssh|xargs|osascript|source)\b|\s-c\s"#)
+    static let interpreters = #"eval|source|\.|sh|bash|zsh|dash|ksh|fish|csh|tcsh|pwsh|ssh|su|sudo|xargs|parallel|osascript|"#
+        + #"python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|ruby|irb|perl|php|lua|luajit|swift|Rscript|tclsh|"#
+        + #"expect|awk|gawk|crontab|at"#
 
-    /// A delete word outside quoted literals, e.g. not one in `gh pr create --body "… rm …"`.
+    /// Commands that run quoted text or stdin as code; their quotes and heredocs can't be skipped.
+    /// Only a program in command position counts, so `deploy.sh` and `~/.ssh` don't.
+    static let runsQuotedText = regex(
+        #"(?:^|[;&|(`{\n]|\$\(|(?<![\w-])(?:then|do|else|elif|if|while|until|-exec|-execdir|-ok|-okdir)\s)\s*"#
+            + #"(?:(?:env|command|exec|builtin|nohup|time|nice|caffeinate|!)(?:\s+-\S+(?:\s+\d+)?)*\s+"#
+            + #"|g?timeout\s+(?:-\S+\s+)*\S+\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"#
+            + #"["']?(?:\S*/)?(?:"# + interpreters + #")(?=["']?(?:\s|$|;|\)|&|\|))|\s-c\s"#)
+
+    /// The command with the bodies of heredocs that are data blanked (`cat > f <<'EOF'`,
+    /// `git commit -F - <<'EOF'`). A heredoc is code when its pipeline runs an interpreter, or when
+    /// the file it writes is named again later (`cat > x.sh <<'EOF' … EOF` then `./x.sh`).
+    /// `$(…)` and backticks in a body with an unquoted delimiter still run, so they stay.
+    /// Unchanged when a heredoc can't be read with certainty.
+    static func withoutDataHeredocs(_ command: String) -> String {
+        guard command.contains("<<") else { return command }
+        return blankingHeredocBodies(command) ?? command
+    }
+
+    private static let writtenFile = regex(#"(?:(?<![0-9&])>>?|\btee(?:\s+-\S+)*)\s*["']?([^\s"';&|<>()]+)"#)
+
+    /// The pipeline around a heredoc operator: from the start of its command to the end of its line,
+    /// `|` included, up to `;`, `&&` or `||`.
+    private static func isCode(pipelineAround op: Int, in c: [Character], after rest: String) -> Bool {
+        var start = op
+        while start > 0, !";&|(`\n".contains(c[start - 1]) { start -= 1 }
+        var end = op
+        while end < c.count, c[end] != "\n", c[end] != ";", !(c[end] == "&" && end + 1 < c.count && c[end + 1] == "&"),
+              !(c[end] == "|" && end + 1 < c.count && c[end + 1] == "|") { end += 1 }
+        let pipeline = String(c[start..<end])
+        if matches([runsQuotedText], pipeline) { return true }
+        let range = NSRange(pipeline.startIndex..., in: pipeline)
+        return writtenFile.matches(in: pipeline, range: range).contains { m in
+            guard let r = Range(m.range(at: 1), in: pipeline) else { return true }
+            let name = (String(pipeline[r]) as NSString).lastPathComponent
+            return name.isEmpty || name == "-" ? false : rest.contains(name)
+        }
+    }
+
+    private enum Frame { case code(parens: Int, arithmetic: Bool), single, double }
+
+    /// Nil when a heredoc has no end line or its delimiter can't be read.
+    private static func blankingHeredocBodies(_ command: String) -> String? {
+        let c = Array(command)
+        var out = c
+        var stack: [Frame] = [.code(parens: 0, arithmetic: false)]
+        var pending: [(delimiter: String, stripTabs: Bool, expands: Bool, op: Int)] = []
+        var i = 0
+        func at(_ k: Int) -> Character? { k < c.count ? c[k] : nil }
+        while i < c.count {
+            let ch = c[i]
+            switch stack[stack.count - 1] {
+            case .single:
+                if ch == "'" { stack.removeLast() }
+                i += 1
+            case .double:
+                if ch == "\\" { i += 2; continue }
+                if ch == "\"" { stack.removeLast() } else if ch == "$" && at(i + 1) == "(" {
+                    let arithmetic = at(i + 2) == "("
+                    stack.append(.code(parens: 0, arithmetic: arithmetic))
+                    i += arithmetic ? 3 : 2
+                    continue
+                }
+                i += 1
+            case .code(let parens, let arithmetic):
+                if ch == "\\" { i += 2; continue }
+                if ch == "'" { stack.append(.single); i += 1; continue }
+                if ch == "\"" { stack.append(.double); i += 1; continue }
+                if ch == "#" && !arithmetic && (i == 0 || " \t\n;&|(".contains(c[i - 1])) {
+                    while i < c.count && c[i] != "\n" { i += 1 }
+                    continue
+                }
+                if ch == "(" {
+                    let arith = at(i + 1) == "(" && !arithmetic
+                    if ch == "(" && (i > 0 && c[i - 1] == "$" || arith) {
+                        stack.append(.code(parens: 0, arithmetic: arith))
+                        i += arith ? 2 : 1
+                        continue
+                    }
+                    stack[stack.count - 1] = .code(parens: parens + 1, arithmetic: arithmetic)
+                    i += 1
+                    continue
+                }
+                if ch == ")" {
+                    if parens > 0 {
+                        stack[stack.count - 1] = .code(parens: parens - 1, arithmetic: arithmetic)
+                    } else if stack.count > 1 {
+                        stack.removeLast()
+                        if arithmetic && at(i + 1) == ")" { i += 1 }
+                    }
+                    i += 1
+                    continue
+                }
+                if ch == "<" && at(i + 1) == "<" && at(i + 2) != "<" && !arithmetic {
+                    var j = i + 2
+                    let stripTabs = at(j) == "-"
+                    if stripTabs { j += 1 }
+                    while let s = at(j), s == " " || s == "\t" { j += 1 }
+                    var delimiter = ""
+                    var expands = true
+                    var quote: Character?
+                    while let d = at(j) {
+                        if let q = quote {
+                            if d == q { quote = nil } else { delimiter.append(d) }
+                        } else if d == "'" || d == "\"" {
+                            quote = d; expands = false
+                        } else if d == "\\" {
+                            expands = false
+                            j += 1
+                            if let e = at(j) { delimiter.append(e) }
+                        } else if " \t\n;&|()<>".contains(d) {
+                            break
+                        } else {
+                            delimiter.append(d)
+                        }
+                        j += 1
+                    }
+                    guard quote == nil, !delimiter.isEmpty else { return nil }
+                    pending.append((delimiter, stripTabs, expands, i))
+                    i = j
+                    continue
+                }
+                if ch == "\n" && !pending.isEmpty {
+                    var line = i + 1
+                    var bodies: [(lines: [Range<Int>], expands: Bool, op: Int)] = []
+                    for doc in pending {
+                        var found = false
+                        var lines: [Range<Int>] = []
+                        while line < c.count {
+                            var end = line
+                            while end < c.count && c[end] != "\n" { end += 1 }
+                            var text = String(c[line..<end])
+                            if doc.stripTabs { text = String(text.drop { $0 == "\t" }) }
+                            if text == doc.delimiter {
+                                line = end + 1
+                                found = true
+                                break
+                            }
+                            lines.append(line..<end)
+                            line = end + 1
+                        }
+                        guard found else { return nil }
+                        bodies.append((lines, doc.expands, doc.op))
+                    }
+                    let rest = line < c.count ? String(c[line...]) : ""
+                    for body in bodies where !isCode(pipelineAround: body.op, in: c, after: rest) {
+                        for range in body.lines { blank(&out, range, keepingSubstitutions: body.expands) }
+                    }
+                    pending = []
+                    i = line
+                    continue
+                }
+                i += 1
+            }
+        }
+        return String(out)
+    }
+
+    /// Spaces for the body text; with `keepingSubstitutions`, `$(…)` and backticks stay as written.
+    private static func blank(_ out: inout [Character], _ range: Range<Int>, keepingSubstitutions: Bool) {
+        var depth = 0
+        var tick = false
+        var k = range.lowerBound
+        while k < range.upperBound {
+            let ch = out[k]
+            if keepingSubstitutions {
+                if ch == "`" { tick.toggle(); k += 1; continue }
+                if ch == "$" && k + 1 < range.upperBound && out[k + 1] == "(" { depth += 1; k += 2; continue }
+                if depth > 0 && ch == "(" { depth += 1 } else if depth > 0 && ch == ")" { depth -= 1; k += 1; continue }
+                if depth > 0 || tick { k += 1; continue }
+            }
+            out[k] = " "
+            k += 1
+        }
+    }
+
+    /// A delete word outside quoted literals and data heredocs, e.g. not one in `gh pr create --body "… rm …"`.
     /// `$(…)` and backticks inside double quotes still run, so they stay visible.
     static func deletesOutsideQuotes(_ command: String) -> Bool {
+        let command = withoutDataHeredocs(command)
         if matches([runsQuotedText], command) { return matches(deletePatterns, command) }
         var kept = ""
         var quote: Character?
@@ -103,6 +282,8 @@ enum DeleteGuard {
     struct Preview {
         var targets: [Target] = []
         var notes: [String] = []
+        /// False when the preview didn't start or was stopped: then finding nothing says nothing.
+        var finished = true
     }
 
     /// `rm` and the other deleters record each operand (after `--`, or not starting with a dash).
@@ -235,7 +416,8 @@ enum DeleteGuard {
 
     static func preview(command: String, cwd: String, shell: String, environment: [String: String]) -> Preview {
         var out = Preview()
-        if matches(scriptPatterns, command) {
+        let scripted = matches(scriptPatterns, withoutDataHeredocs(command))
+        if scripted {
             out.notes.append("A script in this command deletes files itself; the preview can't list what.")
         }
         let fm = FileManager.default
@@ -251,6 +433,7 @@ enum DeleteGuard {
             }
         } catch {
             out.notes.append("The preview could not start (\(error)).")
+            out.finished = false
             return out
         }
         defer { try? fm.removeItem(at: dir) }
@@ -278,6 +461,7 @@ enum DeleteGuard {
             try process.run()
         } catch {
             out.notes.append("The preview could not run (\(error)).")
+            out.finished = false
             return out
         }
         let deadline = Date().addingTimeInterval(previewTimeout)
@@ -285,9 +469,10 @@ enum DeleteGuard {
         if process.isRunning {
             process.terminate()
             out.notes.append("The preview stopped after \(Int(previewTimeout)) s; the list may be incomplete.")
+            out.finished = false
         }
         out.targets = parseLog((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data())
-        if out.targets.isEmpty && !matches(scriptPatterns, command) {
+        if out.targets.isEmpty && !scripted {
             out.notes.append("The preview found nothing to delete. The real run can still differ, e.g. if an earlier step that writes files fails in the preview.")
         }
         return out
@@ -522,6 +707,11 @@ enum DeleteGuard {
                    closing: closing)
     }
 
+    static func unlistedNotice(_ command: String, cwd: String, home: String) -> String {
+        let shown = command.count > 120 ? String(command.prefix(120)) + "…" : command
+        return "In \(display(cwd, home: home)): \(shown)"
+    }
+
     static func protectedAsk(_ path: String, home: String) -> Ask {
         let url = URL(fileURLWithPath: path)
         let place = display(url.deletingLastPathComponent().path, home: home)
@@ -571,6 +761,8 @@ enum DeleteGuard {
         /// Why it was blocked, for Claude.
         var message = ""
         var log: String?
+        /// A macOS notification for the user.
+        var notice: String?
     }
 
     static let fileTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
@@ -636,16 +828,28 @@ enum DeleteGuard {
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
         let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
-        let guarded = preview.targets.map { canonical($0.path) }
+        var guarded = preview.targets.map { canonical($0.path) }
             .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home) }
+        // Sandboxed, these still need a pass, and a pass needs the user.
+        if !sandboxed && !guarded.isEmpty {
+            let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(),
+                                                    deadline: Date().addingTimeInterval(factsBudget))
+            guarded.removeAll { restorable.contains($0) }
+        }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
-        // No sandbox behind this popup: when the preview finds nothing to list, ask anyway.
         let script = !sandboxed && guarded.isEmpty
-            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command)) || matches(scriptPatterns, input.command))
+            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command))
+                || matches(scriptPatterns, withoutDataHeredocs(input.command)))
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
+        }
+        // Nothing to name, so a popup could only show the command; it runs, and the user hears of it.
+        // A preview that didn't finish may have missed targets, so that still asks.
+        if script && preview.finished {
+            return Decision(code: 0, log: "allowed-unknown\n" + summary,
+                            notice: unlistedNotice(input.command, cwd: cwd, home: home))
         }
 
         let question: Ask
@@ -788,11 +992,36 @@ enum DeleteGuard {
         AppendLog.write(line, to: Support.path("delete-guard.log"))
     }
 
+    static let noticeInterval: TimeInterval = 60
+
+    /// At most one a minute, the rest only in the log: an agent can run dozens of these in a row.
+    static func post(_ notice: String) {
+        try? Support.ensureFolder()
+        let stamp = Support.path("delete-guard-notice")
+        let last = (try? FileManager.default.attributesOfItem(atPath: stamp)[.modificationDate]) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) >= noticeInterval else { return }
+        FileManager.default.createFile(atPath: stamp, contents: nil)
+        let title = "Claude ran a delete Keyling couldn't check"
+        let body = AlertText.cleanAgentText(notice) + "\nAll of them are in delete-guard.log."
+        guard SystemWatchNotifier.bundled else { return AgentNotify.log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = "delete-guard-unlisted"
+        // The hook exits right after; without the wait the request can be lost.
+        let done = DispatchSemaphore(value: 0)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { _ in
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
     static func main() -> Int32 {
         let data = FileHandle.standardInput.readDataToEndOfFile()
         let result = decide(data, environment: ProcessInfo.processInfo.environment, home: Home.url.path,
                             support: Support.folder.path, confirm: confirmWithJan)
         if let log = result.log { audit(log) }
+        if let notice = result.notice { post(notice) }
         if !result.output.isEmpty { print(result.output) }
         if !result.message.isEmpty { FileHandle.standardError.write(Data((result.message + "\n").utf8)) }
         return result.code
