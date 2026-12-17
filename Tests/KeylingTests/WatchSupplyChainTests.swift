@@ -272,5 +272,11 @@ final class WatchRepoHistoryTests: XCTestCase {
         let path = "/code/app/.mcp.json"
         let change = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["mcp docs: https://docs.example/mcp"], isText: true)
         XCTAssertNil(WatchDevHooks.edit(of: change, committed: Data(mcp.utf8)))
+        let pin = "pinned ./server.js sha256:ab"
+        var withPin = change
+        withPin.shows.append(pin)
+        XCTAssertNil(WatchDevHooks.edit(of: withPin, committed: Data(mcp.utf8)), "a clone's first pins of a known server")
+        let swapped = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: [pin], isText: true)
+        XCTAssertEqual(WatchDevHooks.edit(of: swapped, committed: Data(mcp.utf8))?.shows, [pin], "a worktree's script differs from its repo's")
     }
 }

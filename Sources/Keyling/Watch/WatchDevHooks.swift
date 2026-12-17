@@ -235,7 +235,10 @@ enum WatchDevHooks {
         var edit = c
         edit.kind = .changed
         edit.shows = c.shows.filter { !known.contains($0) }
-        return edit.shows.isEmpty ? nil : edit
+        // A clone's pins are all first seen, so pins left over from known commands are no swap. A
+        // worktree's pins alone are already what differs from its repo's, and stay.
+        let onlyFirstPinsLeft = onlyPinsChanged(edit) && !onlyPinsChanged(c)
+        return edit.shows.isEmpty || onlyFirstPinsLeft ? nil : edit
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]
