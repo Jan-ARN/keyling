@@ -29,7 +29,7 @@ struct QueueEntry: Codable, Equatable, Identifiable {
 }
 
 /// The queue file, `<support>/github-queue.json` (0600). Only the agent writes it; the app reads it.
-/// The sandbox keeps agents from writing it, so an entry can't change between the user seeing it
+/// With the sandbox on, agents can't write it, so an entry can't change between the user seeing it
 /// and approving it. Ids are never reused.
 struct QueueFile: Codable, Equatable {
     var nextId = 1
@@ -62,7 +62,7 @@ struct QueueFile: Codable, Equatable {
 /// The agent's side of the queue: adds what an agent asked for while the user was away, and runs
 /// what the user approved.
 final class GitHubQueue {
-    /// More waiting entries than this are refused as today: a looping agent can't bury the list.
+    /// Beyond this many waiting entries an action is refused, as without the queue: a looping agent can't bury the list.
     static let maxWaiting = 30
 
     private let lock = NSLock()

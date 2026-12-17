@@ -119,7 +119,7 @@ enum Proxy {
         case .unknownHost: throw ProxyRefusal(421, "unknown-host", "blocked by Keyling: \(head.host) is not a GitHub host")
         }
 
-        // The grant is checked on every request, before step-up.
+        // Before step-up: its prompt names the pull request, which needs the token to look up.
         let key = GrantStore.Key(id: session.id, digest: session.digest, grantee: session.grantee)
         let writes = profile.writeTarget(request)
         let namedRepos: Set<String>? = if case .allow = decision, case .repos(let repos) = writes { repos } else { nil }
