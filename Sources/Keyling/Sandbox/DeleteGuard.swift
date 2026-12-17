@@ -864,7 +864,10 @@ enum DeleteGuard {
             let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
             let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
             // An edit in place replaces a file with new content, which writing to it could do as well.
+            // Not when another tool in the call deletes the same file: the pass would let that go too.
+            let deleted = Set(preview.targets.filter { $0.tool != "sed -i" }.map { canonical($0.path) })
             let edited = Set(preview.targets.filter { $0.tool == "sed -i" }.map { canonical($0.path) }.filter(isRegularFile))
+                .subtracting(deleted)
             guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || edited.contains($0)
                 || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }
