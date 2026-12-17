@@ -23,35 +23,6 @@ final class ProfileTests: XCTestCase {
     func testOldRecordsAreTierA() {
         let policy = SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900)
         XCTAssertEqual(policy.tierValue, .a)
-        var b = policy
-        b.tier = "B"
-        b.mode = "proxy"
-        XCTAssertEqual(AgentServer.idleSeconds(b), Tier.longWindow)
-        var a = policy
-        a.mode = "proxy"
-        XCTAssertEqual(AgentServer.idleSeconds(a), 900)
-    }
-
-    func testScreenLockClosesTierAOnlyAndSleepClosesAll() {
-        let center = NotificationCenter()
-        for name in WindowStore.screenLockNotifications {
-            let store = WindowStore()
-            store.closeOnLockAndEnd(center: center)
-            store.open(.init(id: "a", digest: "d"), value: "v", idle: 900, tier: .a)
-            store.open(.init(id: "b", digest: "d"), value: "v", idle: 900, tier: .b)
-            store.open(.init(id: "c", digest: "d"), value: "v", idle: 900, tier: .c)
-            center.post(name: name, object: nil)
-            XCTAssertNil(store.use(.init(id: "a", digest: "d")), name.rawValue)
-            XCTAssertEqual(store.use(.init(id: "b", digest: "d")), "v", "B survives \(name.rawValue)")
-            XCTAssertEqual(store.use(.init(id: "c", digest: "d")), "v")
-        }
-        for name in WindowStore.endNotifications {
-            let store = WindowStore()
-            store.closeOnLockAndEnd(center: center)
-            store.open(.init(id: "b", digest: "d"), value: "v", idle: 900, tier: .b)
-            center.post(name: name, object: nil)
-            XCTAssertNil(store.use(.init(id: "b", digest: "d")), name.rawValue)
-        }
     }
 
     func testLoopbackHostRule() throws {
@@ -100,7 +71,8 @@ final class MultiSessionTests: XCTestCase {
         var policy = SecretPolicy(id: id, requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "X", windowSeconds: 900)
         policy.profile = profile
         return SessionTable.Session(pid: pid, id: id, digest: "d", capability: "c-\(id)", noPrompt: false,
-                                    caller: CallerInfo(callerClass: .human, label: "test"), policy: policy,
+                                    caller: CallerInfo(callerClass: .human, label: "test"),
+                                    grantee: Grantee(callerClass: .human, pid: 1, started: 1), policy: policy,
                                     record: SecretRecord(policy: Data(), enclaveKey: Data(), ephemeralPublicKey: Data(), sealed: Data()))
     }
 

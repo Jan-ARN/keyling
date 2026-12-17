@@ -359,3 +359,70 @@ final class PolicyTests: XCTestCase {
         XCTAssertTrue(isDenied(check("GET", "/graphql/")), "GraphQL over GET, with a trailing slash")
     }
 }
+
+/// Which repo an allowed write goes to: the first write to each repo in a grant asks once.
+final class WriteTargetTests: XCTestCase {
+    private func target(_ method: String, _ path: String, _ body: String = "") -> WriteTarget {
+        GitHubPolicy.writeTarget(ProxyRequest(method: method, host: "api.github.com", path: path, body: Array(body.utf8)))
+    }
+
+    private func graphql(_ query: String, _ variables: [String: Any] = [:]) -> WriteTarget {
+        let body = try! JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
+        return target("POST", "/graphql", String(decoding: body, as: UTF8.self))
+    }
+
+    func testReadsWriteNothing() {
+        XCTAssertEqual(target("GET", "/repos/a/b/pulls"), .none)
+        XCTAssertEqual(graphql("query { viewer { login } }"), .none)
+    }
+
+    func testRESTWritesNameTheirRepoInLowerCase() {
+        XCTAssertEqual(target("POST", "/repos/Jan-ARN/Keyling/issues/1/comments"), .repos(["jan-arn/keyling"]))
+        XCTAssertEqual(target("PUT", "/repos/a/b/pulls/3/merge"), .repos(["a/b"]))
+    }
+
+    func testWritesWithoutARepoNameAskEveryTime() {
+        guard case .unknown = target("POST", "/repositories/123/issues") else { return XCTFail("an alias names no repo") }
+        guard case .unknown = target("POST", "/user/repos", #"{"name":"x","private":true}"#) else { return XCTFail("a new repo") }
+    }
+
+    func testGhShapedMutationsNameTheirNode() {
+        let comment = "mutation CommentCreate($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }"
+        XCTAssertEqual(graphql(comment, ["input": ["subjectId": "I_1", "body": "x"]]), .nodes(["I_1"]))
+        let create = "mutation PullRequestCreate($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { url } } }"
+        XCTAssertEqual(graphql(create, ["input": ["repositoryId": "R_1", "headRepositoryId": "R_2"]]), .nodes(["R_1"]),
+                       "the base repo, which the PR is opened in")
+        let two = "mutation($a: AddCommentInput!, $b: AddCommentInput!) { x: addComment(input: $a) { clientMutationId } "
+            + "y: addComment(input: $b) { clientMutationId } }"
+        XCTAssertEqual(graphql(two, ["a": ["subjectId": "I_1"], "b": ["subjectId": "I_2"]]), .nodes(["I_1", "I_2"]))
+    }
+
+    func testEveryAllowedMutationNamesItsTarget() {
+        let allowed = GitHubPolicy.graphqlAllow.union(GitHubPolicy.graphqlStepUp).subtracting(["__typename"])
+        XCTAssertEqual(allowed.subtracting(GitHubPolicy.mutationTarget.keys), [], "an unmapped mutation would ask on every call")
+    }
+
+    func testMutationsKeylingCantPlaceAskEveryTime() {
+        let unplaced = [
+            graphql(#"mutation { addComment(input: {subjectId: "I_1", body: "x"}) { clientMutationId } }"#),
+            graphql("mutation($i: AddCommentInput!) { addComment(input: $i) { clientMutationId } }", ["i": ["body": "x"]]),
+            graphql("mutation($i: AddCommentInput!) { ...F } fragment F on Mutation { addComment(input: $i) { clientMutationId } }",
+                    ["i": ["subjectId": "I_1"]]),
+            graphql("mutation($i: CreateRepositoryInput!) { createRepository(input: $i) { repository { url } } }",
+                    ["i": ["name": "x", "visibility": "PRIVATE"]]),
+            target("POST", "/graphql", "not json"),
+        ]
+        for (n, target) in unplaced.enumerated() {
+            guard case .unknown = target else { return XCTFail("case \(n): \(target)") }
+        }
+    }
+
+    func testOnlyGitHubsAnswerNamesTheRepo() {
+        let answer = { (json: String) in GitHubLookup.repository(fromAnswer: Data(json.utf8)) }
+        XCTAssertEqual(answer(#"{"data":{"node":{"repository":{"nameWithOwner":"Jan-ARN/Keyling"}}}}"#), "jan-arn/keyling")
+        XCTAssertEqual(answer(#"{"data":{"node":{"nameWithOwner":"a/b"}}}"#), "a/b")
+        XCTAssertNil(answer(#"{"data":{"node":null}}"#))
+        XCTAssertNil(answer(#"{"data":{"node":{"nameWithOwner":"a/b/c"}}}"#))
+        XCTAssertNil(answer(#"{"data":{"node":{}}}"#), "a node type that has no repo")
+    }
+}

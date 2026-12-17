@@ -8,6 +8,19 @@ LOG = sys.argv[1]
 PORT_FILE = sys.argv[2]
 
 
+def node_answer(body):
+    """Keyling asking which repo a GraphQL node is in: ids "N:owner/repo" are in that repo, others in none."""
+    try:
+        request = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(request, dict) or "nameWithOwner" not in str(request.get("query")):
+        return None
+    node = str((request.get("variables") or {}).get("id", ""))
+    repo = {"repository": {"nameWithOwner": node[2:]}} if node.startswith("N:") else None
+    return {"data": {"node": repo}}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -18,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
             f.write(json.dumps({"method": self.command, "path": self.path, "headers": dict(self.headers.items()), "body": body}) + "\n")
         if self.path.startswith("/slow") or self.path.startswith("/api/slow"):
             time.sleep(2)
-        payload = json.dumps({"login": "tester"} if self.path == "/user" else {"data": {}}).encode()
+        payload = json.dumps({"login": "tester"} if self.path == "/user" else node_answer(body) or {"data": {}}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Set-Cookie", "session=leak")

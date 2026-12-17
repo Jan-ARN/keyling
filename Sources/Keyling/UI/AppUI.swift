@@ -80,8 +80,6 @@ final class Store: ObservableObject {
     @Published var error: String?
     /// The login keychain is locked: nothing can be read until the user unlocks it.
     @Published var keychainLocked = false
-    /// The secret an Unlock button is waiting on Touch ID for.
-    @Published private(set) var unlocking: String?
     private var loadedOnce = false
     /// Render tests hold fixed data: reload never reads the keychain.
     private var frozen = false
@@ -95,8 +93,6 @@ final class Store: ObservableObject {
         self.secrets = secrets
         frozen = true
     }
-
-    func previewUnlocking(_ id: String?) { unlocking = id }
     #endif
 
     func reload() {
@@ -120,40 +116,6 @@ final class Store: ObservableObject {
     func unlockKeychain() {
         LoginKeychain.unlockAskingUser()
         reload()
-    }
-
-    /// Every Unlock button: `keyling unlock <id>` in this process (pin check, prompt broker, Touch ID),
-    /// off the main thread. `done` gets one plain sentence for a toast.
-    func unlock(_ id: String, done: @escaping (String) -> Void) {
-        guard unlocking == nil else { return }
-        unlocking = id
-        Task.detached {
-            let message: String
-            do {
-                _ = try SecretCLI.unlockWindow(id, asker: "Keyling (Unlock button)")
-                message = "Unlocked \(id)"
-            } catch {
-                message = Self.unlockFailure(id, error)
-            }
-            await MainActor.run {
-                self.unlocking = nil
-                self.reload()
-                done(message)
-            }
-        }
-    }
-
-    nonisolated static func unlockFailure(_ id: String, _ error: Error) -> String {
-        let text = String(describing: error)
-        if text.contains("changed since it was approved") {
-            return "\(id)'s program changed since you trusted it. Run keyling repin \(id) in Terminal."
-        }
-        if text.contains("not asking again") { return "Touch ID was denied a few times. Try again in a minute." }
-        if text.contains("denied") || text.contains("nobody confirmed") || text.contains("not confirmed") {
-            return "Touch ID wasn't confirmed. \(id) stays locked."
-        }
-        if text.contains("another Touch ID prompt") { return "Another Touch ID prompt is open. Finish that one first." }
-        return "Couldn't unlock \(id): \(PromptText.clean(text, cap: 120))"
     }
 
     func perform(_ action: () throws -> Void) -> Bool {
@@ -233,8 +195,7 @@ struct ContentView: View {
                  anyOpen: store.secrets.contains(where: \.unlocked), helpOpen: page == .help,
                  onSelect: go, onPalette: { showingPalette.toggle() }, onHelp: openHelp)
             VStack(spacing: 0) {
-                VaultStrip(secrets: store.secrets, alerts: watch.snapshot.unseenAlerts, unlocking: store.unlocking,
-                           onUnlock: unlock, onLock: lock, onLockAll: lockAll,
+                VaultStrip(secrets: store.secrets, alerts: watch.snapshot.unseenAlerts, onLock: lock, onLockAll: lockAll,
                            onOpenWatch: { go(.watch) }, onPalette: { showingPalette = true })
                 if store.keychainLocked { keychainBanner }
                 HStack(spacing: 0) {
@@ -406,7 +367,7 @@ struct ContentView: View {
         } else {
             switch space {
             case .home:
-                HomeView(logins: store.accounts, secrets: store.secrets, unlocking: store.unlocking, onUnlock: unlock, onLock: lock,
+                HomeView(logins: store.accounts, secrets: store.secrets, onLock: lock,
                          onLockAll: lockAll, onGo: go, onTool: { pick($0.tag) }, onPick: pick,
                          onNewLogin: startCreating, onNewSecret: startCreatingSecret)
                     .id("home")
@@ -504,11 +465,6 @@ struct ContentView: View {
         showToast("Locked")
     }
 
-    /// Touch ID for one secret, as `keyling unlock <id>`.
-    private func unlock(_ id: String) {
-        store.unlock(id) { showToast($0, seconds: 3.5) }
-    }
-
     /// A pill's own Lock, as the secret page's and the menu bar's: only this secret's window closes.
     private func lock(_ id: String) {
         Task.detached {
@@ -524,9 +480,6 @@ struct ContentView: View {
         var items: [CommandPalette.Item] = []
         if store.secrets.contains(where: \.unlocked) {
             items.append(.init(id: "lock-all", symbol: "lock.fill", title: "Lock all", kind: "Action", run: lockAll))
-        }
-        for secret in store.secrets where !secret.unlocked {
-            items.append(.init(id: "unlock:\(secret.id)", symbol: "touchid", title: "Unlock \(secret.id)", kind: "Action") { unlock(secret.id) })
         }
         items.append(.init(id: "new-login", symbol: "person.badge.plus", title: "New login", kind: "Action", run: startCreating))
         items.append(.init(id: "new-secret", symbol: "key", title: "New secret", kind: "Action", run: startCreatingSecret))

@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// Across the top of every screen: each unlocked secret with its time left and its own Lock,
-/// Unlock (Touch ID) for the locked ones, and Lock all. Rose while Watch has an unseen alert.
+/// Across the top of every screen: each unlocked secret with its time left and its own Lock, and
+/// Lock all. Rose while Watch has an unseen alert. Nothing unlocks here: each caller is asked at
+/// its first use.
 struct VaultStrip: View {
     let secrets: [SecretOps.Info]
     let alerts: Int
-    var unlocking: String?
-    var onUnlock: (String) -> Void = { _ in }
     let onLock: (String) -> Void
     let onLockAll: () -> Void
     let onOpenWatch: () -> Void
@@ -14,11 +13,9 @@ struct VaultStrip: View {
 
     static let height: CGFloat = 52
 
-    private var open: [SecretOps.Info] { UnlockMenu.openSoonestFirst(secrets) }
+    private var open: [SecretOps.Info] { SecretOrder.openSoonestFirst(secrets) }
 
     private var tint: Color? { alerts > 0 ? Theme.warning : open.isEmpty ? nil : Theme.accent }
-
-    private var locked: [SecretOps.Info] { UnlockMenu.order(secrets.filter { !$0.unlocked }) }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -31,9 +28,6 @@ struct VaultStrip: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 0)
-            if !locked.isEmpty {
-                UnlockMenu(locked: locked, unlocking: unlocking, onUnlock: onUnlock)
-            }
             if !open.isEmpty {
                 Button(action: onLockAll) {
                     Label("Lock all", systemImage: "lock.fill")
@@ -204,14 +198,9 @@ private struct VaultPill: View {
     }
 }
 
-/// Unlock for the locked secrets: one button for one, a menu for several. Each runs the same Touch ID
-/// path as `keyling unlock <id>`; while it waits the button says so.
-struct UnlockMenu: View {
-    let locked: [SecretOps.Info]
-    let unlocking: String?
-    let onUnlock: (String) -> Void
-
-    /// gh first (the one the user unlocks by hand most), then by name.
+/// The order secrets are listed in.
+enum SecretOrder {
+    /// gh first (the one most used), then by name.
     static func order(_ secrets: [SecretOps.Info]) -> [SecretOps.Info] {
         secrets.sorted { ($0.id == "gh" ? 0 : 1, $0.id) < ($1.id == "gh" ? 0 : 1, $1.id) }
     }
@@ -224,36 +213,5 @@ struct UnlockMenu: View {
     /// Soonest close time first, no close time last, then by name.
     static func closesFirst(_ a: (until: Date?, id: String), _ b: (until: Date?, id: String)) -> Bool {
         (a.until ?? .distantFuture, a.id) < (b.until ?? .distantFuture, b.id)
-    }
-
-    var body: some View {
-        Group {
-            if let unlocking {
-                Label("Touch ID for \(unlocking)…", systemImage: "touchid")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(Theme.tint(Theme.accentFill), in: Capsule())
-                    .phaseAnimator([1.0, 0.55]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
-            } else if locked.count == 1, let only = locked.first {
-                Button { onUnlock(only.id) } label: { Label("Unlock \(only.id)", systemImage: "touchid") }
-                    .buttonStyle(.soft(Theme.accent))
-                    .help("Unlock \(only.id) with Touch ID")
-            } else {
-                Menu {
-                    ForEach(locked) { secret in
-                        Button("Unlock \(secret.id)") { onUnlock(secret.id) }
-                    }
-                } label: {
-                    Label("Unlock", systemImage: "touchid")
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(.soft(Theme.accent))
-                .help("Unlock a secret with Touch ID")
-            }
-        }
-        .fixedSize()
     }
 }

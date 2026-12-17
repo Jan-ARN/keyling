@@ -115,13 +115,12 @@ enum Proxy {
         case .unknownHost: throw ProxyRefusal(421, "unknown-host", "blocked by Keyling: \(head.host) is not a GitHub host")
         }
 
-        // The window is checked on every request, before step-up.
-        let key = WindowStore.Key(id: session.id, digest: session.digest)
-        let secret = injects ? try unlockedSecret(key, session: session, head: head) : nil
+        // The grant is checked on every request, before step-up.
+        let key = GrantStore.Key(id: session.id, digest: session.digest, grantee: session.grantee)
+        let writes = profile.writeTarget(request)
+        let namedRepos: Set<String>? = if case .allow = decision, case .repos(let repos) = writes { repos } else { nil }
+        let secret = injects ? try unlockedSecret(key, session: session, head: head, repos: namedRepos) : nil
         if case .stepUp(let rule, let detail) = decision {
-            guard !session.noPrompt else {
-                throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
-            }
             // Records with a fixed upstream (PostHog) name it, from the sealed policy: the
             // same path means something else on prod than on dev.
             var target = detail
@@ -132,16 +131,11 @@ enum Proxy {
             if let host = profile.upstream(session.policy) {
                 what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
             }
-            let reason = PromptText.touchID(what, by: session.caller.who ?? session.caller.label)
-            let waiting = "step-up:\(UUID().uuidString)"
-            AgentServer.alerts.begin(waiting, kind: .touchID, caller: session.caller, pid: session.pid)
-            do {
-                try AgentServer.broker.run(waiting) { try TouchID.confirm(reason) }
-                AgentServer.alerts.end(waiting, approved: true)
-            } catch {
-                AgentServer.alerts.end(waiting, approved: false)
-                throw ProxyRefusal(403, "\(rule):not-confirmed", "blocked by Keyling: \(rule) needs Touch ID (\(error))", cause: error)
-            }
+            try confirm(what, rule: rule, session: session, head: head)
+            if case .repos(let repos) = writes { AgentServer.grants.noteWritten(key, repos, approved: false) }
+        }
+        if case .allow(let rule) = decision, rule != "follow-up-of-merge", let secret {
+            try confirmFirstWrite(writes, key: key, session: session, head: head, authorization: profile.authorization(secret))
         }
 
         let target: String
@@ -170,57 +164,102 @@ enum Proxy {
         }
     }
 
-    /// The secret if the window is open (extending it), or after the lazy prompt. Background
-    /// sessions get an immediate `403 locked`.
-    private static func unlockedSecret(_ key: WindowStore.Key, session: SessionTable.Session, head: HTTPRequestHead) throws -> String {
-        // Background sessions use an open window but don't keep it open.
-        if let value = AgentServer.windows.use(key, extend: !session.noPrompt) {
-            let caller = session.caller
-            DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
-            return value
-        }
+    /// The secret if the caller's grant is open, or after the prompt that opens it. Background
+    /// sessions get an immediate `403 locked`. `repos`: the write this request makes, named in
+    /// that prompt so it doesn't ask again.
+    private static func unlockedSecret(_ key: GrantStore.Key, session: SessionTable.Session, head: HTTPRequestHead,
+                                       repos: Set<String>?) throws -> String {
+        let caller = session.caller
+        if let value = AgentServer.grants.use(key) { return value }
         if session.policy.tierValue == .c {
             // No prompt by design: the Secure Enclave key of a tier C record has no fingerprint rule.
             let value = try Secrets.open(session.record, reason: "use \(session.id)")
-            AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: .c,
-                                     opener: session.caller.group)
+            AgentServer.openGrant(key, value: value, caller: caller, policy: session.policy)
             return value
         }
-        let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked; only the user can unlock it "
-            + "(`keyling unlock \(session.id)` or the Keyling app)")
-        let userAway = { awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts) }
+        let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked for this caller and this call may not ask; "
+            + "only the user can approve it, at a Touch ID prompt from a call that may ask")
+        let userAway = { awayRefusal(session.id, caller: caller.callerClass, alerts: AgentServer.alerts) }
         if let refusal = userAway() { throw refusal }
         // The agent now waits for the user; Keyling tells them on Discord if that takes too long.
-        AgentServer.alerts.begin("locked:\(session.id):\(session.caller.group)", kind: .locked, secretId: session.id,
-                                 caller: session.caller, pid: session.pid)
-        guard !session.noPrompt, AgentServer.lazyUnlock else { throw locked }
-        let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
-                                        window: session.policy.windowSeconds, by: session.caller.who ?? session.caller.label,
-                                        context: "\(head.method) \(head.path)")
+        AgentServer.alerts.begin(AgentServer.lockedKey(key), kind: .locked, secretId: session.id, caller: caller, pid: session.pid)
+        guard !session.noPrompt else { throw locked }
+        var action = "use \(PromptText.subject(id: session.id, profile: session.policy.profile))"
+        if let repos { action += " and write to " + repos.sorted().joined(separator: ", ") }
+        let (what, window) = session.grantee.approval(action, policy: session.policy, caller: caller)
+        let reason = PromptText.touchID(what, window: window, by: caller.who ?? caller.label, context: "\(head.method) \(head.path)")
         let asked = Date()
         do {
-            try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) || userAway() != nil }) {
+            try AgentServer.broker.run("\(session.id)|\(session.grantee.key)", satisfied: { AgentServer.grants.isOpen(key) || userAway() != nil }) {
                 let value = try Secrets.open(session.record, reason: reason)
-                AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue,
-                                         opener: session.caller.group)
+                AgentServer.openGrant(key, value: value, caller: caller, policy: session.policy, repos: repos ?? [])
             }
         } catch {
             // The broker's own refusals (cooldown, another prompt) say nothing about whether anyone is there.
             if ExitKind.of(error) == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
             throw userAway() ?? ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))", cause: error)
         }
-        guard let value = AgentServer.windows.use(key) else { throw userAway() ?? locked }
-        // Another session's Touch ID may have opened it while this one waited.
-        let caller = session.caller
-        DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
+        // Another request of the same grantee may have opened it while this one waited.
+        guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
         return value
+    }
+
+    /// The first write to a repo in a grant asks once, naming the repo. A write Keyling can't place
+    /// in a repo (a GraphQL shape it can't read, a node GitHub doesn't name) asks every time.
+    private static func confirmFirstWrite(_ writes: WriteTarget, key: GrantStore.Key, session: SessionTable.Session,
+                                          head: HTTPRequestHead, authorization: String?) throws {
+        let repos: Set<String>?
+        let unplaced: String
+        switch writes {
+        case .none: return
+        case .repos(let named):
+            (repos, unplaced) = (named, "")
+        case .nodes(let nodes):
+            let found = authorization.map { auth in nodes.compactMap { GitHubLookup.repository(node: $0, authorization: auth) } } ?? []
+            (repos, unplaced) = (found.count == nodes.count ? Set(found) : nil, "GraphQL")
+        case .unknown(let text):
+            (repos, unplaced) = (nil, text)
+        }
+        if let repos, AgentServer.grants.hasWritten(key, repos) { return }
+        let lasts = key.grantee.callerClass == .claudeCode ? " for 12 h in every Claude Code session" : " until the grant ends"
+        let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts }
+            ?? "write with \(unplaced) to a repo Keyling can't name"
+        if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts, needs: what) { throw refusal }
+        let asked = Date()
+        do {
+            try confirm(what, rule: "first-write", session: session, head: head)
+        } catch let refusal as ProxyRefusal {
+            if refusal.cause == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
+            throw refusal
+        }
+        if let repos { AgentServer.grants.noteWritten(key, repos, approved: true) }
+    }
+
+    /// One Touch ID for this request alone, naming `what`.
+    private static func confirm(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead) throws {
+        guard !session.noPrompt else {
+            throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
+        }
+        let reason = PromptText.touchID(what, by: session.caller.who ?? session.caller.label,
+                                        context: rule == "first-write" ? "\(head.method) \(head.path)" : nil)
+        let waiting = "step-up:\(UUID().uuidString)"
+        AgentServer.alerts.begin(waiting, kind: .touchID, caller: session.caller, pid: session.pid)
+        do {
+            try AgentServer.broker.run(waiting) { try TouchID.confirm(reason) }
+            AgentServer.alerts.end(waiting, approved: true)
+        } catch {
+            AgentServer.alerts.end(waiting, approved: false)
+            throw ProxyRefusal(403, "\(rule):not-confirmed", "blocked by Keyling: \(rule) needs Touch ID (\(error))", cause: error)
+        }
     }
 
     /// An agent asking for `secretId` while the user is away and was told: refused at once, so it
     /// neither raises another unanswered prompt nor keeps polling. The user at a terminal still gets the prompt.
-    static func awayRefusal(_ secretId: String, caller: CallerClass, alerts: AlertCenter) -> ProxyRefusal? {
+    /// `needs`: what else than unlocking it waits for the user (a first write to a repo).
+    static func awayRefusal(_ secretId: String, caller: CallerClass, alerts: AlertCenter, needs: String? = nil) -> ProxyRefusal? {
         guard caller != .human, alerts.away.isQuiet(secretId) else { return nil }
-        return ProxyRefusal(403, "locked:away", "blocked by Keyling: Needs the user: \(secretId) is locked and the user is away "
+        let what = needs.map { "\($0) needs Touch ID" } ?? "\(secretId) is locked"
+        return ProxyRefusal(403, "locked:away", "blocked by Keyling: Needs the user: \(what) and the user is away "
             + "(nobody answered Touch ID). Do not poll or retry: continue other work, or stop and tell the user. Keyling has notified the user.")
     }
 

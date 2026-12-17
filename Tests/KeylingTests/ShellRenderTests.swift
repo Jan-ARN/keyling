@@ -80,18 +80,6 @@ final class ShellRenderTests: XCTestCase {
                 }
             }
         }
-        // Waiting for Touch ID after an Unlock button.
-        WatchCenter.shared.preview(Self.quietSnapshot)
-        let waiting = Store(preview: RenderPagesTests.accounts, secrets: Self.secrets(open: []))
-        waiting.previewUnlocking("gh")
-        if only == nil || only == "home" {
-            for (label, size) in Self.sizes {
-                for dark in [true, false] {
-                    try WindowRenderer.render(AnyView(ContentView(selection: nil)), store: waiting, size: size, dark: dark,
-                                              to: dir.appendingPathComponent("home-unlocking-\(label)-\(dark ? "dark" : "light").png"))
-                }
-            }
-        }
         // A login-less, secret-less first start.
         WatchCenter.shared.preview(Self.quietSnapshot)
         try WindowRenderer.render(AnyView(ContentView(selection: nil)), store: Store(preview: [], secrets: []),

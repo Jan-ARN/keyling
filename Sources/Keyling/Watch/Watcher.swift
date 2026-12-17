@@ -9,7 +9,8 @@ struct WatchPaths {
     var baseline: String { folder + "/watch-baseline.json" }
     var allowlist: String { folder + "/watch-allowlist.json" }
     var settings: String { folder + "/watch-settings.json" }
-    var unlockNotices: String { folder + "/" + UnlockNotice.fileName }
+    /// The retired unlock notices' inbox, removed at start.
+    var unlockNotices: String { folder + "/unlock-notices.jsonl" }
     var decoys: String { folder + "/" + WatchDecoys.fileName }
 
     static var support: WatchPaths { WatchPaths(folder: Support.folder.path) }
@@ -17,11 +18,6 @@ struct WatchPaths {
 
 protocol WatchNotifier {
     func post(title: String, body: String)
-    func post(title: String, body: String, actions: UnlockActions)
-}
-
-extension WatchNotifier {
-    func post(title: String, body: String, actions: UnlockActions) { post(title: title, body: body) }
 }
 
 /// UserNotifications in the bundled app; a log line where there is no bundle (tests, DEBUG binary).
@@ -35,15 +31,6 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        let lock = UNNotificationAction(identifier: UnlockActions.lockAction, title: "Lock", options: [])
-        let stop = UNNotificationAction(identifier: UnlockActions.stopAction, title: "Lock & Stop App", options: [.destructive])
-        center.setNotificationCategories([UNNotificationCategory(identifier: UnlockActions.category, actions: [lock, stop],
-                                                                 intentIdentifiers: [])])
-    }
-
-    func post(title: String, body: String, actions: UnlockActions) {
-        // No sound: a new caller on an open unlock is worth a glance, not an interruption.
-        deliver(title: title, body: body, sound: false, category: UnlockActions.category, userInfo: actions.userInfo)
     }
 
     func post(title: String, body: String) {
@@ -56,14 +43,12 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
     }
 
     /// `didReceive` routes a tap by `userInfo`, and `willPresent` stays silent when there is no sound.
-    private func deliver(title: String, body: String, sound: Bool = true, category: String? = nil,
-                         userInfo: [AnyHashable: Any] = [:]) {
+    private func deliver(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
         guard bundled else { return AgentNotify.log("\(title): \(body)") }
         let content = UNMutableNotificationContent()
         content.title = PromptText.clean(title, cap: 80)
         content.body = PromptText.clean(body)
-        if sound { content.sound = .default }
-        if let category { content.categoryIdentifier = category }
+        content.sound = .default
         content.userInfo = userInfo
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
@@ -76,18 +61,7 @@ final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCent
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let actions = UnlockActions(userInfo: info),
-           [UnlockActions.lockAction, UnlockActions.stopAction].contains(response.actionIdentifier) {
-            let stop = response.actionIdentifier == UnlockActions.stopAction
-            DispatchQueue.global(qos: .userInitiated).async {
-                Agent.lock(id: actions.id)
-                let stopped = stop && UnlockActions.stop(pid: actions.pid, program: actions.program)
-                let what = stopped ? "Locked \(actions.id) and stopped \(actions.program ?? "the app")"
-                    : stop ? "Locked \(actions.id); the app had already quit" : "Locked \(actions.id)"
-                AgentNotify.log(what)
-                DispatchQueue.main.async { self.post(title: "Keyling", body: what) }
-            }
-        } else if info["watch"] != nil {
+        if info["watch"] != nil {
             DispatchQueue.main.async { WatchCenter.shared.open() }
         } else {
             DispatchQueue.main.async {

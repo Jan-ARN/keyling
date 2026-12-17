@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// The background agent that holds unlock windows and serves the gh proxy. This is its client
+/// The background agent that holds grants and serves the gh proxy. This is its client
 /// side, used by the CLI and the app. Both ends of agent.sock check that the other is this exact
 /// Keyling build (PeerCheck), so no other program can read the cache or pose as the agent.
 enum Agent {
@@ -20,6 +20,10 @@ enum Agent {
         /// For `web-fill`: email, password or probe, and the Firefox pid the caller asked for.
         var field: String?
         var pid: Int32?
+        /// For `lock`: one grant of `id` (GrantInfo.grantee).
+        var grantee: String?
+        /// For `lock`: forget one repo approval of `id` instead (RepoApproval.repo).
+        var repo: String?
     }
 
     struct Response: Codable {
@@ -27,8 +31,9 @@ enum Agent {
         var value: String?
         var error: String?
         var ids: [String]?
-        /// For `list`: when each window closes (seconds since 1970).
-        var until: [String: Double]?
+        /// For `list`: every open grant.
+        var grants: [GrantInfo]?
+        var repos: [RepoApproval]?
         var windowOpen: Bool?
         /// For `prompt-begin`: go, wait or refuse.
         var admission: String?
@@ -41,12 +46,12 @@ enum Agent {
 
     // MARK: Client
 
-    /// The cached value of an env-mode secret, or nil when the window is closed or no agent runs.
-    static func cached(_ id: String, digest: String, background: Bool = false) -> String? {
-        (try? send(Request(op: "get", id: id, digest: digest, noPrompt: background ? true : nil), startIfNeeded: false))?.value
+    /// The cached value of an env-mode secret, or nil when the caller has no grant or no agent runs.
+    static func cached(_ id: String, digest: String) -> String? {
+        (try? send(Request(op: "get", id: id, digest: digest), startIfNeeded: false))?.value
     }
 
-    /// Opens the window after the CLI's own Touch ID, starting the agent when needed.
+    /// Opens this caller's grant after the CLI's own Touch ID, starting the agent when needed.
     static func remember(_ id: String, digest: String, value: String, note: String) throws {
         let response = try send(Request(op: "put", id: id, value: value, note: note, digest: digest), startIfNeeded: true)
         if !response.ok { throw CLIError(response.error ?? "agent refused", kind: response.kind) }
@@ -57,23 +62,24 @@ enum Agent {
         (try? send(Request(op: "lock"), startIfNeeded: false))?.ids ?? []
     }
 
-    /// Closes only `id`'s window.
+    /// Closes `id`'s grants, or with `grantee` only that one.
     @discardableResult
-    static func lock(id: String) -> [String] {
-        (try? send(Request(op: "lock", id: id), startIfNeeded: false))?.ids ?? []
+    static func lock(id: String, grantee: String? = nil) -> [String] {
+        (try? send(Request(op: "lock", id: id, grantee: grantee), startIfNeeded: false))?.ids ?? []
     }
 
-    /// Unlocked ids with the time each window closes when unused.
-    static func unlockedWindows() -> [String: Date?] {
-        guard let response = try? send(Request(op: "list"), startIfNeeded: false) else { return [:] }
-        var windows: [String: Date?] = [:]
-        for id in response.ids ?? [] {
-            windows.updateValue(response.until?[id].map(Date.init(timeIntervalSince1970:)), forKey: id)
-        }
-        return windows
+    /// Stops other Claude Code sessions writing to `repo` without asking.
+    static func forget(id: String, repo: String) {
+        _ = try? send(Request(op: "lock", id: id, repo: repo), startIfNeeded: false)
     }
 
-    /// Registers this process for a proxy session. Returns whether the window is open now, and the
+    /// Every open grant and repo approval; none when no agent runs.
+    static func approvals() -> (grants: [GrantInfo], repos: [RepoApproval]) {
+        let response = try? send(Request(op: "list"), startIfNeeded: false)
+        return (response?.grants ?? [], response?.repos ?? [])
+    }
+
+    /// Registers this process for a proxy session. Returns whether its grant is open now, and the
     /// loopback port of a TCP profile's listener.
     static func openSession(id: String, digest: String, capability: String, noPrompt: Bool) throws -> (open: Bool, port: Int?) {
         let response = try send(Request(op: "session-open", id: id, digest: digest, capability: capability, noPrompt: noPrompt),

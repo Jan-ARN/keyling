@@ -14,6 +14,8 @@ final class SessionTable {
         let capability: String
         let noPrompt: Bool
         let caller: CallerInfo
+        /// Whose grant its requests use.
+        let grantee: Grantee
         let policy: SecretPolicy
         let record: SecretRecord
         var execs = 0

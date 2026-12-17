@@ -27,7 +27,7 @@ usage:
   keyling doctor --target web [--device <firefox pid>]
       What web fill sees in the MCP's Firefox: front app, page, focused element. Never a value.
   keyling status
-      The short form: agent, keychain, unlocked secrets, lazy unlock.
+      The short form: agent, keychain, unlocked secrets.
   keyling version
       The release or commit this build came from, and where it was built. Updates run only from the app.
   keyling uninstall [--yes] [--purge]

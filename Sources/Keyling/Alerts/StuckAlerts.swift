@@ -58,7 +58,7 @@ enum StuckKind: String, Codable {
 struct StuckEvent: Equatable {
     var key: String
     var kind: StuckKind
-    /// The secret it waits on, when there is one: the event ends when its window opens.
+    /// The secret it waits on, when there is one: the event ends when the caller's grant opens.
     var secretId: String?
     var who: String
     var repo: String?
@@ -69,7 +69,7 @@ struct StuckEvent: Equatable {
 
     var waitingFor: String {
         switch kind {
-        case .locked: "\(AlertText.label(secretId ?? "a secret", cap: 30)) is locked. Unlock it on the Mac"
+        case .locked: "\(AlertText.label(secretId ?? "a secret", cap: 30)) is locked for it. Approve Touch ID on the Mac when it asks again"
         case .touchID: "a Touch ID request went unanswered. Open Keyling on the Mac"
         case .deleteApproval: "a delete needs your approval and nobody answered. Check the agent on the Mac"
         }
@@ -106,11 +106,6 @@ final class StuckTracker {
                 events[key]?.unanswered = true
             }
         }
-    }
-
-    /// Ends every event waiting on one of `ids` (their window is open now).
-    func unlocked(_ ids: Set<String>) {
-        lock.withLock { events = events.filter { $0.value.secretId.map { !ids.contains($0) } ?? true } }
     }
 
     /// Unposted events that have waited at least `minutes`.

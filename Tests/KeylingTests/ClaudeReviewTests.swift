@@ -74,16 +74,10 @@ final class ClaudeReviewTests: XCTestCase {
     }
 }
 
-final class UnlockButtonTextTests: XCTestCase {
-    func testFailuresInPlainWords() {
-        XCTAssertEqual(Store.unlockFailure("gh", CLIError("Touch ID was denied")), "Touch ID wasn't confirmed. gh stays locked.")
-        XCTAssertTrue(Store.unlockFailure("gh", CLIError("/opt/homebrew/bin/gh changed since it was approved (an update)")).contains("keyling repin gh"))
-        XCTAssertTrue(Store.unlockFailure("gh", CLIError("gh: Touch ID was denied 3 times in a row; not asking again for 30 s")).hasPrefix("Touch ID was denied a few times"))
-    }
-
+final class SecretOrderTests: XCTestCase {
     @MainActor
     func testGhComesFirst() {
-        let ids = UnlockMenu.order(RenderPagesTests.secrets).map(\.id)
+        let ids = SecretOrder.order(RenderPagesTests.secrets).map(\.id)
         XCTAssertEqual(ids.first, "gh")
         XCTAssertEqual(Array(ids.dropFirst()), ids.dropFirst().sorted())
     }

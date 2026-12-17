@@ -37,7 +37,7 @@ final class UITextTests: XCTestCase {
         XCTAssertEqual(WindowText.short(90), "1 h 30 min")
         // The presets stay inside what SecretOps.setWindow accepts and the 8 h hard cap.
         XCTAssertTrue(WindowPresetPicker.presets.allSatisfy { (1...WindowPresetPicker.maxMinutes).contains($0) })
-        XCTAssertEqual(TimeInterval(WindowPresetPicker.maxMinutes * 60), WindowStore.hardCap)
+        XCTAssertEqual(TimeInterval(WindowPresetPicker.maxMinutes * 60), GrantStore.hardCap)
     }
 
     func testNoBuiltInProfileHasEnvironments() {

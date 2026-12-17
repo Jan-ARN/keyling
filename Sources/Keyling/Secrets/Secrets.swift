@@ -394,18 +394,20 @@ enum SecretOps {
         var expires: Date?
         var renewURL: String?
         var unlocked: Bool
-        /// When the unlock window closes if unused; nil when locked.
+        /// When its first grant ends at the latest; nil when locked.
         var unlockedUntil: Date? = nil
         var icon: String? = nil
+        /// Who may use it now, one grant per caller.
+        var grants: [GrantInfo] = []
     }
 
     /// For display: served from the record cache (see Secrets.cachedAll).
     static func all() throws -> [Info] {
-        let open = Agent.unlockedWindows()
+        let open = Dictionary(grouping: Agent.approvals().grants, by: \.id)
         return try Secrets.cachedAll().map { id, record in
-            return Info(id: id, policy: try record.decodedPolicy(), expires: record.effectiveExpiry,
-                        renewURL: record.effectiveRenewURL, unlocked: open[id] != nil, unlockedUntil: open[id] ?? nil,
-                        icon: record.icon)
+            let grants = open[id] ?? []
+            return Info(id: id, policy: try record.decodedPolicy(), expires: record.effectiveExpiry, renewURL: record.effectiveRenewURL,
+                        unlocked: !grants.isEmpty, unlockedUntil: grants.map(\.until).min(), icon: record.icon, grants: grants)
         }
     }
 
@@ -479,28 +481,23 @@ enum SecretOps {
 
     /// Re-seals under a changed policy after Touch ID. Moves v1's unsealed expiry and renew link
     /// into the sealed policy. Returns the new policy, record and the value (for a combined unlock).
+    /// Every grant ends: each caller approves the changed record on its next use.
     @discardableResult
-    /// `window`: the prompt also says how long the secret then stays unlocked (repin unlocks).
-    static func change(_ id: String, presence: Presence = .touchID, keepOpen: Bool = true, window: Bool = false,
-                       context: String? = nil, reason: (SecretPolicy) -> String,
+    static func change(_ id: String, presence: Presence = .touchID, context: String? = nil, reason: (SecretPolicy) -> String,
                        _ edit: (inout SecretPolicy) throws -> Void) throws -> (SecretPolicy, SecretRecord, String) {
         let record = try Secrets.load(id)
         var policy = try record.decodedPolicy()
         if policy.expires == nil { policy.expires = record.expires }
         if policy.renewURL == nil { policy.renewURL = record.renewURL.flatMap { RenewURL.isValid($0) ? $0 : nil } }
         try edit(&policy)
-        let prompt = PromptText.touchID(reason(policy), window: window ? policy.windowSeconds : nil, by: Callers.who(), context: context)
+        let prompt = PromptText.touchID(reason(policy), by: Callers.who(), context: context)
         // A tier C record opens without a fingerprint, so a change to it asks for one on its own.
         if (try record.decodedPolicy()).tierValue == .c || policy.tierValue == .c { try presence.confirm(prompt) }
         let value = try presence.open(record, prompt)
         var resealed = try Secrets.seal(value, policy: policy)
         resealed.icon = record.icon
-        let wasOpen = Agent.isOpen(id, digest: record.digest)
         try Secrets.save(resealed, id: id)
         _ = Agent.lock()
-        // The change was just confirmed with Touch ID: a window that was open stays open, now for
-        // the new record, so the next gh call doesn't ask again. A closed one stays closed.
-        if keepOpen, wasOpen { try? Agent.remember(id, digest: resealed.digest, value: value, note: "kept open after a confirmed change") }
         return (policy, resealed, value)
     }
 
@@ -513,10 +510,9 @@ enum SecretOps {
 
     /// Trusts the program as it is now. gh moves to proxy mode on its first repin.
     static func repin(_ id: String, program: String?, presence: Presence = .touchID,
-                      reason: ((SecretPolicy) -> String)? = nil, context: String? = nil,
-                      window: Bool = false) throws -> (SecretPolicy, SecretRecord, String) {
-        // The repin caller opens the window itself, so change() doesn't.
-        try change(id, presence: presence, keepOpen: false, window: window, context: context,
+                      reason: ((SecretPolicy) -> String)? = nil, context: String? = nil) throws -> (SecretPolicy, SecretRecord, String) {
+        // The repin caller opens its own grant with the value.
+        try change(id, presence: presence, context: context,
                    reason: reason ?? { "trust \($0.binary) with the \(id) token" }) {
             if isGh($0.binary), $0.mode == nil {
                 $0.mode = "proxy"

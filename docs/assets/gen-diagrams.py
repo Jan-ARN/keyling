@@ -169,7 +169,7 @@ def proxy_detail():
     cv = Canvas("proxy-detail", h, "One gh request in detail. Claude Code runs every Bash call in keyling-shell under "
                 "sandbox-exec. keyling exec opens a session over agent.sock and starts the pinned gh with a stand-in. gh "
                 "calls Keyling's local proxy, which checks the caller's pid, pinned cdhash and stand-in, applies the policy "
-                "(allow, Touch ID or refuse), checks the unlock window, unseals the token with the Secure Enclave and sends "
+                "(allow, Touch ID or refuse), checks the caller's approval, unseals the token with the Secure Enclave and sends "
                 "the request upstream. A call Claude Code started is refused where your own call asks for Touch ID.",
                 [(640, 560, 420, 0.3)])
     cv.add(field(keyhole_distance, 636, 470, 1.15, (400, 160, 870, 1160), 600, opacity=0.3))
@@ -236,8 +236,8 @@ def proxy_detail():
         cv.add(arrow([(x + w / 2, cy + 40), (x + w / 2, y4 - 2)], color, 2, 6))
     cv.text(sx + 132 + 81 + 10, cy + 64, "for this one call", 15, MUTED)
 
-    step_box(cv, sx, y4, sw, 100, 4, "Unlock window")
-    cv.para(sx + 56, y4 + 62, "Locked? Touch ID opens it: 15 idle min, 8 h at most, ends on screen lock.", 15,
+    step_box(cv, sx, y4, sw, 100, 4, "Approval per caller")
+    cv.para(sx + 56, y4 + 62, "None yet? Touch ID approves this session until it ends, 8 h at most.", 15,
             sw - 74, lh=20)
     cv.add(arrow([(mid, y4 + 100), (mid, 920)], ACCENT2, 2, 6))
     step_box(cv, sx, 922, sw, 100, 5, "Unseal the token")

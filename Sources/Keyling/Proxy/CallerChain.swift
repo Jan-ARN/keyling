@@ -15,6 +15,8 @@ struct CallerInfo: Equatable {
     /// Claude Code, else the outermost ancestor, by pid) plus the immediate program. Built from the
     /// checked chain, never from the label text.
     var group: String = ""
+    /// The process `group` names at its top: the nearest Claude Code, else the outermost ancestor.
+    var top: pid_t? = nil
     /// "python3 (started by node ← zsh ← Ghostty)", for that notice.
     var usedBy: String = "unknown"
 }
@@ -48,13 +50,14 @@ enum Callers {
         var chain: [Link] = []
         for link in ancestors where link.isClaudeCode || chain.count < shown { chain.append(link) }
         let claudePid = zip(ancestors, pids).first { $0.0.isClaudeCode }?.1
+        let outermost = pids.last
         let names = chain.map(\.text)
         let text = names.isEmpty ? "unknown" : names.prefix(shown).joined(separator: " ← ")
         let shownChain = Array(chain.prefix(shown))
         return CallerInfo(callerClass: classify(ancestors, reachedLaunchd: reachedLaunchd, sandboxed: anySandboxed),
                           label: PromptText.clean(text, cap: 120), who: who(shownChain),
-                          group: group(chain: shownChain, claudePid: claudePid, outermost: pids.last.map { ($0, name(of: $0)) }),
-                          usedBy: usedBy(shownChain))
+                          group: group(chain: shownChain, claudePid: claudePid, outermost: outermost.map { ($0, name(of: $0)) }),
+                          top: claudePid ?? outermost, usedBy: usedBy(shownChain))
     }
 
     /// A person only on evidence: the whole chain up to launchd was seen, a signed terminal or
@@ -82,31 +85,10 @@ enum Callers {
     }
 
     /// One Claude Code session or one terminal app is one caller, per immediate program.
-    /// Ends in `|routine` when `isRoutine(chain)`: the marker is appended after the verified flag,
-    /// so no program name can produce it.
     static func group(chain: [Link], claudePid: pid_t?, outermost: (pid: pid_t, name: String)?) -> String {
         let top = claudePid.map { "claude-code:\($0)" } ?? outermost.map { "\($0.name):\($0.pid)" } ?? "none"
         let immediate = chain.first.map { "\($0.text)/\($0.verified)" } ?? "none"
-        return top + "|" + immediate + (isRoutine(chain) ? routineMark : "")
-    }
-
-    static let routineMark = "|routine"
-
-    /// Apple's tools that only start the next program and run no code of their own.
-    static let execWrappers: Set = ["login", "sudo", "timeout", "env", "nice", "nohup", "time"]
-
-    /// The everyday callers of an open unlock: the signature-checked Claude Code, or a terminal
-    /// app, with only Apple-signed shells (and login/sudo) in between. Anything else between
-    /// (node, python, an unverified program, npm under Claude Code) is not routine. Names only:
-    /// a shell fed by `curl | sh` in a terminal still counts as typed here.
-    static func isRoutine(_ chain: [Link]) -> Bool {
-        for link in chain {
-            if link.isClaudeCode { return true }
-            guard link.verified else { return false }
-            if WatchRules.shells.contains(link.name) || execWrappers.contains(link.name) { continue }
-            return WatchRules.terminals.contains(link.name) || WatchRules.editorHelpers.contains(link.name)
-        }
-        return false
+        return top + "|" + immediate
     }
 
     static func usedBy(_ chain: [Link]) -> String {

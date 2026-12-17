@@ -86,71 +86,203 @@ final class PromptBrokerTests: XCTestCase {
     }
 }
 
-final class WindowStoreTests: XCTestCase {
-    private let key = WindowStore.Key(id: "gh", digest: "d1")
+final class GrantStoreTests: XCTestCase {
+    private let sessionA = Grantee(callerClass: .claudeCode, pid: 700, started: 1)
+    private let sessionB = Grantee(callerClass: .claudeCode, pid: 800, started: 2)
+    private let jan = Grantee(callerClass: .human, pid: 900, started: 3)
 
-    func testIdleExtendsAndExpires() {
+    private func key(_ grantee: Grantee, digest: String = "d1") -> GrantStore.Key { .init(id: "gh", digest: digest, grantee: grantee) }
+
+    private func store(_ clock: FakeClock = FakeClock(), idle: @escaping () -> TimeInterval = { 0 }) -> GrantStore {
+        GrantStore(now: { clock.now }, idleSeconds: idle, isAlive: { _ in true })
+    }
+
+    func testTwoClaudeSessionsNeverShareAGrant() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        XCTAssertNil(store.use(key(sessionB)), "another session never rides A's approval")
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertEqual(store.use(key(sessionA)), "v", "B's approval leaves A's alone")
+        XCTAssertEqual(store.close(id: "gh", grantee: sessionA.key), ["gh"])
+        XCTAssertNil(store.use(key(sessionA)))
+        XCTAssertEqual(store.use(key(sessionB)), "v", "revoking one grant leaves the other")
+        XCTAssertEqual(store.list().map(\.label), ["B"])
+    }
+
+    func testAReusedPidInheritsNothing() {
+        var running: [pid_t: UInt64] = [700: 1]
+        let store = GrantStore(isAlive: { running[$0.pid] == $0.started })
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        XCTAssertEqual(store.use(key(sessionA)), "v")
+        running[700] = 99
+        XCTAssertNil(store.use(key(Grantee(callerClass: .claudeCode, pid: 700, started: 99))), "a new process under the same pid")
+        XCTAssertNil(store.use(key(sessionA)), "the session that approved it is gone")
+        XCTAssertTrue(store.list().isEmpty)
+    }
+
+    func testTheRealStartTimeTellsProcessesApart() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        let started = try XCTUnwrap(ProcessStart.of(child.processIdentifier))
+        XCTAssertEqual(ProcessStart.of(child.processIdentifier), started, "stable while it runs")
+        XCTAssertNotEqual(ProcessStart.of(getpid()), started)
+        child.terminate()
+        child.waitUntilExit()
+        XCTAssertNil(ProcessStart.of(child.processIdentifier), "gone once it exits")
+    }
+
+    func testTheUsersGrantEndsAfterIdleTimeAtTheMac() {
         let clock = FakeClock()
-        let store = WindowStore(now: { clock.now })
-        store.open(key, value: "v", idle: 900)
-        clock.advance(800)
-        XCTAssertEqual(store.use(key), "v")
-        clock.advance(800)
-        XCTAssertEqual(store.use(key), "v", "each use extends the window")
+        var idle: TimeInterval = 0
+        let store = store(clock) { idle }
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        clock.advance(3600)
+        idle = 60
+        XCTAssertEqual(store.use(key(jan)), "v", "an hour of steady typing keeps it, gh used or not")
+        idle = 901
+        XCTAssertNil(store.use(key(jan)))
+        XCTAssertEqual(store.use(key(sessionA)), "v", "an agent doesn't need the user at the Mac")
+    }
+
+    func testIdleTimeCountsFromTheApprovalAtMost() {
+        let clock = FakeClock()
+        let store = store(clock) { 5000 }
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        XCTAssertEqual(store.use(key(jan)), "v", "Touch ID itself is no keyboard event")
         clock.advance(901)
-        XCTAssertNil(store.use(key))
+        XCTAssertNil(store.use(key(jan)))
     }
 
-    /// A background poller can use an open window but never keeps it open.
-    func testBackgroundUseDoesNotExtend() {
+    func testEightHourCap() {
         let clock = FakeClock()
-        let store = WindowStore(now: { clock.now })
-        store.open(key, value: "v", idle: 900)
-        for _ in 0..<4 {
-            clock.advance(180)
-            XCTAssertEqual(store.use(key, extend: false), "v")
-        }
-        clock.advance(181)
-        XCTAssertNil(store.use(key, extend: false), "closes 15 min after the last real use")
-    }
-
-    func testHardCap() {
-        let clock = FakeClock()
-        let store = WindowStore(now: { clock.now })
-        store.open(key, value: "v", idle: 900)
-        for _ in 0..<33 {
-            clock.advance(890)
-            _ = store.use(key)
-        }
-        XCTAssertNil(store.use(key), "8 h cap even while in use")
+        let store = store(clock)
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        clock.advance(GrantStore.hardCap - 1)
+        XCTAssertEqual(store.use(key(sessionA)), "v")
+        XCTAssertEqual(store.list().first?.until, clock.now.addingTimeInterval(1))
+        clock.advance(2)
+        XCTAssertNil(store.use(key(sessionA)))
     }
 
     func testOtherDigestNeverSeesTheValue() {
-        let store = WindowStore()
-        store.open(key, value: "v", idle: 900)
-        XCTAssertNil(store.use(.init(id: "gh", digest: "shadow")))
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        XCTAssertNil(store.use(key(sessionA, digest: "shadow")))
     }
 
-    func testCloseIDLeavesTheOthersOpen() {
-        let store = WindowStore()
-        let other = WindowStore.Key(id: "posthog", digest: "d2")
-        store.open(key, value: "v", idle: 900)
-        store.open(other, value: "w", idle: 900)
-        XCTAssertEqual(store.close(id: "gh"), ["gh"])
-        XCTAssertNil(store.use(key))
-        XCTAssertEqual(store.use(other), "w")
-        XCTAssertEqual(store.close(id: "gh"), [])
-    }
-
-    func testLockNotificationsCloseEverything() {
+    func testScreenLockEndsTheUsersGrantButNotTheAgents() {
         let center = NotificationCenter()
-        for name in WindowStore.lockNotifications {
-            let store = WindowStore()
-            store.closeOn(center: center)
-            store.open(key, value: "v", idle: 900)
+        for name in GrantStore.screenLockNotifications {
+            let store = store()
+            store.closeOnLockAndEnd(center: center)
+            store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+            store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
             center.post(name: name, object: nil)
-            XCTAssertNil(store.use(key), name.rawValue)
+            XCTAssertNil(store.use(key(jan)), name.rawValue)
+            XCTAssertEqual(store.use(key(sessionA)), "v", "the agent keeps working: \(name.rawValue)")
         }
+        for name in GrantStore.endNotifications {
+            let store = store()
+            store.closeOnLockAndEnd(center: center)
+            store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+            center.post(name: name, object: nil)
+            XCTAssertNil(store.use(key(sessionA)), name.rawValue)
+        }
+    }
+
+    func testOnlyTheUsersTierAGrantDependsOnPresence() {
+        let a = SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 600)
+        var b = a
+        b.tier = "B"
+        XCTAssertEqual(jan.presenceIdle(a), 600)
+        XCTAssertNil(jan.presenceIdle(b), "tier B lasts 8 h for everyone")
+        XCTAssertNil(sessionA.presenceIdle(a))
+        XCTAssertNil(Grantee(callerClass: .unknown, pid: 1, started: 1).presenceIdle(a))
+    }
+
+    func testWritesAreRememberedPerGrant() {
+        let store = store()
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900, repos: ["a/b"])
+        XCTAssertTrue(store.hasWritten(key(jan), ["a/b"]), "the approval named it")
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b", "c/d"]))
+        store.noteWritten(key(jan), ["c/d"], approved: true)
+        XCTAssertTrue(store.hasWritten(key(jan), ["a/b", "c/d"]))
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b"]), "a new grant starts with no repos")
+        XCTAssertTrue(store.approvedRepos().isEmpty, "only Claude Code sessions share")
+    }
+
+    func testAnApprovedRepoCoversEveryClaudeSessionWithItsOwnGrant() {
+        let clock = FakeClock()
+        let store = store(clock)
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        store.noteWritten(key(sessionA), ["a/b"], approved: true)
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b"]), "no grant of its own, no writes")
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["a/b"]))
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b", "c/d"]), "only the repo the user approved")
+        let unknown = Grantee(callerClass: .unknown, pid: 5, started: 5)
+        store.open(key(unknown), value: "v", label: "x", presenceIdle: nil)
+        XCTAssertFalse(store.hasWritten(key(unknown), ["a/b"]), "other callers don't inherit it")
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b"]))
+        XCTAssertFalse(store.hasWritten(key(sessionB, digest: "resealed"), ["a/b"]), "a new record starts over")
+        XCTAssertEqual(store.approvedRepos().map(\.repo), ["a/b"])
+        XCTAssertEqual(store.approvedRepos().first?.until, clock.now.addingTimeInterval(GrantStore.repoApprovalLife))
+
+        store.closeAll()
+        let sessionC = Grantee(callerClass: .claudeCode, pid: 1000, started: 4)
+        store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionC), ["a/b"]), "sleep ends grants, not the day's repo approvals")
+        clock.advance(GrantStore.repoApprovalLife)
+        store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
+        XCTAssertFalse(store.hasWritten(key(sessionC), ["a/b"]), "12 h")
+        XCTAssertTrue(store.approvedRepos().isEmpty)
+    }
+
+    func testAStepUpOrTheUnlockPromptShareOnlyWhatTheyApproved() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil, repos: ["a/b"])
+        store.noteWritten(key(sessionA), ["c/d"], approved: false)
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["a/b"]), "the unlock prompt named a/b")
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["c/d"]), "a merge approves that merge, not writes")
+        XCTAssertTrue(store.hasWritten(key(sessionA), ["c/d"]))
+    }
+
+    func testRevokingARepoApproval() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        store.noteWritten(key(sessionA), ["a/b", "c/d"], approved: true)
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        store.forgetRepos(id: "gh", repo: "a/b")
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b"]))
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["c/d"]))
+        XCTAssertTrue(store.hasWritten(key(sessionA), ["a/b"]), "the session that asked keeps its own")
+        store.forgetRepos()
+        XCTAssertTrue(store.approvedRepos().isEmpty)
+    }
+
+    func testAnUnknownCallerIsItsOwnProcessAndAClaudeCallerItsSession() throws {
+        let unknown = CallerInfo(callerClass: .unknown, label: "x", top: 1)
+        XCTAssertEqual(Grantee.of(unknown, pid: getpid())?.pid, getpid(), "never launchd or a shared ancestor")
+        let claude = CallerInfo(callerClass: .claudeCode, label: "x", top: getppid())
+        XCTAssertEqual(Grantee.of(claude, pid: getpid())?.pid, getppid())
+        XCTAssertEqual(Grantee.of(claude, pid: getpid())?.started, ProcessStart.of(getppid()))
+        XCTAssertNil(Grantee.of(CallerInfo(callerClass: .human, label: "x"), pid: getpid()), "no anchor, no grant")
+    }
+
+    func testLabelNamesTheSession() {
+        let claude = CallerInfo(callerClass: .claudeCode, label: "x")
+        XCTAssertEqual(sessionA.label(claude, cwd: { _ in Home.path + "/workspace/app" }, name: { _ in "claude" }),
+                       "Claude Code session in ~/workspace/app")
+        XCTAssertEqual(jan.label(claude, cwd: { _ in nil }, name: { _ in "ghostty" }), "you in ghostty")
+        let orphan = Grantee(callerClass: .unknown, pid: 5, started: 1)
+        XCTAssertEqual(orphan.label(CallerInfo(callerClass: .unknown, label: "python3 ← launchd"), name: { _ in "gh" }), "gh started by python3 ← launchd")
+        XCTAssertEqual(orphan.label(CallerInfo(callerClass: .unknown, label: "unknown"), name: { _ in "gh" }), "gh (no parent)")
     }
 }
 
@@ -313,7 +445,7 @@ final class FollowUpTests: XCTestCase {
         let table = SessionTable()
         let me = getpid()
         try table.open(.init(pid: me, id: "gh", digest: "d", capability: "c", noPrompt: false,
-                             caller: CallerInfo(callerClass: .human, label: "t"),
+                             caller: CallerInfo(callerClass: .human, label: "t"), grantee: Grantee(callerClass: .human, pid: me, started: 1),
                              policy: SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900),
                              record: SecretRecord(policy: Data(), enclaveKey: Data(), ephemeralPublicKey: Data(), sealed: Data())))
         let t = Date()

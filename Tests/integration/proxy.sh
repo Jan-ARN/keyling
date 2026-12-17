@@ -48,6 +48,7 @@ fail() { echo "FAIL  $1${2:+: $2}"; fails=$((fails + 1)); }
 expect() { # name, command output, pattern
     if grep -qE -- "$3" <<<"$2"; then pass "$1"; else fail "$1" "$(head -c 300 <<<"$2")"; fi
 }
+prompts() { wc -l <"$S/prompts.log" | tr -d ' '; }
 
 echo REALFAKE | "$BIN" secret add gh --exec "$GH_REAL" --env GH_TOKEN >/dev/null || { echo "secret add failed"; exit 1; }
 "$BIN" secret setup-gh --user tester >/dev/null
@@ -87,6 +88,34 @@ expect "GraphQL createCommitOnBranch refused with its rule" "$out" 'mutation cre
 out=$(KEYLING_NO_PROMPT=1 "$BIN" exec gh -- api -X PUT repos/a/b/contents/x -f message=x 2>&1)
 expect "contents write refused" "$out" 'never allowed|hard-deny:/repos/\*/\*/contents needs Touch ID'
 
+# One approval per caller (this Claude Code session): reads are free, the first write to each
+# repo asks once, merges ask every time. GraphQL nodes "N:owner/repo" are in that repo (fake_upstream.py).
+p0=$(prompts)
+"$BIN" exec gh -- api -X POST repos/a/b/issues/1/comments -f body=x >/dev/null 2>&1
+"$BIN" exec gh -- api -X POST repos/a/b/issues/1/comments -f body=y >/dev/null 2>&1
+"$BIN" exec gh -- api repos/c/d/pulls >/dev/null 2>&1
+expect "first write to a repo asks once, reads never" "$(( $(prompts) - p0 ))" '^1$'
+expect "…naming the repo" "$(tail -1 "$S/prompts.log")" '^write to a/b for 12 h in every Claude Code session'
+p0=$(prompts)
+"$BIN" exec gh -- api -X POST repos/c/d/issues/1/comments -f body=x >/dev/null 2>&1
+expect "a write to another repo asks again" "$(( $(prompts) - p0 ))" '^1$'
+comment='mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }'
+p0=$(prompts)
+"$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:a/b' -f 'input[body]=x' >/dev/null 2>&1
+expect "GraphQL write to a repo already written: no prompt" "$(( $(prompts) - p0 ))" '^0$'
+"$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:e/f' -f 'input[body]=x' >/dev/null 2>&1
+out=$("$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:e/f' -f 'input[body]=x' 2>&1)
+expect "GraphQL write to a new repo asks once" "$(( $(prompts) - p0 ))" '^1$'
+expect "…and is served" "$out" '"data"'
+p0=$(prompts)
+for _ in 1 2; do "$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=X' -f 'input[body]=x' >/dev/null 2>&1; done
+expect "a node GitHub doesn't place asks every time" "$(( $(prompts) - p0 ))" '^2$'
+p0=$(prompts)
+for _ in 1 2; do "$BIN" exec gh -- api -X PUT repos/a/b/pulls/1/merge >/dev/null 2>&1; done
+expect "merges ask every time, also in a repo already written" "$(( $(prompts) - p0 ))" '^2$'
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec gh -- api -X POST repos/g/h/issues/1/comments -f body=x 2>&1)
+expect "a first write in the background is refused, not asked" "$out" 'first-write needs Touch ID, and this call may not ask'
+
 # A fake gh, built here, for what gh itself can't do.
 clang -O0 -o "$T/bin/gh" Tests/integration/fake_gh.c 2>/dev/null || { fail "build fake gh"; exit 1; }
 echo REALFAKE | "$BIN" secret add fake --exec "$T/bin/gh" --env GH_TOKEN >/dev/null
@@ -99,12 +128,22 @@ out=$("$BIN" exec fake -- exec api.github.com /user 2>&1)
 expect "connect, then exec: second request refused" "$(sed -n 2p <<<"$out")" '403'
 expect "connect, then exec: first request served" "$(sed -n 1p <<<"$out")" '200'
 
+# Another caller (an orphan: nothing above it is this Claude Code session) gets its own prompt.
+p0=$(prompts)
+( (sleep 0.3; exec "$BIN" exec fake -- once api.github.com /user >"$T/orphan.out" 2>&1) & )
+for _ in $(seq 100); do [[ -s $T/orphan.out ]] && break; sleep 0.1; done
+expect "another caller doesn't ride this session's approval" "$(( $(prompts) - p0 ))" '^1$'
+expect "…its prompt names it, not this session" "$(tail -1 "$S/prompts.log")" '^use GitHub for gh \(no parent\) until it ends'
+expect "…and it is served after it" "$(cat "$T/orphan.out")" '200'
+
+p0=$(prompts)
 "$BIN" exec fake -- wait api.github.com /user >"$T/wait.out" 2>&1 &
 WAITER=$!
 sleep 0.4
 "$BIN" lock >/dev/null
 wait "$WAITER"
-expect "locked window answers 403 locked" "$(cat "$T/wait.out")" '403'
+expect "after keyling lock the next request asks again" "$(( $(prompts) - p0 ))" '^1$'
+"$BIN" lock >/dev/null
 start=$(date +%s)
 out=$(KEYLING_NO_PROMPT=1 "$BIN" exec fake -- once api.github.com /user 2>&1)
 expect "KEYLING_NO_PROMPT=1 fails fast when locked" "$out" 'is locked'

@@ -1,12 +1,10 @@
 import SwiftUI
 
 /// The first screen: the keyhole field with what is open right now, then a card each for the
-/// secrets (Unlock and Lock right there), Watch's latest findings, any add-on cards and logins.
+/// secrets (Lock right there), Watch's latest findings, any add-on cards and logins.
 struct HomeView: View {
     let logins: [Account]
     let secrets: [SecretOps.Info]
-    var unlocking: String?
-    var onUnlock: (String) -> Void = { _ in }
     var onLock: (String) -> Void = { _ in }
     let onLockAll: () -> Void
     let onGo: (Space) -> Void
@@ -16,12 +14,11 @@ struct HomeView: View {
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
 
-    private var open: [SecretOps.Info] { UnlockMenu.openSoonestFirst(secrets) }
+    private var open: [SecretOps.Info] { SecretOrder.openSoonestFirst(secrets) }
 
     private var alerts: Int { watch.snapshot.unseenAlerts }
 
     var art: FieldArt.State {
-        if unlocking != nil { return .scanning }
         if alerts > 0 { return .alert }
         return open.isEmpty ? .locked : .unlocked
     }
@@ -34,8 +31,7 @@ struct HomeView: View {
                 VStack(spacing: Self.gap) {
                     hero(height: Self.heroHeight(geo.size.height), width: min(geo.size.width, 1180) - 40)
                     HStack(alignment: .top, spacing: Self.gap) {
-                        HomeSecretsCard(secrets: secrets, unlocking: unlocking, onUnlock: onUnlock, onLock: onLock,
-                                        onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
+                        HomeSecretsCard(secrets: secrets, onLock: onLock, onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
                         HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -110,16 +106,10 @@ struct HomeView: View {
 
     @ViewBuilder
     private var actions: some View {
-        let gh = UnlockMenu.order(secrets.filter { !$0.unlocked }).first
         HStack(spacing: 8) {
             if alerts > 0 {
                 Button { onGo(.watch) } label: { Label("Open Watch", systemImage: "exclamationmark.shield") }
                     .buttonStyle(.soft(Theme.warning))
-            }
-            if unlocking == nil, open.isEmpty, let gh {
-                Button { onUnlock(gh.id) } label: { Label("Unlock \(gh.id)", systemImage: "touchid") }
-                    .buttonStyle(.accent)
-                    .help("Unlock \(gh.id) with Touch ID")
             }
             if !open.isEmpty {
                 Button(action: onLockAll) { Label("Lock all", systemImage: "lock.fill") }
@@ -131,7 +121,6 @@ struct HomeView: View {
     }
 
     private var headline: String {
-        if unlocking != nil { return "Touch ID…" }
         if alerts > 0 { return "Watch saw something" }
         switch open.count {
         case 0: return "Everything is locked"
@@ -141,16 +130,20 @@ struct HomeView: View {
     }
 
     private var sentence: Text {
-        if let unlocking { return Text("Confirm with your finger to open \(unlocking).") }
         if alerts > 0 {
             return Text("\(Plural.count(alerts, "unseen warning")). Nothing was blocked; have a look.")
         }
-        guard let first = open.first else { return Text("The next use of a secret asks for Touch ID.") }
+        guard let first = open.first else { return Text("Each caller's first use of a secret asks for Touch ID.") }
         guard let remaining = UnlockCountdown.remaining(until: first.unlockedUntil) else {
             return Text(open.count == 1 ? "Open until you lock it." : "Open until you lock them.")
         }
         let left = Text(timerInterval: remaining, countsDown: true)
-        return open.count == 1 ? Text("Locks in \(left) if unused.") : Text("\(first.id) locks first, in \(left).")
+        return open.count == 1 ? Text("\(Self.callers(first)) · ends in \(left) at the latest.") : Text("\(first.id) locks first, in \(left).")
+    }
+
+    /// Who holds it: the one caller's name, or how many.
+    static func callers(_ secret: SecretOps.Info) -> String {
+        secret.grants.count == 1 ? secret.grants[0].label : "\(secret.grants.count) callers"
     }
 
     /// "1 Dev, 1 Prod · agents may fill 1". With no logins, what they are for.
@@ -246,11 +239,9 @@ struct StatCard<Content: View>: View {
     }
 }
 
-/// Every secret with its state and its own Unlock or Lock.
+/// Every secret with its state and its own Lock.
 struct HomeSecretsCard: View {
     let secrets: [SecretOps.Info]
-    let unlocking: String?
-    let onUnlock: (String) -> Void
     let onLock: (String) -> Void
     let onPick: (String) -> Void
     let onAll: () -> Void
@@ -260,7 +251,7 @@ struct HomeSecretsCard: View {
 
     /// Open first (soonest to close), then the locked ones, gh first.
     private var ordered: [SecretOps.Info] {
-        UnlockMenu.openSoonestFirst(secrets) + UnlockMenu.order(secrets.filter { !$0.unlocked })
+        SecretOrder.openSoonestFirst(secrets) + SecretOrder.order(secrets.filter { !$0.unlocked })
     }
 
     var body: some View {
@@ -315,29 +306,15 @@ struct HomeSecretsCard: View {
 
     private func status(_ secret: SecretOps.Info) -> Text {
         guard secret.unlocked else { return Text(secret.policy.isProxy && secret.policy.tierValue == .c ? "Locked · no Touch ID needed" : "Locked") }
-        guard let left = UnlockCountdown.remaining(until: secret.unlockedUntil) else { return Text("Open until you lock it") }
-        return Text("Open · locks in \(Text(timerInterval: left, countsDown: true))")
+        return Text("Open for \(HomeView.callers(secret))")
     }
 
     @ViewBuilder
     private func button(_ secret: SecretOps.Info) -> some View {
-        if unlocking == secret.id {
-            HStack(spacing: 5) {
-                Image(systemName: "touchid")
-                Text("Touch ID…")
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Theme.accent)
-            .phaseAnimator([1.0, 0.5]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
-        } else if secret.unlocked {
+        if secret.unlocked {
             Button { onLock(secret.id) } label: { Label("Lock", systemImage: "lock.fill") }
                 .buttonStyle(.soft)
-                .help("Lock \(secret.id) now")
-        } else {
-            Button { onUnlock(secret.id) } label: { Label("Unlock", systemImage: "touchid") }
-                .buttonStyle(.soft)
-                .disabled(unlocking != nil)
-                .help("Unlock \(secret.id) with Touch ID")
+                .help("Lock \(secret.id) now for every caller")
         }
     }
 }
