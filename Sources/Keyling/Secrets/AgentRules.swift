@@ -28,12 +28,16 @@ enum AgentRules {
         let refusedTools = refusedNames.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         return [
             Rule(id: "deletes",
-                 title: "Deleting or moving files in the home folder",
-                 blocked: "Inside Claude Code's Bash calls nothing in ~, /Applications or /Volumes may be deleted or renamed, "
-                     + "by any program, except build and cache folders, temp files and git's own bookkeeping.",
-                 allowed: "Run a plain `rm` with the real paths. Keyling shows the user a popup; if they approve with Touch ID, "
-                     + "that exact command runs once (the pass lasts \(Int(sandbox.passLifetime)) s). If nobody answers "
-                     + "within \(Int(DeleteGuard.popupTimeout)) s the answer is no. Do not retry or delete another way: tell the user what and why, and wait.",
+                 title: "Deleting or moving files in the code folders",
+                 blocked: "Inside Claude Code's Bash calls nothing in the code folders (" + CodeFolders.load().map { "~/" + $0 }.joined(separator: ", ")
+                     + "), /Applications or /Volumes may be deleted or renamed, by any program, except build and cache folders, "
+                     + "temp files and git's own bookkeeping. sed -i and saves that rename a new copy over a file count as deletes.",
+                 allowed: "Run a plain `rm` (or `git clean`, `find -delete`) with the real paths in its own Bash call. Files git can restore "
+                     + "and files made this session go through without asking; otherwise Keyling shows the user a popup, and if they approve "
+                     + "with Touch ID that exact command runs once (the pass lasts \(Int(sandbox.passLifetime)) s). If nobody answers "
+                     + "within \(Int(DeleteGuard.popupTimeout)) s the answer is no. Do not retry or delete another way: tell the user what and why, "
+                     + "and wait. Edit files with the Edit tool or in place. A folder a tool regenerates: the user can run "
+                     + "`keyling sandbox allow <folder name>`.",
                  recognise: "\"Keyling blocked this command: it deletes files\", or \"Operation not permitted\" from rm, mv, sed -i or a script.",
                  details: ["Free to delete: folders named " + sandbox.rebuildableNames.joined(separator: ", "),
                            "Free to delete under ~: " + sandbox.rebuildableHomePaths.joined(separator: ", "),
@@ -54,7 +58,7 @@ enum AgentRules {
                            "Untracked and ignored files, uncommitted changes and submodules are always kept. A `git commit` "
                                + "chained with && before the rewrite counts as committed.",
                            "\"Untracked working tree files would be overwritten\": git itself refuses, often because an earlier "
-                               + "attempt failed half-way. Delete those files with a plain `rm` (the user gets a popup), then run the git call again."]),
+                               + "attempt failed half-way. Delete those files with a plain `rm` in its own call, then run the git call again."]),
             Rule(id: "secret-files",
                  title: "Reading secret files",
                  blocked: "Bash calls may not read these files.",
