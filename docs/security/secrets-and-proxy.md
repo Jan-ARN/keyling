@@ -29,17 +29,20 @@ Keyling agent checks:
 A stolen stand-in is useless outside that process. A swapped binary has the wrong cdhash, before,
 during and after exec. Code planted through config or `PATH` runs with its own pid and no session.
 
-Then the request is parsed strictly, checked against the policy, the window is checked (Touch ID
-if locked), and it is sent upstream over TLS with the real token. Redirects are not followed and
+Then the request is parsed strictly, checked against the policy, the caller's approval is checked
+(Touch ID if it has none, or for its first write to a repo), and it is sent upstream over TLS with the real token. Redirects are not followed and
 `Set-Cookie` is stripped. The upstream host comes from the sealed record, never from the request.
 `proxy.log` (0600) gets one line per request, without headers, query values or bodies.
 
 ## Tiers
 
-| Tier | Window | Notes |
+Every approval belongs to one caller: a Claude Code session, your terminal app, or one other
+process. It ends when that caller exits, after 8 h, on sleep, logout or `keyling lock`.
+
+| Tier | Approval | Notes |
 |---|---|---|
-| A | 15 idle minutes, 8 h at most, closes on screen lock | gh |
-| B | one Touch ID per 8 h, survives screen lock | most API keys |
+| A | per caller; yours also ends after 15 minutes without keyboard or mouse and on screen lock | gh |
+| B | per caller, survives screen lock | most API keys |
 | C | no Touch ID | still sealed and pinned; the program never sees the value |
 
 ## GitHub policy
@@ -48,6 +51,10 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
 - **Writes** pass only on an allowlist: issues, comments, labels, assignees, pull requests,
   reviews, requested reviewers, update-branch, reactions, and Actions rerun and cancel.
 - **New private repos** on your own account pass.
+- **First write per repo**: within one caller's approval, the first allowed write to each repo asks
+  once and names it. A GraphQL mutation's target node is looked up in GitHub to find its repo; a
+  write Keyling can't place (a mutation it doesn't map, a literal or fragment input,
+  `/repositories/{id}`) asks every time.
 - **Touch ID every time**: merging, approving a review, workflow dispatch, and creating, editing
   or uploading a release. The prompt names the PR (a GraphQL merge's node id is looked up as
   owner/repo#number) or the workflow's ref and inputs. Only a caller traced to you (below) may

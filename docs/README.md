@@ -24,7 +24,7 @@ Each picture links to its page. The page has the short version; the security pag
 |---|---|
 | [Set up](setup.md) | Install, Claude Code, gh, the doctor |
 | [Sandbox](sandbox.md) | What agents can and can't do, the delete guard, secret files, prompt check |
-| [Secrets and gh](secrets-and-gh.md) | Tokens behind Touch ID, stand-ins, unlock windows, what gh may do |
+| [Secrets and gh](secrets-and-gh.md) | Tokens behind Touch ID, stand-ins, approvals per caller, what gh may do |
 | [Logins](logins.md) | Test accounts and `keyling fill` |
 | [Watch](watch.md) | What the app watches for and what to do with an alert |
 | [Alerts](alerts.md) | Discord alerts and `keyling notify` |

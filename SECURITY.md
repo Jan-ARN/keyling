@@ -49,21 +49,28 @@ caller Keyling can't trace to your terminal. When you run gh from your terminal,
 a/b"). The full list:
 [GitHub policy](docs/security/secrets-and-proxy.md#github-policy).
 
-## Unlock window and prompts
+## Approvals and prompts
 
-- One Touch ID opens a window for one secret. It closes after 15 idle minutes (configurable),
-  after 8 hours in any case, and on screen lock, sleep, logout or `keyling lock`. Some secrets use
-  a longer window (one Touch ID per 8 h) or none at all; see the
-  [tiers](docs/security/secrets-and-proxy.md#tiers).
+- One Touch ID approves one secret for one caller. A Claude Code session is its `claude` process
+  (pid and start time, so a reused pid gets nothing): its approval lasts until that process
+  exits, 8 hours at most, sleep, logout or `keyling lock`. It survives screen lock, so an agent
+  keeps working while you are away. Gh run from your own terminal lasts while you are at the Mac
+  (15 minutes without keyboard or mouse ends it, configurable) and ends on screen lock. Every
+  other caller gets its own prompt that names it. No caller uses another caller's approval.
+- Within an approval, reads pass. The first write to each repo asks once and names the repo; a
+  write Keyling can't place in a repo (some GraphQL mutations, `/repositories/{id}` paths) asks
+  every time. Merges, approvals, releases and workflow dispatch ask every time as before.
+- Some secrets need no Touch ID at all; see the [tiers](docs/security/secrets-and-proxy.md#tiers).
 - Only the Keyling agent shows prompts. Parallel callers share one prompt, prompts are at least
   10 s apart, and after 3 denials in a row Keyling stops asking for a while (30 s, doubling up to
   5 min).
 - Each prompt is one line: what it unlocks, for how long, and who asks, for example
-  `use GitHub for 15 min · asked by Claude Code · gh pr view`. Control, line-break and bidi
+  `use GitHub for Claude Code session in ~/workspace/app until it ends · asked by Claude Code · gh pr view`. Control, line-break and bidi
   characters are stripped. Claude Code is named by its code signature; other callers are named
   only when Apple or a Developer ID signed them, otherwise they read `"name" (unverified)`.
 - `KEYLING_NO_PROMPT=1` never prompts: a locked call fails fast.
-- Every change to a secret (remove, replace, window, expiry, repin, policy rule) needs Touch ID.
+- Every change to a secret (remove, replace, window, expiry, repin, policy rule) needs Touch ID,
+  and ends every approval of every caller.
 
 ## Where your data lives
 
@@ -80,8 +87,8 @@ a/b"). The full list:
 
 ## What Keyling does not stop
 
-- **Use while unlocked.** Any program running as you can use an open window through
-  `keyling exec`. Notifications and the activity log are how you notice.
+- **Use under an approval.** Any program a caller starts (npm under a Claude Code session, a
+  script in your terminal) can use that caller's approval through `keyling exec`. Notifications and the activity log are how you notice.
 - **Root or a kernel exploit.** The hardened runtime and Developer Mode staying off keep
   same-user debuggers out of Keyling's memory; root or a kernel exploit gets past that.
 - **Code you run yourself.** Repo files stay writable, so code an agent writes (a git hook, a

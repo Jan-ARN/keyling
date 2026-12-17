@@ -10,19 +10,21 @@ only ever hold a random stand-in.
 ## How it feels
 
 You run `gh pr view` as usual. The first time, Touch ID asks
-`use GitHub for 15 min · asked by Claude Code · gh pr view`. After that, gh works until the window
-closes: after 15 idle minutes, after 8 hours at most, or when the screen locks. Merging,
+`use GitHub for 15 min · asked by you in ghostty · gh pr view`. After that, your gh works while
+you are at the Mac, until 15 minutes without keyboard or mouse or the screen locks. A Claude Code
+session asks once for itself, and its approval lasts until the session ends (8 hours at most),
+screen lock included. Its first write to each repo asks once more, naming the repo. Merging,
 approving and workflow dispatch ask again each time, and the prompt names the pull request, or the
 workflow's ref and inputs. Releases ask each time too when you run gh from your terminal; agents
 and anything Keyling can't trace to your terminal can't touch them at all.
 
 <p align="center">
-  <img src="assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked with 13:15 left, its unlock window, and a warning that the token expires in 5 days" width="100%">
+  <img src="assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked, its approval time, and a warning that the token expires in 5 days" width="100%">
 </p>
 
-PostHog keys and Discord webhooks use the same proxy. Some secrets use a longer window (one Touch
-ID per 8 h) or none at all; they are still sealed and never shown to the program. Windows,
-prompts and their limits: [SECURITY.md](../SECURITY.md#unlock-window-and-prompts).
+PostHog keys and Discord webhooks use the same proxy. Some secrets ask once per caller for up to
+8 h, or not at all; they are still sealed and never shown to the program. Approvals, prompts and
+their limits: [SECURITY.md](../SECURITY.md#approvals-and-prompts).
 
 ## What happens behind it
 
