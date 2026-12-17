@@ -157,9 +157,11 @@ final class ClaudeSetupTests: XCTestCase {
 
 final class ClaudeCodeModeItemTests: XCTestCase {
     func testTitles() {
-        XCTAssertEqual(ClaudeCodeModeItem.title(.sandbox, codeFolders: ["workspace", "src/a"]), "Claude Code: sandbox in ~/workspace, ~/src/a")
-        XCTAssertEqual(ClaudeCodeModeItem.title(.popup, codeFolders: ["workspace"]), "Claude Code: popup only")
-        XCTAssertEqual(ClaudeCodeModeItem.title(.off, codeFolders: ["workspace"]), "Claude Code: not guarded (keyling setup claude)")
+        let sandbox = ClaudeCodeModeItem.row(.sandbox, codeFolders: ["workspace", "src/a"])
+        XCTAssertEqual([sandbox.title, sandbox.subtitle], ["Claude Code: Sandbox", "~/workspace, ~/src/a"])
+        XCTAssertEqual(ClaudeCodeModeItem.row(.popup, codeFolders: ["workspace"]).title, "Claude Code: Popup Only")
+        let off = ClaudeCodeModeItem.row(.off, codeFolders: ["workspace"])
+        XCTAssertEqual([off.title, off.subtitle], ["Claude Code: Not Guarded", "Run keyling setup claude"])
         XCTAssertEqual(ClaudeSetup.currentMode(nil), .off)
         XCTAssertEqual(ClaudeSetup.currentMode(Data(#"{"env":{"KEYLING_SHELL_PREFIX_OFF":"/u/keyling-shell"}}"#.utf8)), .off)
     }
