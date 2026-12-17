@@ -41,12 +41,8 @@ usage:
   keyling notify "<message>"
       Tell the user you are blocked and why. On their Discord while they are away, else a Mac notification.
       At most 200 characters; links, mentions and keys are removed; a few per hour.
-  keyling prompt-check
-      Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json
-      to stop prompts that contain a key before they reach the model.
-  keyling sandbox-hint
-      Claude Code hook: add `keyling sandbox-hint` as a PostToolUse and PostToolUseFailure command (matcher Bash) so agents learn that
-      an "Operation not permitted" came from Keyling.
+  keyling prompt-check | sandbox-hint | delete-guard
+      Claude Code hooks; `keyling setup claude` adds them to ~/.claude/settings.json.
   keyling            (no arguments) opens the app
 
 exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later, 77 refused by policy, 1 other
@@ -58,7 +54,7 @@ var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage 
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
     /// Commands whose second word picks a subcommand.
-    static let groups: Set = ["secret", "config", "policy", "sandbox"]
+    static let groups: Set = ["secret", "policy", "sandbox"]
 
     /// The words to look up, or nil when `args` doesn't ask for help.
     static func request(_ args: [String]) -> [String]? {
@@ -287,7 +283,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             try SecretCLI.run(raw)
             return 0
         }
-        // Unknown commands only print the usage, so their words are not checked.
+        // `sandbox` parses its own words.
         let args = CommandArgs.login[command] == nil ? CommandArgs() : try CommandArgs(login: command, Array(raw.dropFirst()))
         switch command {
         case "list": try list(json: args.flags.contains("json"))
