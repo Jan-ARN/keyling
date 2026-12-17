@@ -196,9 +196,18 @@ enum ShellSandbox {
     /// write lands on, so a rule for the link alone would leave its target open. Read when the
     /// profile is built, for each call.
     static func linkTargets(home: String) -> (files: [String], folders: [String]) {
+        // A file that isn't there yet would be created through the nearest folder that is.
+        let resolved = { (path: String) -> String? in
+            var existing = path, rest: [String] = []
+            while Doctor.resolvedPath(existing) == nil, existing.count > home.count {
+                rest.insert((existing as NSString).lastPathComponent, at: 0)
+                existing = (existing as NSString).deletingLastPathComponent
+            }
+            return Doctor.resolvedPath(existing).map { ([$0] + rest).joined(separator: "/") }
+        }
         let target = { (relative: String) -> String? in
             let path = home + "/" + relative
-            return Doctor.resolvedPath(path).flatMap { $0 == path || $0 == DeleteGuard.canonical(home) + "/" + relative ? nil : $0 }
+            return resolved(path).flatMap { $0 == path || $0 == DeleteGuard.canonical(home) + "/" + relative ? nil : $0 }
         }
         // The settings files' rule is a pattern that a dotfiles path (`dotfiles/claude/settings.json`) misses.
         let settings = [".claude/settings.json", ".claude/settings.local.json"]

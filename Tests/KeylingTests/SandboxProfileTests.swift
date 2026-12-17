@@ -71,7 +71,9 @@ final class SandboxProfileTests: XCTestCase {
         try fm.createSymbolicLink(atPath: home + "/.zshrc", withDestinationPath: dotfiles + "/zshrc")
         try fm.createSymbolicLink(atPath: home + "/.claude", withDestinationPath: dotfiles + "/claude")
         let support = home + "/Library/Application Support/Keyling"
-        for path in [dotfiles + "/zshrc", dotfiles + "/claude/hooks/pre.sh", dotfiles + "/claude/settings.json"] {
+        // Not there yet: creating it goes through the linked folder too.
+        for path in [dotfiles + "/zshrc", dotfiles + "/claude/hooks/pre.sh", dotfiles + "/claude/settings.json",
+                     dotfiles + "/claude/settings.local.json", dotfiles + "/claude/plugins/x/hook.sh"] {
             XCTAssertTrue(ShellSandbox.isProtected(path, home: home, support: support), path)
             let rules = ShellSandbox.protectedWrites(home: home, support: support)
             XCTAssertTrue(rules.contains { rule in
