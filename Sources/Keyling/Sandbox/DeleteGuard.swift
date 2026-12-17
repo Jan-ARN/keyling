@@ -61,6 +61,9 @@ enum DeleteGuard {
     /// can't be passed: its work file has a random name the sandbox refuses to rename.)
     static let inPlaceEditPatterns: [NSRegularExpression] = [#"\bsed\b[^\n;&|]*\s-[A-Za-z]*i"#].map(regex)
 
+    /// A plain `mv`: in the code folders the sandbox refuses it like a delete, so it gets a pass too.
+    static let movePattern = regex(#"(^|[\s;&|(])(command\s+|exec\s+)?(/bin/)?(?<!git\s)mv\s"#)
+
     static func looksLikeDelete(_ command: String) -> Bool {
         matches(deletePatterns, command) || matches(scriptPatterns, command) || matches(inPlaceEditPatterns, command)
     }
@@ -287,6 +290,8 @@ enum DeleteGuard {
         var tool: String
         /// Absolute, or "" when the command passed an empty argument.
         var path: String
+        /// For `mv`: where the source lands (inside the destination when that is a folder).
+        var movedTo: String? = nil
     }
 
     struct Preview {
@@ -444,17 +449,38 @@ enum DeleteGuard {
     exit 0
     """#
 
+    /// `mv` records each source with where it would land.
+    private static let mvStub = #"""
+    #!/bin/bash
+    : >> "$KEYLING_DELETE_LOG.reached"
+    ops=(); end=0
+    for a in "$@"; do
+      if (( ! end )) && [[ $a == -- ]]; then end=1; continue; fi
+      if (( ! end )) && [[ $a == -?* ]]; then continue; fi
+      ops+=("$a")
+    done
+    n=${#ops[@]}
+    (( n >= 2 )) || exit 0
+    dest=${ops[n-1]}
+    for src in "${ops[@]:0:n-1}"; do
+      s=${src%/}
+      if [[ -d $dest || $dest == */ ]]; then land=${dest%/}/${s##*/}; else land=$dest; fi
+      printf 'mv\t%s\t%s\t%s\0' "$(pwd -P)" "$src" "$land" >> "$KEYLING_DELETE_LOG"
+    done
+    exit 0
+    """#
+
     private static let quietStub = "#!/bin/sh\nexit 0\n"
     private static let reachedStub = "#!/bin/sh\n: >> \"$KEYLING_DELETE_LOG.reached\"\nexit 0\n"
     private static let refuseStub = "#!/bin/sh\nexit 1\n"
 
     private static let stubs: [String: String] = {
-        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub, "sed": sedStub]
+        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub, "sed": sedStub, "mv": mvStub]
         for tool in ["rm", "rmdir", "unlink", "shred", "srm"] { s[tool] = recorder }
         for tool in ["open", "osascript", "say", "afplay", "pbcopy", "launchctl", "killall", "pkill", "kill",
                      "curl", "wget", "ssh", "scp", "gh", "keyling", "claude", "npm", "npx", "pnpm", "yarn", "bun",
                      "trash"] { s[tool] = quietStub }
-        for tool in ["diskutil", "dd", "mv"] { s[tool] = reachedStub }
+        for tool in ["diskutil", "dd"] { s[tool] = reachedStub }
         for tool in ["sudo", "shutdown", "reboot", "halt"] { s[tool] = refuseStub }
         return s
     }()
@@ -562,14 +588,16 @@ enum DeleteGuard {
             let fields = String(decoding: entry, as: UTF8.self).components(separatedBy: "\t")
             guard fields.count >= 3 else { continue }
             let tool = fields[0], cwd = fields[1]
-            let raw = fields[2...].joined(separator: "\t")
-            let path: String
-            if raw.isEmpty {
-                path = ""
-            } else {
-                let joined = raw.hasPrefix("/") ? raw : (cwd as NSString).appendingPathComponent(raw)
-                path = URL(fileURLWithPath: joined).standardized.path
+            let absolute = { (raw: String) in
+                raw.isEmpty ? "" : URL(fileURLWithPath: raw.hasPrefix("/") ? raw : (cwd as NSString).appendingPathComponent(raw)).standardized.path
             }
+            if tool == "mv" {
+                guard fields.count >= 4 else { continue }
+                targets.append(Target(tool: tool, path: absolute(fields[2..<(fields.count - 1)].joined(separator: "\t")),
+                                      movedTo: absolute(fields[fields.count - 1])))
+                continue
+            }
+            let path = absolute(fields[2...].joined(separator: "\t"))
             if seen.insert(tool + "\t" + path).inserted { targets.append(Target(tool: tool, path: path)) }
         }
         return targets
@@ -912,7 +940,8 @@ enum DeleteGuard {
                                 log: "approved git change\n" + log, issuePass: issuePass)
             }
         }
-        guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
+        let moves = sandboxed && matches([movePattern], input.command)
+        guard input.tool == "Bash", looksLikeDelete(input.command) || moves else { return Decision(code: 0) }
 
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
@@ -926,6 +955,11 @@ enum DeleteGuard {
         let allowedNames = SandboxCLI.loadAllowed(support: support)
         // In a code folder its projects start one level down, whatever their name; elsewhere a folder in home.
         let inRoots = { (path: String) in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
+        preview.targets = preview.targets.flatMap { target -> [Target] in
+            guard target.tool == "mv" else { return [target] }
+            let move = moveLosses(target, sandboxed: sandboxed, isGuarded: inRoots)
+            return move.lost.map { Target(tool: "mv", path: $0) } + move.kept.map { Target(tool: "mv in repo", path: $0) }
+        }
         var guarded = preview.targets.map { canonical($0.path) }
             .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: inRoots($0) ? codeFolders : nil,
                                                                   allowedNames: inRoots($0) ? allowedNames : []) }
@@ -936,11 +970,12 @@ enum DeleteGuard {
             // Unforced, git refuses to remove a worktree with changes or untracked files; its commits stay in the repo.
             let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
             let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
-            // An edit in place replaces a file with new content, which writing to it could do as well.
-            // Not when another tool in the call deletes the same file: the pass would let that go too.
-            let deleted = Set(preview.targets.filter { $0.tool != "sed -i" }.map { canonical($0.path) })
-            let edited = Set(preview.targets.filter { $0.tool == "sed -i" }.map { canonical($0.path) }.filter(isRegularFile))
-                .subtracting(deleted)
+            // An edit in place replaces a file with new content, which writing to it could do as well, and a
+            // move inside its repo keeps the content. Not when another tool in the call deletes the same
+            // file: the pass would let that go too.
+            let keepsContent = { (t: Target) in (t.tool == "sed -i" && isRegularFile(t.path)) || t.tool == "mv in repo" }
+            let deleted = Set(preview.targets.filter { !keepsContent($0) && $0.tool != "sed -i" }.map { canonical($0.path) })
+            let edited = Set(preview.targets.filter(keepsContent).map { canonical($0.path) }).subtracting(deleted)
             guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || edited.contains($0)
                 || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }
@@ -1058,6 +1093,30 @@ enum DeleteGuard {
         }
     }
 
+    static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// What a move takes away: its source, unless it stays in its repo (git sees a rename and the
+    /// content is still there), and a file it lands on. Only where the kernel guards moves, except
+    /// a move into /dev/null, which deletes everywhere.
+    static func moveLosses(_ move: Target, sandboxed: Bool, isGuarded: (String) -> Bool) -> (lost: [String], kept: [String]) {
+        let source = canonical(move.path), landing = canonical(move.movedTo ?? "")
+        if landing == "/dev/null" { return ([source], []) }
+        guard sandboxed, !landing.isEmpty else { return ([], []) }
+        var lost: [String] = [], kept: [String] = []
+        if isGuarded(source) {
+            let repo = ShellSandbox.repoRoot((source as NSString).deletingLastPathComponent)
+            let staysInRepo = repo != nil && repo == ShellSandbox.repoRoot((landing as NSString).deletingLastPathComponent)
+                && source != repo && !"\(source)/\(landing)".split(separator: "/").contains(".git")
+            if staysInRepo { kept.append(source) } else { lost.append(source) }
+        }
+        var info = stat()
+        if landing != source, isGuarded(landing), lstat(landing, &info) == 0 { lost.append(landing) }
+        return (lost, kept)
+    }
+
     static func isRegularFile(_ path: String) -> Bool {
         var info = stat()
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
@@ -1083,13 +1142,25 @@ enum DeleteGuard {
             if words.first == "cd" {
                 guard segment.movesTheRest else { return nil }
                 dir = ShellSandbox.resolve(words[1], from: dir, home: home)
-            } else if let tool = words.first, deleteTools.contains(tool) {
+            } else if let tool = words.first, deleteTools.contains(tool) || tool == "mv" {
                 var end = false
+                var operands: [String] = []
                 for word in words.dropFirst() {
                     if !end && word == "--" { end = true; continue }
                     if !end && word.count > 1 && word.hasPrefix("-") { continue }
-                    let path = ShellSandbox.resolve(word, from: dir, home: home)
-                    targets.append(Target(tool: tool, path: word.isEmpty ? "" : URL(fileURLWithPath: path).standardized.path))
+                    operands.append(word)
+                }
+                let absolute = { (word: String) in word.isEmpty ? "" : URL(fileURLWithPath: ShellSandbox.resolve(word, from: dir, home: home)).standardized.path }
+                guard tool == "mv" else {
+                    targets += operands.map { Target(tool: tool, path: absolute($0)) }
+                    continue
+                }
+                guard let destination = operands.last, operands.count >= 2 else { continue }
+                let intoFolder = destination.hasSuffix("/") || isFolder(absolute(destination))
+                for source in operands.dropLast() {
+                    let name = URL(fileURLWithPath: absolute(source)).lastPathComponent
+                    targets.append(Target(tool: tool, path: absolute(source),
+                                          movedTo: intoFolder ? absolute(destination) + "/" + name : absolute(destination)))
                 }
             } else if words.first == "git" ? matches(gitDeletePatterns, words.joined(separator: " "))
                         : looksLikeDelete(words.joined(separator: " ")) {

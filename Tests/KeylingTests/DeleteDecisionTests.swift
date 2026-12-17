@@ -194,6 +194,55 @@ final class DeleteDecisionTests: XCTestCase {
         }
     }
 
+    private func moved(_ source: String, to landing: String) -> DeleteGuard.Preview {
+        var preview = DeleteGuard.Preview(targets: [DeleteGuard.Target(tool: "mv", path: source, movedTo: landing)])
+        preview.reached = true
+        return preview
+    }
+
+    /// Sandboxed, a move in the code folders needs a pass like a delete. Inside its repo the content
+    /// stays, so it goes without asking; what it replaces or takes out of the repo is judged as a delete.
+    func testAMoveInsideItsRepoGoesWithoutAsking() throws {
+        let rename = decide("mv src/a.rs src/b.rs", preview: moved(app + "/src/a.rs", to: app + "/src/b.rs"))
+        XCTAssertNil(rename.asked)
+        XCTAssertEqual(rename.passed, [app + "/src/a.rs"])
+        XCTAssertEqual(rename.decision.code, 0)
+
+        try "old".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/src/b.rs")
+        let over = decide("mv src/a.rs src/b.rs", preview: moved(app + "/src/a.rs", to: app + "/src/b.rs"))
+        XCTAssertEqual(over.asked?.items.map(\.path), ["~/workspace/app/src/b.rs"], "it replaces b.rs")
+
+        let out = decide("mv src/a.rs ~/Documents/", preview: moved(app + "/src/a.rs", to: home + "/Documents/a.rs"))
+        XCTAssertEqual(out.asked?.items.map(\.path), ["~/workspace/app/src/a.rs"], "it leaves the repo")
+
+        XCTAssertEqual(decide("mv ~/Documents/x ~/Desktop/x", preview: moved(home + "/Documents/x", to: home + "/Desktop/x")).decision.output, "",
+                       "the kernel doesn't guard moves outside the code folders")
+        XCTAssertNil(decide("mv src/a.rs ~/Documents/", sandboxed: false, preview: moved(app + "/src/a.rs", to: home + "/Documents/a.rs")).asked,
+                     "popup-only mode doesn't guard moves")
+        XCTAssertNotNil(decide("mv src/a.rs /dev/null", sandboxed: false, preview: moved(app + "/src/a.rs", to: "/dev/null")).asked)
+    }
+
+    func testThePreviewListsWhereAMoveLands() throws {
+        try FileManager.default.createDirectory(atPath: app + "/out", withIntermediateDirectories: true)
+        let bin = URL(fileURLWithPath: root + "/bin"), log = root + "/log"
+        try DeleteGuard.writeStubs(to: bin)
+        FileManager.default.createFile(atPath: log, contents: nil)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [bin.path + "/mv", "-f", "src/a.rs", "src/", "out"]
+        p.currentDirectoryURL = URL(fileURLWithPath: app)
+        p.environment = ["KEYLING_DELETE_LOG": log]
+        try p.run()
+        p.waitUntilExit()
+        let targets = DeleteGuard.parseLog(try Data(contentsOf: URL(fileURLWithPath: log)))
+        XCTAssertEqual(targets, [DeleteGuard.Target(tool: "mv", path: app + "/src/a.rs", movedTo: app + "/out/a.rs"),
+                                 DeleteGuard.Target(tool: "mv", path: app + "/src", movedTo: app + "/out/src")])
+        XCTAssertEqual(DeleteGuard.literalDeleteTargets("mkdir -p new && mv src/a.rs new/", cwd: app, home: home),
+                       [DeleteGuard.Target(tool: "mv", path: app + "/src/a.rs", movedTo: app + "/new/a.rs")])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: app + "/src/a.rs"), "the stub moves nothing")
+    }
+
     func testLiteralDeleteTargets() {
         let targets = { (command: String) in DeleteGuard.literalDeleteTargets(command, cwd: self.app, home: self.home)?.map(\.path) }
         XCTAssertEqual(targets("touch m && rm -rf ~/Documents/x"), [home + "/Documents/x"])

@@ -42,7 +42,8 @@ enum AgentRules {
                            "Free to delete under ~: " + sandbox.rebuildableHomePaths.joined(separator: ", "),
                            "Never, even with approval: git objects, refs and logs.",
                            "Delete in a chain, script or variable: run the rm with the real paths alone in its own Bash call.",
-                           "perl -pi, swift format -i, --write tools that rename, mv over a file: use the Edit tool or write the file in place.",
+                           "mv: a plain mv goes through when it stays in its repo; what it replaces or takes out of the repo counts as a delete.",
+                           "perl -pi, swift format -i, --write tools that rename: use the Edit tool or write the file in place.",
                            "swift build / swift test: add --disable-sandbox (sandboxes can't nest).",
                            "xcodebuild: not possible inside the sandbox; ask the user to run it in their terminal.",
                            "A tool deletes a folder it generates: ask the user to run `keyling sandbox allow <folder name>`."]),
@@ -143,9 +144,9 @@ enum AgentRules {
         - git checkout/switch/pull/merge/rebase/stash: in a call of git commands and read-only programs \
         (ls, echo, grep, head, tail, wc; pipes into them are fine). Other programs only after the git commands, with && \
         (`git pull && npm install`). No loops, variables, $() or `git -c` in that call.
-        - Delete with a plain `rm <real paths>` in its own Bash call; files git can restore or made this session go through, \
-        others ask the user. Never delete another way after a refusal.
-        - Don't save by renaming over a file (perl -pi, swift format -i, mv over a file): use the Edit tool. `sed -i` works.
+        - Delete or move with a plain `rm`/`mv <real paths>` in its own Bash call; files git can restore or made this session \
+        go through, others ask the user. Never delete another way after a refusal.
+        - Don't save by renaming over a file (perl -pi, swift format -i): use the Edit tool. `sed -i` works.
         - `swift build` and `swift test` need --disable-sandbox. xcodebuild can't run here: ask the user.
         - ps and top can't start: use `pgrep -fl <name>`.
         - gh "is locked" or "Needs the user": tell the user and wait. "queued for the user's approval as #N": not done yet; \
