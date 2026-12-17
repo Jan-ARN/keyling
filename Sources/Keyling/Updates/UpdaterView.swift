@@ -37,7 +37,19 @@ struct UpdateView: View {
         .padding(.bottom, 20)
         .frame(width: Self.width, alignment: .leading)
         .background(Theme.background)
-        .animation(.easeInOut(duration: 0.2), value: center.activity)
+        .animation(Motion.change, value: phase)
+    }
+
+    /// What the window shows, without the build output: every batch of log lines changes
+    /// `center.activity`, and animating the whole window on each made the bar and labels stutter.
+    private var phase: String {
+        switch center.activity {
+        case .running(let p): "running \(p.stage.rawValue)"
+        case .failed: "failed"
+        case .fallback: "fallback"
+        case .checking: "checking"
+        case .idle: "idle"
+        }
     }
 
     // MARK: Header
@@ -162,7 +174,7 @@ struct UpdateView: View {
 
     private func running(_ p: UpdateProgress) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            ProgressBar(fraction: p.fraction)
+            ProgressTrack(fraction: p.fraction, working: p.stage != .restarting)
             HStack(spacing: 0) {
                 ForEach(UpdateStage.route(prebuilt: p.prebuilt), id: \.self) { stage in
                     StageLabel(stage: stage, current: p.stage)
@@ -205,7 +217,7 @@ struct UpdateView: View {
     private func details(_ log: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                detailsOpen.toggle()
+                withAnimation(Motion.change) { detailsOpen.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
@@ -229,6 +241,7 @@ struct UpdateView: View {
                 .defaultScrollAnchor(.bottom)
                 .frame(height: 160)
                 .background(Theme.well, in: .rect(cornerRadius: 10))
+                .transition(.arrive)
             }
         }
     }
@@ -277,41 +290,22 @@ struct UpdateView: View {
     }
 }
 
-/// One named stage under the progress bar: done, current or still ahead.
+/// One named stage under the progress bar: done, current or still ahead. The mark sits in a fixed
+/// slot and the weight never changes, so the labels hold still as the stages pass.
 private struct StageLabel: View {
     let stage: UpdateStage
     let current: UpdateStage
 
     var body: some View {
-        HStack(spacing: 4) {
-            if stage < current {
-                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
-            }
+        HStack(spacing: 5) {
+            Image(systemName: stage < current ? "checkmark.circle.fill" : stage == current ? "circle.inset.filled" : "circle")
+                .font(.system(size: 10, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 12)
             Text(stage == .downloading ? "Download" : stage == .verifying ? "Check" : stage.title)
         }
-        .font(.caption.weight(stage == current ? .semibold : .regular))
+        .font(.caption.weight(.medium))
         .foregroundStyle(stage == current ? Theme.accent : stage < current ? Theme.muted : Theme.faint)
         .lineLimit(1)
-    }
-}
-
-/// The update's bar in the accent, whether or not the window is key (the system bar greys out).
-private struct ProgressBar: View {
-    let fraction: Double
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.well)
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .top, endPoint: .bottom))
-                    .frame(width: max(geo.size.width * min(max(fraction, 0), 1), 6))
-            }
-        }
-        .frame(height: 6)
-        .animation(.easeOut(duration: 0.3), value: fraction)
-        .accessibilityElement()
-        .accessibilityLabel("Progress")
-        .accessibilityValue("\(Int(fraction * 100)) percent")
     }
 }

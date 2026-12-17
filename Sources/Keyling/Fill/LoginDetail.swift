@@ -69,11 +69,11 @@ struct AccountDetail: View {
         }
         .safeAreaInset(edge: .bottom) {
             if original == nil || hasUnsavedChanges {
-                actionBar.transition(.move(edge: .bottom).combined(with: .opacity))
+                actionBar.transition(.arrive(from: .bottom))
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: draft)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: hasUnsavedChanges)
+        .animation(Motion.fade, value: draft)
+        .animation(Motion.change, value: hasUnsavedChanges)
         .confirmationDialog("Delete \(draft.name)?", isPresented: $confirmDelete) {
             Button("Delete from Keychain", role: .destructive) {
                 if let original, store.perform({ try Keychain.delete(original.id) }) {
@@ -273,7 +273,7 @@ struct AccountDetail: View {
         draft.meta.servers = AccountMeta.cleanServers(draft.meta.servers + AccountMeta.splitServers(serverPending))
         serverPending = ""
         if validationError != nil {
-            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            withAnimation(Motion.shake) { shake += 1 }
             return
         }
         let ok: Bool
@@ -335,7 +335,7 @@ struct ServerField: View {
                     return .handled
                 }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: servers)
+        .animation(Motion.change, value: servers)
     }
 
     private func commit() {

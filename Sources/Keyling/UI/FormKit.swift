@@ -103,7 +103,7 @@ struct FormRow<Content: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .contentShape(Rectangle())
-        .animation(.easeOut(duration: 0.15), value: focused)
+        .animation(Motion.quick, value: focused)
     }
 }
 
@@ -142,7 +142,7 @@ struct PillPicker<Value: Hashable, Content: View>: View {
         HStack(spacing: 2) {
             ForEach(options, id: \.self) { option in
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { selection = option }
+                    withAnimation(Motion.change) { selection = option }
                 } label: {
                     label(option)
                         .lineLimit(1)
@@ -344,7 +344,7 @@ struct ActionBar<Buttons: View>: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .modifier(Shake(animatableData: CGFloat(shake)))
+                        .shake(shake)
                         .transition(.opacity)
                 }
                 Spacer(minLength: 12)
@@ -358,7 +358,7 @@ struct ActionBar<Buttons: View>: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.surface)
-        .animation(.easeInOut(duration: 0.2), value: message)
+        .animation(Motion.fade, value: message)
     }
 }
 
@@ -370,7 +370,7 @@ struct TerminalDisclosure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
+                withAnimation(Motion.change) { open.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right")
@@ -394,7 +394,7 @@ struct TerminalDisclosure: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.arrive)
             }
         }
     }

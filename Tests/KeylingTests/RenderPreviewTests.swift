@@ -87,4 +87,27 @@ final class MascotLayoutTests: XCTestCase {
         XCTAssertEqual(MascotPose.at(t0.addingTimeInterval(3), awake: true, wiggleFrom: t0.addingTimeInterval(1)).dx, 0)
         XCTAssertNotNil(MascotPose.at(t0, awake: false, wiggleFrom: nil).snooze)
     }
+
+    /// The mascot's timeline ticks only at `nextChange`, so the drawn frame must hold in between.
+    func testPoseHoldsUntilItsNextChange() {
+        /// What the frame shows: the z's move in sixths of their cycle.
+        func drawn(_ pose: MascotPose) -> [Double] {
+            [pose.awake ? 1 : 0, pose.blink ? 1 : 0, Double(pose.dx), pose.snooze.map { ($0 * 6).rounded(.down) } ?? -1]
+        }
+        let start = Date(timeIntervalSinceReferenceDate: 1000 * MascotPose.blinkEvery - 0.3)
+        for awake in [true, false] {
+            let wiggle = awake ? start.addingTimeInterval(1) : nil
+            var t = start
+            var changes = 0
+            while t < start.addingTimeInterval(12) {
+                let next = MascotPose.nextChange(after: t, awake: awake, wiggleFrom: wiggle)
+                XCTAssertGreaterThan(next, t)
+                XCTAssertEqual(drawn(MascotPose.at(t, awake: awake, wiggleFrom: wiggle)),
+                               drawn(MascotPose.at(next.addingTimeInterval(-0.002), awake: awake, wiggleFrom: wiggle)), "awake \(awake) at \(t)")
+                t = next
+                changes += 1
+            }
+            XCTAssertLessThan(changes, awake ? 16 : 25, "a few frames a second at most, not twenty")
+        }
+    }
 }

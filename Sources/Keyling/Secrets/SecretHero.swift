@@ -33,7 +33,7 @@ struct SecretHero: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(tint: secret.unlocked ? Theme.accent : nil)
         .onGeometryChange(for: Bool.self) { $0.size.width < Self.stackBelow } action: { narrow = $0 }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: secret.unlocked)
+        .animation(Motion.change, value: secret.unlocked)
     }
 
     private func art(size: CGFloat) -> some View {

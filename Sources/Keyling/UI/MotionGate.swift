@@ -15,10 +15,11 @@ struct MotionGate<Content: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.assumesWindowVisible) private var assumesWindowVisible
     @State private var windowVisible = true
     @State private var settled = false
 
-    private var inFront: Bool { windowVisible && appearsActive && !reduceMotion }
+    private var inFront: Bool { (windowVisible || assumesWindowVisible) && appearsActive && !reduceMotion }
 
     var body: some View {
         content(inFront && !settled)
@@ -34,9 +35,15 @@ struct MotionGate<Content: View>: View {
     }
 }
 
+extension EnvironmentValues {
+    /// For the idle CPU test: a test runner's windows count as covered, and the test needs to say
+    /// when a window is shown.
+    @Entry var assumesWindowVisible = false
+}
+
 /// Whether the window holding this view is visible at all: not minimized, not fully covered, not
 /// hidden with its app.
-private struct WindowVisibility: NSViewRepresentable {
+struct WindowVisibility: NSViewRepresentable {
     let changed: (Bool) -> Void
 
     func makeNSView(context: Context) -> Probe {
