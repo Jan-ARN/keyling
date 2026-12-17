@@ -331,11 +331,43 @@ struct MascotPose: Equatable {
         guard awake else { return MascotPose(awake: false, snooze: t.truncatingRemainder(dividingBy: snoozeCycle) / snoozeCycle) }
         var pose = MascotPose(awake: true)
         if let wiggleFrom {
-            let step = Int(time.timeIntervalSince(wiggleFrom) / wiggleStep)
+            let step = Int((time.timeIntervalSince(wiggleFrom) / wiggleStep).rounded(.down))
             if step >= 0, step < wiggle.count { pose.dx = wiggle[step] }
         }
         pose.blink = pose.dx == 0 && t.truncatingRemainder(dividingBy: blinkEvery) < blinkLength
         return pose
+    }
+
+    /// The first moment after `time` at which `at` gives a different pose: a blink's edges, a
+    /// wiggle step, a z's step. The pose holds between them, so nothing needs drawing in between.
+    static func nextChange(after time: Date, awake: Bool, wiggleFrom: Date?) -> Date {
+        let t = time.timeIntervalSinceReferenceDate
+        func next(every period: Double, offset: Double = 0) -> Double { ((t - offset) / period).rounded(.down) * period + offset + period }
+        // A whisker past the edge, so the next frame lands on the new pose and not on the old one's last instant.
+        let nudge = 0.001
+        guard awake else { return Date(timeIntervalSinceReferenceDate: next(every: snoozeCycle / 6) + nudge) }
+        var candidates = [next(every: blinkEvery), next(every: blinkEvery, offset: blinkLength)]
+        if let wiggleFrom {
+            let start = wiggleFrom.timeIntervalSinceReferenceDate
+            candidates += (0...wiggle.count).map { start + Double($0) * wiggleStep }.filter { $0 > t }
+        }
+        return Date(timeIntervalSinceReferenceDate: candidates.min()! + nudge)
+    }
+}
+
+/// Ticks only when the mascot's pose changes: about twice per blink instead of twenty times a second.
+private struct MascotSchedule: TimelineSchedule {
+    let awake: Bool
+    let wiggleFrom: Date?
+    let paused: Bool
+
+    func entries(from start: Date, mode: Mode) -> AnyIterator<Date> {
+        var next: Date? = start
+        return AnyIterator {
+            guard let date = next else { return nil }
+            next = paused ? nil : MascotPose.nextChange(after: date, awake: awake, wiggleFrom: wiggleFrom)
+            return date
+        }
     }
 }
 
@@ -364,7 +396,7 @@ struct AnimatedMascot: View {
                 frame(MascotPose(awake: awake))
             } else {
                 MotionGate(isAmbient: true, restartOn: awake) { moving in
-                    TimelineView(.animation(minimumInterval: 0.05, paused: !moving)) { timeline in
+                    TimelineView(MascotSchedule(awake: awake, wiggleFrom: wiggleFrom, paused: !moving)) { timeline in
                         let pose = MascotPose.at(timeline.date, awake: awake, wiggleFrom: wiggleFrom)
                         frame(moving ? pose : MascotPose(awake: awake, snooze: pose.snooze))
                     }
@@ -398,8 +430,8 @@ struct AnimatedMascot: View {
         if let phase = pose.snooze { drawSnooze(phase, in: context, pixel: s, origin: origin) }
     }
 
-    /// Two z's rising from the top right of the face into the empty space above the shaft,
-    /// stepping one sprite pixel at a time and fading as they go.
+    /// Two z's rising from the top right of the face into the empty space above the shaft, in held
+    /// steps of one sprite pixel, dimming on the last step.
     private static func drawSnooze(_ phase: Double, in context: GraphicsContext, pixel s: CGFloat, origin: CGPoint) {
         let z = Sprites.snooze
         for (strength, offset) in [(0.8, 0.0), (0.55, 0.5)] {
@@ -407,7 +439,7 @@ struct AnimatedMascot: View {
             let rise = CGFloat(Int(p * 3))
             // From just above the shaft (rows 1-4) up to the spare row above the key, drifting right.
             let at = CGPoint(x: origin.x + (15 + rise * 3) * s, y: origin.y + (1 - rise) * s)
-            let opacity = p < 0.67 ? strength : strength * (1 - (p - 0.67) / 0.33)
+            let opacity = rise < 2 ? strength : strength * 0.4
             z.draw(pixelSize: s, origin: at) { rect, color in
                 context.fill(Path(rect.insetBy(dx: -0.25, dy: -0.25)), with: .color(Color(cgColor: color).opacity(opacity)))
             }
