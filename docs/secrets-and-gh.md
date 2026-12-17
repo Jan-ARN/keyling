@@ -37,7 +37,7 @@ keeps working. Releases never queue: agents can't touch them at all.
 The menu bar shows how many wait ("2 queued"). The menu and the Home page of the Keyling window
 list each in plain words: what, which repo and pull request, the Claude Code session that asked,
 and when. Approve or reject each, or approve all of them; one Touch ID runs the batch, and the
-prompt names every action again, or their numbers when they don't fit. Before each runs, Keyling checks the policy and the gh secret
+prompt names every action again by number, and in words as far as they fit. Before each runs, Keyling checks the policy and the gh secret
 again and skips a pull request that was closed or got new commits since. Results stay in the list
 for a day; waiting entries expire after 24 hours. `keyling queue` does the same from a terminal.
 

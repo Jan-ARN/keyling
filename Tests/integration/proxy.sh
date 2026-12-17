@@ -290,7 +290,7 @@ p0=$(prompts)
 for _ in $(seq 150); do grep -q '#3' "$T/approve.out" 2>/dev/null && break; sleep 0.1; done
 out=$(cat "$T/approve.out")
 expect "approving three asks once" "$(( $(prompts) - p0 ))" '^1$'
-expect "…naming them" "$(tail -1 "$S/prompts.log")" '^approve 3 queued GitHub actions: comment on q/r#3; merge pull request q/r#7'
+expect "…naming them" "$(tail -1 "$S/prompts.log")" '^approve 3 queued GitHub actions \(#1, #2, #3\): comment on q/r#3; merge pull request q/r#7'
 expect "…the comment is sent" "$(grep '/repos/q/r/issues/3/comments' "$T/upstream.log" | tail -1)" 'hello'
 expect "…the merge goes out as REST with the head it was queued on" "$(grep '/repos/q/r/pulls/7/merge' "$T/upstream.log" | tail -1)" 'merge_method.*squash.*sha.*abc123'
 expect "…a closed pull request is skipped" "$out" 'skipped: the pull request is closed now'

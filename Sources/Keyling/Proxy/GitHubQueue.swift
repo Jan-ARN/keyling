@@ -164,12 +164,11 @@ final class GitHubQueue {
         }
     }
 
-    /// Every action when they fit the prompt, else their numbers: a cut-off list would hide some.
+    /// The numbers first: the prompt cuts a long text, and every action must still be named.
     static func reason(_ entries: [QueueEntry]) -> String {
         guard entries.count > 1 else { return entries.map(\.intent.summary).joined() }
-        let all = "\(entries.count) queued GitHub actions: " + entries.map(\.intent.summary).joined(separator: "; ")
-        guard ("approve " + all).count > PromptText.whatCap else { return all }
-        return "\(entries.count) queued GitHub actions " + entries.map { "#\($0.id)" }.joined(separator: ", ")
+        return "\(entries.count) queued GitHub actions (" + entries.map { "#\($0.id)" }.joined(separator: ", ") + "): "
+            + entries.map(\.intent.summary).joined(separator: "; ")
     }
 
     /// Checks again, then sends. The policy is the record's as it is now; a pull request that was
