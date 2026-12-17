@@ -33,6 +33,20 @@ final class SandboxProfileTests: XCTestCase {
             XCTAssertTrue(regexes.contains { $0.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil }, path)
         }
         XCTAssertFalse(regexes.contains { $0.firstMatch(in: home + "/.zshrc.bak", range: NSRange(location: 0, length: (home + "/.zshrc.bak").utf16.count)) != nil })
+        let fake = "/private/var/folders/ab/T/keyling-uninstall-1/.claude/settings.json"
+        XCTAssertFalse(regexes.contains { $0.firstMatch(in: fake, range: NSRange(fake.startIndex..., in: fake)) != nil }, "a test's fake home")
+    }
+
+    /// Tests build fake homes in the temp folder; their `.claude/settings.json` configures nothing.
+    func testSafetyFilesCountOnlyUnderHome() {
+        for path in [home + "/.claude/settings.json", home + "/workspace/a/.claude/settings.local.json", home + "/workspace/a/.mcp.json",
+                     home + "/workspace/a/.git/hooks/pre-push", home + "/x/.husky/pre-commit"] {
+            XCTAssertTrue(ShellSandbox.isProtected(path, home: home, support: support), path)
+        }
+        for path in ["/private/var/folders/ab/T/fake-home/.claude/settings.json", "/private/tmp/claude-501/s/.mcp.json",
+                     "/Users/someone2/.claude/settings.json", "/tmp/r/.git/hooks/pre-commit"] {
+            XCTAssertFalse(ShellSandbox.isProtected(path, home: home, support: support), path)
+        }
     }
 
     func testRebaseRunningCommandsIsNotPlain() throws {

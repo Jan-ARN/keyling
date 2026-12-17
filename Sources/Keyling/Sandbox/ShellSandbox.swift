@@ -159,6 +159,7 @@ enum ShellSandbox {
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
+    /// Only under home (`underHome`): a test's fake home in the temp folder is no one's real config.
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
@@ -168,6 +169,10 @@ enum ShellSandbox {
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName, SandboxCLI.allowedFileName,
                                         WatchDecoys.fileName, QueueFile.fileName]
 
+    static func underHome(_ pattern: String, home: String) -> String {
+        "^" + escapeRegex(home) + "(/.*)?" + pattern
+    }
+
     /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
     /// `.mcp.json` to Claude Code.
     static func protectedWrites(home: String, support: String) -> [String] {
@@ -175,7 +180,7 @@ enum ShellSandbox {
         let folder = { (path: String) in caselessRegex("^" + escapeRegex(path) + "(/|$)") }
         return protectedFiles.map { file(home + "/" + $0) }
             + protectedFolders.map { folder(home + "/" + $0) }
-            + protectedPatterns.map(caselessRegex)
+            + protectedPatterns.map { caselessRegex(underHome($0, home: home)) }
             + protectedSupportFiles.map { folder(support + "/" + $0) }
             + (Support.otherName(of: support).map { [folder($0)] } ?? [])
             + protectedSystemFolders.map(folder)
@@ -193,7 +198,7 @@ enum ShellSandbox {
         if protectedFolders.contains(where: { under(home + "/" + $0.lowercased()) }) { return true }
         if protectedSupportFiles.contains(where: { under(support + "/" + $0.lowercased()) }) { return true }
         if protectedSystemFolders.contains(where: { under($0) }) { return true }
-        return protectedPatterns.contains { path.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        return protectedPatterns.contains { path.range(of: underHome($0, home: home), options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// Where the kernel refuses deletes and renames: the code folders (nil: all of home, for the
@@ -279,8 +284,8 @@ enum ShellSandbox {
             lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
         }
         // Without this the unlink allows above would let safety files be deleted, though not written.
-        let folders = protectedPatternFolders.map(caselessRegex)
-        let patterns = (protectedPatterns.map(caselessRegex) + folders).joined(separator: " ")
+        let folders = protectedPatternFolders.map { caselessRegex(underHome($0, home: h)) }
+        let patterns = (protectedPatterns.map { caselessRegex(underHome($0, home: h)) } + folders).joined(separator: " ")
         let ancestors = protectedAncestors(home: h, support: support, codeFolders: codeFolders).map { "(literal \(q($0)))" }
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders + ancestors).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.

@@ -147,6 +147,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
         run("echo '{}' > \(home!)/workspace/app/.mcp.json")
         XCTAssertFalse(exists("/workspace/app/.mcp.json"))
+        XCTAssertEqual(run("mkdir -p \(root!)/fake/.claude && echo '{}' > \(root!)/fake/.claude/settings.json && rm \(root!)/fake/.claude/settings.json"), 0,
+                       "a fake home outside home is a test's")
         XCTAssertNotEqual(run("/usr/bin/open -g /System/Applications/Calculator.app"), 0)
         XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
         XCTAssertNotEqual(run("/bin/launchctl list"), 0)
