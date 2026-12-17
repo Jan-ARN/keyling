@@ -918,7 +918,7 @@ enum DeleteGuard {
             question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
         }
         // One approval lets the whole command run, so a chained one is shown in full.
-        if runsMoreThanTheDelete(input.command) {
+        if runsMoreThanTheDelete(withoutLeadingCd(input.command)) {
             let shown = input.command.count > 300 ? String(input.command.prefix(300)) + "…" : input.command
             let line = "The command also runs other steps:\n" + shown
             question.closing.insert(line, at: max(question.closing.count - 1, 0))

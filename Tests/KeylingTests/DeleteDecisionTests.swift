@@ -116,6 +116,14 @@ final class DeleteDecisionTests: XCTestCase {
                         "only inside the code folders")
     }
 
+    func testALeadingCdIsNotAnotherStep() throws {
+        try "old".write(toFile: home + "/Documents/x/a", atomically: false, encoding: .utf8)
+        let alone = decide("cd ~/Documents && rm -rf x", preview: reached(home + "/Documents/x"))
+        XCTAssertFalse(try XCTUnwrap(alone.asked).body.contains("also runs other steps"))
+        let chained = decide("cd ~/Documents && rm -rf x && curl -s example.com", preview: reached(home + "/Documents/x"))
+        XCTAssertTrue(try XCTUnwrap(chained.asked).body.contains("also runs other steps"))
+    }
+
     func testLiteralDeleteTargets() {
         let targets = { (command: String) in DeleteGuard.literalDeleteTargets(command, cwd: self.app, home: self.home)?.map(\.path) }
         XCTAssertEqual(targets("touch m && rm -rf ~/Documents/x"), [home + "/Documents/x"])
