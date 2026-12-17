@@ -69,7 +69,7 @@ struct LivingField: View {
     var body: some View {
         Group {
             if let fixed = debugFrame {
-                GeometryReader { geo in draw(fixed, size: geo.size, center: point(in: geo.size)) }
+                GeometryReader { geo in draw(fixed, size: geo.size) }
             } else if let still {
                 stillFrame(time: still)
             } else if reduceMotion {
@@ -89,7 +89,7 @@ struct LivingField: View {
                             let center = point(in: geo.size)
                             let now = context.date.timeIntervalSinceReferenceDate
                             let frame = engine.advance(to: live ? now : nil, size: geo.size, lens: center, unit: unit)
-                            draw(frame, size: geo.size, center: center)
+                            draw(frame, size: geo.size)
                                 .onChange(of: frame.halted) { _, halted in if halted { settled = true } }
                         }
                     }
@@ -111,6 +111,7 @@ struct LivingField: View {
             }
             settled = false
         }
+        .onChange(of: lens) { settled = false }
         .onChange(of: progress) { _, new in
             engine.setProgress(new)
             settled = false
@@ -142,14 +143,15 @@ struct LivingField: View {
             let center = point(in: geo.size)
             let still = FieldEngine()
             let frame = still.settled(mood, progress: progress, time: time, size: geo.size, lens: center, unit: unit)
-            draw(frame, size: geo.size, center: center)
+            draw(frame, size: geo.size)
         }
     }
 
     // MARK: Frame
 
-    private func draw(_ f: FieldFrame, size: CGSize, center: CGPoint) -> some View {
-        ZStack {
+    private func draw(_ f: FieldFrame, size: CGSize) -> some View {
+        let center = f.lens
+        return ZStack {
             if let library = FieldShader.library {
                 Rectangle().fill(.black).colorEffect(shader(library, f, size: size, center: center))
             } else {
@@ -278,6 +280,8 @@ struct FieldFrame: Equatable {
     var rippleAge = -1.0, rippleAmp = 0.0
     var rippleColor = Color.Resolved(red: 1, green: 0.36, blue: 0.52)
     var particles: [FieldParticle] = []
+    /// Where the lens is drawn: it glides to a new place instead of jumping there.
+    var lens = CGPoint.zero
     /// The drift has died out and nothing is left to show: the timeline may pause.
     var halted = false
 }
@@ -295,7 +299,9 @@ final class FieldEngine {
     private var last: Double?
     private var particles: [FieldParticle] = []
     private var size = CGSize.zero
-    private var lens = CGPoint.zero, unit: CGFloat = 60
+    private var lens = CGPoint.zero, lensTarget = CGPoint.zero, unit: CGFloat = 60
+    /// The next lens position is taken as it is: a new page, or no frame drawn yet.
+    private var snapLens = true
     private var random = SplitMix(seed: 0x4b65_796c)
     /// A push from a bloom or ripple set off before the first frame had a size; applied once it does.
     private var pendingPushes: [(force: Double, falloff: Double)] = []
@@ -315,6 +321,7 @@ final class FieldEngine {
 
     /// Another page: its mood, eased to, with no one-shot.
     func move(to mood: LivingField.Mood, progress: Double, now: Double) {
+        snapLens = true
         self.mood = mood
         self.progress = progress
         tgt = FieldLevels(mood, progress: progress)
@@ -383,14 +390,16 @@ final class FieldEngine {
 
     private func isSettled(_ now: Double) -> Bool {
         guard mood.hold != nil, now >= holdUntil else { return false }
-        if bloom > 0.004 || okFlash > 0.01 || rippleAge >= 0 { return false }
+        if bloom > 0.004 || okFlash > 0.01 || rippleAge >= 0 || lens != lensTarget { return false }
         return FieldLevels.keys.allSatisfy { abs(cur[keyPath: $0] - tgt[keyPath: $0]) < 0.004 }
     }
 
     /// Steps to `now` (nil: holds still, as the mockup's halted loop) and returns the frame to draw.
     func advance(to now: Double?, size: CGSize, lens: CGPoint, unit: CGFloat) -> FieldFrame {
         resize(to: size)
-        self.lens = lens
+        lensTarget = lens
+        if snapLens { self.lens = lens }
+        snapLens = false
         self.unit = unit
         if let now {
             let dt = last.map { min(0.05, max(0, now - $0)) } ?? 0
@@ -406,6 +415,7 @@ final class FieldEngine {
     func settled(_ mood: LivingField.Mood, progress: Double, time: Double, size: CGSize, lens: CGPoint, unit: CGFloat) -> FieldFrame {
         resize(to: size)
         self.lens = lens
+        lensTarget = lens
         self.unit = unit
         self.mood = mood
         tgt = FieldLevels(mood, progress: progress)
@@ -419,7 +429,7 @@ final class FieldEngine {
 
     private var frame: FieldFrame {
         FieldFrame(levels: cur, time: fieldTime, bloom: bloom, okFlash: okFlash, rippleAge: rippleAge, rippleAmp: rippleAmp,
-                   rippleColor: rippleColor, particles: particles, halted: driftTarget == 0 && drift < 0.008)
+                   rippleColor: rippleColor, particles: particles, lens: lens, halted: driftTarget == 0 && drift < 0.008)
     }
 
     private func resize(to new: CGSize) {
@@ -441,6 +451,10 @@ final class FieldEngine {
     private func step(_ dt: Double, now: Double) {
         let ease = 1 - exp(-dt * 2.2)
         for key in FieldLevels.keys { cur[keyPath: key] += (tgt[keyPath: key] - cur[keyPath: key]) * ease }
+        // Nearly there (97%) in 0.6 s.
+        let glide = 1 - exp(-dt * 6)
+        lens = CGPoint(x: lens.x + (lensTarget.x - lens.x) * glide, y: lens.y + (lensTarget.y - lens.y) * glide)
+        if hypot(lensTarget.x - lens.x, lensTarget.y - lens.y) < 0.5 { lens = lensTarget }
         bloom *= exp(-dt * 1.6); if bloom < 0.001 { bloom = 0 }
         okFlash *= exp(-dt * 0.45); if okFlash < 0.005 { okFlash = 0 }
         if rippleAge >= 0 { rippleAge += dt; if rippleAge > 3.2 { rippleAge = -1 } }
