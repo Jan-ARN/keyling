@@ -60,7 +60,9 @@ struct LivingField: View {
                 }
                 .animation(.easeInOut(duration: 0.5), value: mood)
             } else {
-                MotionGate(isAmbient: mood.isAmbient, restartOn: mood) { moving in
+                // In a hosting view of its own: each frame changes only that view, so the window's
+                // hosting view does not measure the whole page again thirty times a second.
+                SeparateHosting(environment: environment, content: MotionGate(isAmbient: mood.isAmbient, restartOn: mood) { moving in
                     let live = moving && running
                     TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { context in
                         // A paused clock's date predates a new mood, so easing towards it would show the old one.
@@ -68,7 +70,7 @@ struct LivingField: View {
                         frame(levels, time: context.date.timeIntervalSince(Self.epoch), kick: live ? kick : nil,
                               age: kick.map { context.date.timeIntervalSince($0.at) } ?? 0)
                     }
-                }
+                })
             }
         }
         .onScrollVisibilityChange(threshold: 0.05) { scrolledIn = $0 }
@@ -459,6 +461,23 @@ extension View {
                 .strokeBorder(Theme.stroke, lineWidth: 0.5)
         }
     }
+}
+
+/// SwiftUI content in an NSHostingView of its own that takes the size it is given, with the
+/// surrounding environment. ImageRenderer cannot draw it.
+struct SeparateHosting<Content: View>: NSViewRepresentable {
+    let environment: EnvironmentValues
+    let content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<AnyView> {
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<AnyView>, context: Context) { host.rootView = root }
+
+    private var root: AnyView { AnyView(content.environment(\.self, environment)) }
 }
 
 /// The field's Metal library, checked once: nil if it is missing or lacks the field's function.
