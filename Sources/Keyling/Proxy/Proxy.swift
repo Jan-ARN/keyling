@@ -190,8 +190,8 @@ enum Proxy {
         // The agent now waits for the user; Keyling tells them on Discord if that takes too long.
         AgentServer.alerts.begin(AgentServer.lockedKey(key), kind: .locked, secretId: session.id, caller: caller, pid: session.pid)
         guard !session.noPrompt else { throw locked }
-        var action = "use \(PromptText.subject(id: session.id, profile: session.policy.profile))"
-        if let repos { action += " and write to " + repos.sorted().joined(separator: ", ") }
+        let action = unlockAction(PromptText.subject(id: session.id, profile: session.policy.profile), repos: repos,
+                                  callerClass: caller.callerClass)
         let (what, window) = session.grantee.approval(action, policy: session.policy, caller: caller)
         let reason = PromptText.touchID(what, window: window, by: caller.who ?? caller.label, context: "\(head.method) \(head.path)")
         let asked = Date()
@@ -208,6 +208,13 @@ enum Proxy {
         // Another request of the same grantee may have opened it while this one waited.
         guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
         return value
+    }
+
+    /// An unlock that also approves a write says so, and how far that write approval reaches.
+    static func unlockAction(_ subject: String, repos: Set<String>?, callerClass: CallerClass) -> String {
+        guard let repos else { return "use \(subject)" }
+        let reach = callerClass == .claudeCode ? " (all Claude Code sessions, 12 h)" : ""
+        return "use \(subject) and write to " + repos.sorted().joined(separator: ", ") + reach
     }
 
     /// The first write to a repo in a grant asks once, naming the repo. A write Keyling can't place

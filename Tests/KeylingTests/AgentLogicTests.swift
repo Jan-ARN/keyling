@@ -399,6 +399,15 @@ final class PromptTextTests: XCTestCase {
     }
 }
 
+extension PromptTextTests {
+    func testAnUnlockThatApprovesAWriteSaysHowFarItReaches() {
+        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .claudeCode),
+                       "use GitHub and write to a/b (all Claude Code sessions, 12 h)")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .human), "use GitHub and write to a/b")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: nil, callerClass: .claudeCode), "use GitHub")
+    }
+}
+
 final class CallerWhoTests: XCTestCase {
     private typealias L = Callers.Link
 
