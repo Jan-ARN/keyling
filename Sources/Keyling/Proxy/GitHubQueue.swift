@@ -126,7 +126,8 @@ final class GitHubQueue {
 
     /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. The prompt
     /// names every action. Returns the entries with their outcomes.
-    func approve(_ ids: Set<Int>, runner: QueueRunner = .live) throws -> [QueueEntry] {
+    /// `who`: the caller that sent the approval, named in the prompt.
+    func approve(_ ids: Set<Int>, by who: String, runner: QueueRunner = .live) throws -> [QueueEntry] {
         let chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
         guard !chosen.isEmpty else { throw CLIError("nothing waiting under \(ids.sorted().map { "#\($0)" }.joined(separator: ", "))", kind: .usage) }
         for (secretId, group) in Dictionary(grouping: chosen, by: \.secretId).sorted(by: { $0.key < $1.key }) {
@@ -140,7 +141,7 @@ final class GitHubQueue {
                 self.record(entry.id, .skipped, "\(secretId) changed since it was queued (a new token or policy)")
             }
             guard !current.isEmpty else { continue }
-            let authorization = try runner.unlock(record, Self.reason(current))
+            let authorization = try runner.unlock(record, PromptText.touchID("approve " + Self.reason(current), by: who))
             for entry in current {
                 let (kind, text, status) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
                 self.record(entry.id, kind, text, status: status)
@@ -184,7 +185,7 @@ final class GitHubQueue {
 /// What running the queue touches, so tests can stand in for the keychain, Touch ID and GitHub.
 struct QueueRunner {
     var load: (String) throws -> (SecretRecord, SecretPolicy)
-    /// One Touch ID naming `reason`; the Authorization header value.
+    /// One Touch ID with `reason` as its text; the Authorization header value.
     var unlock: (SecretRecord, String) throws -> String
     var pullRequest: (_ repo: String, _ number: Int, _ authorization: String) -> GitHubIntent.PullRequestState?
     var send: (ProxyRequest, _ authorization: String) -> (Int, Data)?
@@ -197,7 +198,7 @@ struct QueueRunner {
         unlock: { record, reason in
             var value = ""
             try AgentServer.broker.run("queue:\(UUID().uuidString)") {
-                value = try Secrets.open(record, reason: PromptText.touchID("approve " + reason, by: "you in Keyling"))
+                value = try Secrets.open(record, reason: reason)
             }
             guard let authorization = ProxyProfile.github.authorization(value),
                   authorization.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) })

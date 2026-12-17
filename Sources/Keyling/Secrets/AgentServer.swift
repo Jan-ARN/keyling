@@ -210,14 +210,21 @@ enum AgentServer {
             requestsRunning.enter()
             defer { requestsRunning.leave() }
             response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
-        case "queue-approve":
-            // Always one Touch ID inside the agent: the CLI can send this too, and so could an agent running it.
+        case "queue-approve", "queue-reject":
+            // The queue is the user's: an agent running `keyling queue` may neither approve nor reject
+            // (rejecting needs no Touch ID, and could drop another session's work).
+            let caller = Callers.describe(pid: peer.pid)
+            guard caller.callerClass != .claudeCode else {
+                throw CLIError("only the user approves or rejects queued GitHub actions", kind: .refused)
+            }
             requestsRunning.enter()
             defer { requestsRunning.leave() }
-            response.queue = try queue.approve(Set(request.ids ?? []))
-        case "queue-reject":
-            queue.reject(Set(request.ids ?? []))
-            response.queue = queue.entries
+            if request.op == "queue-reject" {
+                queue.reject(Set(request.ids ?? []))
+                response.queue = queue.entries
+            } else {
+                response.queue = try queue.approve(Set(request.ids ?? []), by: caller.who ?? caller.label)
+            }
         case "check-touch-id":
             let who = Callers.describe(pid: peer.pid).who
             try broker.run("check:\(UUID().uuidString)") { try TouchID.confirm(checkReason(by: who)) }

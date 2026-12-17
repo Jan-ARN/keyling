@@ -205,21 +205,21 @@ final class GitHubQueueTests: XCTestCase {
         _ = add(q, merge)
         _ = add(q, .comment(repo: "a/b", number: 2, body: "not chosen"))
         let calls = Calls()
-        let done = try q.approve([1, 2], runner: runner(calls))
-        XCTAssertEqual(calls.unlocks, ["2 queued GitHub actions: comment on a/b#1; merge pull request a/b#12"])
+        let done = try q.approve([1, 2], by: "Keyling", runner: runner(calls))
+        XCTAssertEqual(calls.unlocks, ["approve 2 queued GitHub actions: comment on a/b#1; merge pull request a/b#12 · asked by Keyling"])
         XCTAssertEqual(calls.sent, ["POST /repos/a/b/issues/1/comments", "PUT /repos/a/b/pulls/12/merge"])
         XCTAssertEqual(done.map { $0.outcome?.kind }, [.done, .done])
         XCTAssertEqual(done.first?.outcome?.text, "done: https://github.com/a/b/pull/3")
         XCTAssertEqual(q.entries.filter(\.isWaiting).map(\.id), [3])
         XCTAssertEqual(logged, ["#1 done 201", "#2 done 201"])
-        XCTAssertThrowsError(try q.approve([1], runner: runner(calls)), "nothing waits under #1 any more")
+        XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls)), "nothing waits under #1 any more")
     }
 
     func testADeniedTouchIDLeavesTheQueueAsItWas() {
         let q = queue()
         _ = add(q, comment)
         let calls = Calls()
-        XCTAssertThrowsError(try q.approve([1], runner: runner(calls, unlock: false)))
+        XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls, unlock: false)))
         XCTAssertEqual(calls.sent, [])
         XCTAssertTrue(q.entries[0].isWaiting)
     }
@@ -237,19 +237,19 @@ final class GitHubQueueTests: XCTestCase {
         let calls = Calls()
         var q = queue()
         _ = add(q, merge)
-        XCTAssertEqual(try q.approve([1], runner: runner(calls, pr: .init(state: "MERGED", headSha: "abc")))[0].outcome?.text,
+        XCTAssertEqual(try q.approve([1], by: "Keyling", runner: runner(calls, pr: .init(state: "MERGED", headSha: "abc")))[0].outcome?.text,
                        "the pull request is merged now")
         _ = add(q, merge)
-        XCTAssertEqual(try q.approve([2], runner: runner(calls, pr: .init(state: "OPEN", headSha: "new")))[0].outcome?.text,
+        XCTAssertEqual(try q.approve([2], by: "Keyling", runner: runner(calls, pr: .init(state: "OPEN", headSha: "new")))[0].outcome?.text,
                        "the pull request has new commits since it was queued")
         _ = add(q, merge)
-        XCTAssertEqual(try q.approve([3], runner: runner(calls, digest: "other"))[0].outcome?.kind, .skipped, "a changed record")
+        XCTAssertEqual(try q.approve([3], by: "Keyling", runner: runner(calls, digest: "other"))[0].outcome?.kind, .skipped, "a changed record")
         XCTAssertEqual(calls.sent, [], "none of them was sent")
         XCTAssertEqual(calls.unlocks.count, 2, "a changed record isn't even unlocked")
 
         q = queue()
         _ = add(q, comment)
-        let failed = try q.approve([4], runner: runner(calls, status: 422))[0].outcome
+        let failed = try q.approve([4], by: "Keyling", runner: runner(calls, status: 422))[0].outcome
         XCTAssertEqual(failed?.kind, .failed)
         XCTAssertEqual(failed?.text, "GitHub answered 422: Validation Failed")
     }

@@ -265,8 +265,13 @@ expect "away: a background call is not queued" "$out" 'blocked by Keyling'
 expect "…the queue lists what waits" "$("$BIN" queue)" '#3  merge pull request q/r#99'
 expect "…and the user was told on the Mac" "$(cat "$S/notifications.log")" 'GitHub action queued'
 rm "$S/debug-away"
+out=$("$BIN" queue reject 1 2>&1)
+expect "an agent can't approve or reject the queue" "$out" 'only the user approves or rejects'
+# Approved by an orphan (not this Claude Code session), standing in for the user's app.
 p0=$(prompts)
-out=$("$BIN" queue approve 1 2 3 2>&1)
+( (sleep 0.3; exec "$BIN" queue approve 1 2 3 >"$T/approve.out" 2>&1) & )
+for _ in $(seq 150); do grep -q '#3' "$T/approve.out" 2>/dev/null && break; sleep 0.1; done
+out=$(cat "$T/approve.out")
 expect "approving three asks once" "$(( $(prompts) - p0 ))" '^1$'
 expect "…naming them" "$(tail -1 "$S/prompts.log")" '^approve 3 queued GitHub actions: comment on q/r#3; merge pull request q/r#7'
 expect "…the comment is sent" "$(grep '/repos/q/r/issues/3/comments' "$T/upstream.log" | tail -1)" 'hello'
