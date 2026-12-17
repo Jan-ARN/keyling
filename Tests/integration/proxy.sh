@@ -284,6 +284,9 @@ expect "…and the user was told on the Mac" "$(cat "$S/notifications.log")" 'Gi
 rm "$S/debug-away"
 out=$("$BIN" queue reject 1 2>&1)
 expect "an agent can't approve or reject the queue" "$out" 'only the user approves or rejects'
+( (exec "$BIN" queue reject 1 >"$T/reject.out" 2>&1) & )
+for _ in $(seq 50); do [[ -s $T/reject.out ]] && break; sleep 0.1; done
+expect "…nor can a process Keyling can't trace to the user" "$(cat "$T/reject.out")" 'only the user rejects'
 # Approved by an orphan (not this Claude Code session), standing in for the user's app.
 p0=$(prompts)
 ( (sleep 0.3; exec "$BIN" queue approve 1 2 3 >"$T/approve.out" 2>&1) & )

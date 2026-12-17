@@ -306,6 +306,19 @@ final class GitHubQueueTests: XCTestCase {
     }
 }
 
+final class QueueRejectCallerTests: XCTestCase {
+    func testOnlyTheUserOrTheAppRejects() {
+        let app = ["/Applications/Keyling.app/Contents/MacOS/keyling"]
+        XCTAssertTrue(AgentServer.mayRejectQueued(.human, peerArguments: ["/x/keyling", "queue", "reject", "1"]))
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app), "the menu bar app, started by launchd")
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["-psn_0_12345"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["queue", "reject", "1"]), "an orphaned agent process")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: ["/x/keyling-shell"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: nil), "arguments it can't read")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.claudeCode, peerArguments: app))
+    }
+}
+
 final class QueuedAlertTests: XCTestCase {
     func testOneMessagePerAbsenceHoweverManyAreQueued() {
         var clock = Date(timeIntervalSince1970: 1_800_000_000)
