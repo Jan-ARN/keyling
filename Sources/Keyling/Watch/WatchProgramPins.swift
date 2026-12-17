@@ -5,10 +5,16 @@ import Foundation
 /// (`node server.js`, `npx x`) stays the same when `server.js` or the `node` it finds is replaced,
 /// so each command adds `pinned <path> sha256:<hex>` lines for its program and, for an
 /// interpreter, its script. A changed file changes the line, which alerts like a new hook.
+///
+/// Toolchains are left out: a `brew upgrade` or `fnm install` swaps them without changing what
+/// the user runs, and the fixed PATH finds Homebrew's node where the user's shell finds fnm's.
 struct WatchProgramPins {
     static let prefix = "pinned "
     /// Not the caller's PATH: one an agent prepends a folder to would pin its own `node`.
     static let fixedPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin"]
+
+    /// Runtimes and package runners, named bare: which one runs depends on the caller's PATH.
+    static let toolchainName = #/(node|npx|npm|python[0-9.]*|uv|uvx|bun|bunx|deno)/#
 
     var searchPath = fixedPath
     /// `sha256:<hex>` of the file a path leads to, `macOS` for a file the system protects, nil
@@ -22,13 +28,16 @@ struct WatchProgramPins {
     func lines(_ argv: [String], folder: String?, home: String) -> [String] {
         guard let first = argv.first else { return [] }
         var out: [String] = []
-        if let program = resolveProgram(first, folder: folder, home: home), let print = fingerprint(program) {
+        let isToolchainName = !first.contains("/") && first.wholeMatch(of: Self.toolchainName) != nil
+        if !isToolchainName, let program = resolveProgram(first, folder: folder, home: home), let print = fingerprint(program),
+           print != WatchFileFingerprints.toolchain {
             out.append(line(program, print, folder: folder))
         }
         // By its name, not where it was found: a node from fnm or nvm is off the fixed PATH, its script still counts.
         if WatchRules.isInterpreter((first as NSString).lastPathComponent), !WatchRules.runsCommandString(argv),
            let operand = argv.dropFirst().first(where: { !$0.hasPrefix("-") }),
-           let script = expand(operand, folder: folder, home: home), let scriptPrint = fingerprint(script) {
+           let script = expand(operand, folder: folder, home: home), let scriptPrint = fingerprint(script),
+           scriptPrint != WatchFileFingerprints.toolchain {
             out.append(line(script, scriptPrint, folder: folder))
         }
         return out
@@ -95,6 +104,14 @@ final class WatchFileFingerprints: @unchecked Sendable {
     static let shared = WatchFileFingerprints()
     /// System Integrity Protection keeps these read-only; their content changes only with macOS.
     static let systemFolders = ["/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/", "/usr/libexec/", "/System/"]
+    /// The mark for a file in a toolchain folder, which `WatchProgramPins` doesn't pin.
+    static let toolchain = "toolchain"
+    static let toolchainFolders = ["/opt/homebrew/Cellar/", "/usr/local/Cellar/"]
+    static let toolchainHomeFolders = [".local/share/fnm/", "Library/Application Support/fnm/", ".nvm/", ".cache/", ".bun/"]
+
+    static func isInToolchain(_ real: String, home: String) -> Bool {
+        toolchainFolders.contains(where: real.hasPrefix) || toolchainHomeFolders.contains { real.hasPrefix(home + "/" + $0) }
+    }
 
     private let lock = NSLock()
     private var cache: [String: (stamp: String, print: String)] = [:]
@@ -106,6 +123,7 @@ final class WatchFileFingerprints: @unchecked Sendable {
         var info = stat()
         guard stat(real, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         if Self.systemFolders.contains(where: real.hasPrefix) { return "macOS" }
+        if Self.isInToolchain(real, home: Home.path) { return Self.toolchain }
         // Keyling's own hooks: it changes with every update, which the updater already checks by signature.
         if real.hasPrefix(Bundle.main.bundlePath + "/") { return "Keyling" }
         let stamp = "\(info.st_ino)/\(info.st_size)/\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)/\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
