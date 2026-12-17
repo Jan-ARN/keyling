@@ -11,11 +11,7 @@ enum SandboxHint {
         real paths gets the user a popup; git that changes checked-out files must be a plain git call. If git stopped half-way, \
         tell the user before doing anything else. "unable to unlink old" means git wanted to change a file that controls \
         Claude's safety checks and kept the old one: name it to the user, who can approve it when you run the same git \
-        command again, or run it in their own terminal (after a checkout or switch, `git checkout -- <file>`). \
-        "could not write config file" means git wanted to change a repo's config (`git config`, `remote add`, an \
-        upstream, `branch -m`), which only the user may: ask them to run that command in their own terminal. After \
-        `git push -u` the push itself went through, only the upstream is missing: keep using `git push origin <branch>`. \
-        `git clone` and `git init` work when they are the whole Bash call, without `-c` or `--template`.
+        command again, or run it in their own terminal (after a checkout or switch, `git checkout -- <file>`).
         """ + AgentRules.hint
 
     static func context(for data: Data) -> String? {

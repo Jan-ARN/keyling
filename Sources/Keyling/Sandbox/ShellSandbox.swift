@@ -8,7 +8,7 @@ import Foundation
 /// command, which may also let a plain git call change safety files the user approved). The sandbox
 /// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, Docker, ssh
 /// to this Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch
-/// agents, git hooks and repo configs, and to the package caches `npx` and `uvx` run from. Bash calls also may not read secret files (`SecretReads`).
+/// agents and git hooks. Bash calls also may not read secret files (`SecretReads`).
 ///
 /// Fail closed: a missing or broken pass means the strict sandbox, never no sandbox.
 enum ShellSandbox {
@@ -134,7 +134,7 @@ enum ShellSandbox {
                                       #"/target[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9](/|$)"#,
                                       #"/[^/]+-(journal|wal|shm)$"#]
 
-    static let rebuildableHomePaths = [".cargo/registry", ".cargo/git", ".rustup/tmp", ".rustup/downloads", ".gradle",
+    static let rebuildableHomePaths = [".npm", ".cargo/registry", ".cargo/git", ".rustup/tmp", ".rustup/downloads", ".gradle",
                                        ".cache", ".node-gyp", ".bun/install/cache", ".pub-cache", ".m2", ".cocoapods",
                                        ".swiftpm", ".expo", ".android/cache", ".local/state", "Library/Caches", "Library/Logs",
                                        "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches",
@@ -152,11 +152,9 @@ enum ShellSandbox {
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
                                  ".zlogout", ".bashrc", ".bash_profile", ".profile", ".claude/CLAUDE.md", ".config/starship.toml"]
     /// The bin folders on PATH: a program dropped there runs later in the user's terminal or in a hook.
-    /// `npx` and `uvx` run packages from their caches, also for MCP servers outside the sandbox, so
-    /// inside it npm and uv use caches of their own (`sandboxCaches`).
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
                                    ".ssh", ".config/fish", ".config/git", ".config/atuin", ".local/share/claude",
-                                   ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm", ".nvm", ".npm", ".cache/uv"]
+                                   ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
@@ -164,12 +162,6 @@ enum ShellSandbox {
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
     static let protectedPatternFolders = [#"/\.git/hooks$"#, #"/\.git/modules/.*/hooks$"#, #"/\.(claude|husky|cursor|gemini)$"#]
-    /// A repo's config names programs git runs (`core.hooksPath`, `core.fsmonitor`, aliases), and
-    /// these files point git at another config: a linked worktree's or submodule's `.git` file and
-    /// a worktree's `commondir`.
-    static let repoConfigPatterns = [#"/\.git/config(\.worktree)?$"#, #"/\.git/worktrees/[^/]+/(config\.worktree|commondir|gitdir)$"#,
-                                     #"/\.git/modules/.+/config(\.worktree)?$"#, #"/\.git/modules/.+/worktrees/[^/]+/(config\.worktree|commondir|gitdir)$"#,
-                                     #"/\.git$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
@@ -222,7 +214,7 @@ enum ShellSandbox {
     /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
     static func profile(home: String, support: String, allowed: [String] = [], writes: [String] = [], git: GitAllowance? = nil,
                         secretReadExceptions: [String]? = nil, codeFolders: [String] = CodeFolders.defaultFolders,
-                        hook: Bool = false, protectsRepoConfig: Bool = true) -> String {
+                        hook: Bool = false) -> String {
         let h = home
         var lines = [
             "(version 1)",
@@ -254,17 +246,6 @@ enum ShellSandbox {
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
         lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")
-        if protectsRepoConfig {
-            // Creating stays allowed: `git worktree add` writes a new `.git` file. Every change to an
-            // existing one replaces or rewrites it, which these refuse.
-            // Only where the user's repos are: test suites and tools make throwaway repos in temp folders.
-            let configs = repoConfigPatterns.map(caselessRegex).joined(separator: " ")
-            lines.append("(deny file-write-data file-write-unlink (require-all (require-any (subpath \(q(h))) (subpath \"/Volumes\")) "
-                         + "(require-any \(configs))))")
-            lines.append("(allow file-write-data file-write-unlink (require-all (require-any \(rebuildable) "
-                         + rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }.joined(separator: " ")
-                         + ") (require-any \(configs))))")
-        }
         if !allowed.isEmpty {
             lines.append("(allow file-write-unlink " + allowed.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")")
         }
@@ -566,23 +547,6 @@ enum ShellSandbox {
         }
     }
 
-    /// `git clone` and `git init` write a new repo's config one key at a time, replacing the file each
-    /// time. Alone in a Bash call (after an optional `cd`), with no option that sets config or a
-    /// template, they may: everything they write comes from git itself. `--separate-git-dir` would
-    /// move an existing repo's config out of the rules' reach.
-    static func createsRepoPlainly(_ command: String) -> Bool {
-        guard let segments = gitSegments(command), segments.contains(where: { $0.words.first == "git" }) else { return false }
-        return segments.enumerated().allSatisfy { index, segment in
-            let words = segment.words
-            if words.first == "cd" { return index == 0 && words.count == 2 }
-            return words.count >= 2 && words[0] == "git" && ["clone", "init"].contains(words[1])
-                && !words.dropFirst(2).contains { word in
-                    word.hasPrefix("--c") || word.hasPrefix("--t") || word.hasPrefix("--sep")
-                        || (!word.hasPrefix("--") && word.hasPrefix("-") && word.contains("c"))
-                }
-        }
-    }
-
     /// With a pass the payload starts with its marker, which is not git: judge the approved command.
     static func gitAllowance(_ payload: String, pass: Pass?, cwd: String, home: String) -> GitAllowance? {
         plainGitAllowance(pass?.command ?? payload, cwd: cwd, home: home)
@@ -671,11 +635,6 @@ enum ShellSandbox {
         return commands
     }
 
-    /// The caches npm and uv use inside the sandbox; theirs in the home folder are protected.
-    static func sandboxCaches(home: String) -> [(String, String)] {
-        [("npm_config_cache", home + "/Library/Caches/Keyling/npm"), ("UV_CACHE_DIR", home + "/Library/Caches/Keyling/uv")]
-    }
-
     static func main(_ args: [String]) -> Int32 {
         guard args.count == 1 else {
             FileHandle.standardError.write(Data("keyling-shell: expected one shell string, got \(args.count) arguments\n".utf8))
@@ -721,10 +680,9 @@ enum ShellSandbox {
                                home: DeleteGuard.canonical(home))
         let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
-                              hook: payload == nil, protectsRepoConfig: !createsRepoPlainly(payload ?? ""))
+                              hook: payload == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
-        for (name, value) in sandboxCaches(home: home) { setenv(name, value, 1) }
         // gc can't delete loose objects in here, so it would only add packs. The user's terminal runs it.
         if ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] == nil {
             setenv("GIT_CONFIG_COUNT", "2", 1)
