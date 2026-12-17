@@ -26,6 +26,8 @@ final class PromptBroker {
 
     private let lock = NSLock()
     private var pending: [String: Pending] = [:]
+    /// The last failed prompt of each topic: its answer is the answer for whoever waited for it.
+    private var failures: [String: (at: Date, error: Error)] = [:]
     private var lastPromptEnd: Date?
     private var denials = 0
     private(set) var cooldownUntil: Date?
@@ -104,6 +106,14 @@ final class PromptBroker {
         }
     }
 
+    private func noteFailure(_ topic: String, _ error: Error) {
+        lock.withLock {
+            let t = now()
+            failures = failures.filter { t.timeIntervalSince($0.value.at) < Self.pendingTimeout + Self.spacing }
+            failures[topic] = (t, error)
+        }
+    }
+
     var isBusy: Bool {
         lock.withLock {
             let t = now()
@@ -112,13 +122,18 @@ final class PromptBroker {
         }
     }
 
-    /// Runs `prompt` unless `satisfied` becomes true while waiting (a parallel call's prompt
-    /// approved it).
-    func run(_ key: String, satisfied: () -> Bool = { false }, sleep: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) },
-             prompt: () throws -> Void) throws {
-        let deadline = now().addingTimeInterval(Self.pendingTimeout + Self.spacing)
+    /// Runs `prompt` unless, while waiting, `satisfied` becomes true (a parallel call's prompt
+    /// approved it) or `stop` has an answer (the user turned out to be away). `topic`: the question
+    /// the prompt asks; when a prompt of the same topic fails while this one waits, its error is
+    /// this one's answer too, so a denial is not asked again of every parallel call.
+    func run(_ key: String, topic: String? = nil, satisfied: () -> Bool = { false }, stop: () -> Error? = { nil },
+             sleep: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) }, prompt: () throws -> Void) throws {
+        let since = now()
+        let deadline = since.addingTimeInterval(Self.pendingTimeout + Self.spacing)
         while now() < deadline {
             if satisfied() { return }
+            if let answer = stop() { throw answer }
+            if let topic, let failure = lock.withLock({ failures[topic] }), failure.at >= since { throw failure.error }
             switch begin(key) {
             case .go:
                 do {
@@ -126,6 +141,7 @@ final class PromptBroker {
                     end(key, approved: true)
                     return
                 } catch {
+                    if let topic { noteFailure(topic, error) }
                     end(key, approved: false)
                     throw error
                 }

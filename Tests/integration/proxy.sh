@@ -299,6 +299,28 @@ expect "…the merge goes out as REST with the head it was queued on" "$(grep '/
 expect "…a closed pull request is skipped" "$out" 'skipped: the pull request is closed now'
 expect "…and each outcome logged" "$(grep -c 'queue-' "$S/proxy.log")" '^3$'
 
+# An unlock clears what an earlier absence left (the real Mac may be idle while this runs).
+fresh_unlock() { "$BIN" lock >/dev/null; "$BIN" unlock gh >/dev/null; }
+fresh_unlock
+touch "$S/debug-away"
+p0=$(prompts)
+writers=()
+for n in 1 2 3; do "$BIN" exec gh -- api -X POST repos/aw/ay/issues/1/comments -f body=$n >"$T/away.$n" 2>&1 & writers+=($!); done
+wait "${writers[@]}"
+expect "away: parallel first writes to one repo raise one prompt" "$(( $(prompts) - p0 ))" '^1$'
+expect "…and every one of them is queued" "$(cat "$T"/away.* | grep -c 'Queued by Keyling')" '^3$'
+rm "$S/debug-away"
+
+fresh_unlock
+touch "$S/debug-deny"
+p0=$(prompts)
+writers=()
+for n in 1 2 3; do "$BIN" exec gh -- api -X POST repos/de/ny/issues/1/comments -f body=$n >"$T/deny.$n" 2>&1 & writers+=($!); done
+wait "${writers[@]}"
+rm "$S/debug-deny"
+expect "a denied first write answers the parallel ones waiting for it" "$(( $(prompts) - p0 ))" '^1$'
+expect "…each is refused with the denial" "$(cat "$T"/deny.* | grep -c 'Touch ID was denied')" '^3$'
+
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 

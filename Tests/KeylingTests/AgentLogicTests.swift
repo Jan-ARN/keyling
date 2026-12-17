@@ -481,6 +481,55 @@ final class FollowUpTests: XCTestCase {
     }
 }
 
+final class BrokerAnswerTests: XCTestCase {
+    func testAWaiterStopsWhenTheUserTurnsOutToBeAway() {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        XCTAssertEqual(broker.begin("first"), .go)
+        var away = false
+        var asked = false
+        XCTAssertThrowsError(try broker.run("second", stop: { away ? CLIError("the user is away") : nil },
+                                            sleep: { _ in clock.advance(0.25); away = true }) { asked = true }) {
+            XCTAssertEqual("\($0)", "the user is away")
+        }
+        XCTAssertFalse(asked, "it neither raises a prompt of its own nor runs into the timeout")
+    }
+
+    func testADenialAnswersEveryoneWaitingForTheSameQuestion() {
+        let broker = PromptBroker()
+        let lock = NSLock()
+        var prompts = 0
+        var errors: [String] = []
+        let group = DispatchGroup()
+        for n in 0..<3 {
+            DispatchQueue.global().async(group: group) {
+                do {
+                    try broker.run("write-\(n)", topic: "first-write a/b", sleep: { usleep(UInt32($0 * 100_000)) }) {
+                        lock.withLock { prompts += 1 }
+                        usleep(200_000)
+                        throw CLIError("Touch ID was denied", kind: .needsUser)
+                    }
+                } catch {
+                    lock.withLock { errors.append("\(error)") }
+                }
+            }
+        }
+        group.wait()
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(errors, Array(repeating: "Touch ID was denied", count: 3))
+    }
+
+    func testOnlyThoseAlreadyWaitingTakeTheDenial() throws {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        XCTAssertThrowsError(try broker.run("first", topic: "first-write a/b") { throw CLIError("Touch ID was denied") })
+        clock.advance(PromptBroker.spacing)
+        var asked = false
+        try broker.run("later", topic: "first-write a/b") { asked = true }
+        XCTAssertTrue(asked, "a request after the denial gets its own prompt")
+    }
+}
+
 final class BrokerAskerTests: XCTestCase {
     func testAPromptWhoseAskerDiedIsOverAtOnce() {
         let clock = FakeClock()
