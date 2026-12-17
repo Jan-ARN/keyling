@@ -138,8 +138,7 @@ enum Doctor {
     static func promptHookCheck(_ installed: Bool?) -> Check {
         switch installed {
         case true?: Check(.ok, "Prompt hook", "Claude Code checks prompts for keys (keyling prompt-check)")
-        default: Check(.fix, "Prompt hook", "not in ~/.claude/settings.json; the user adds `keyling prompt-check` "
-            + "as a UserPromptSubmit hook command")
+        default: Check(.fix, "Prompt hook", "not in ~/.claude/settings.json; the user runs `keyling setup claude`")
         }
     }
 
@@ -158,7 +157,7 @@ enum Doctor {
     static func shellPrefixCheck(_ value: String?, home: String, installed: String,
                                  resolve: (String) -> String?, isSigned: (String) -> Bool) -> Check {
         let name = "Shell sandbox", link = home + "/.local/bin/" + ShellSandbox.executableName
-        let setIt = "the user sets env.CLAUDE_CODE_SHELL_PREFIX to \(link) in ~/.claude/settings.json, outside Claude Code"
+        let setIt = "the user runs `keyling setup claude` (sets env.CLAUDE_CODE_SHELL_PREFIX to \(link))"
         guard let value else {
             return Check(.info, name, "off (popup only): CLAUDE_CODE_SHELL_PREFIX is not set; to turn it on, \(setIt)")
         }
@@ -183,8 +182,7 @@ enum Doctor {
     static func deleteHookCheck(_ settings: [String: Any]?, home: String, installed: String,
                                 resolve: (String) -> String?) -> Check {
         let name = "Delete hook", link = home + "/.local/bin/keyling"
-        let addIt = "the user adds `\(link) \(DeleteGuard.command)` as a PreToolUse hook (matcher "
-            + "Bash|Write|Edit|MultiEdit|NotebookEdit) in ~/.claude/settings.json, outside Claude Code"
+        let addIt = "the user runs `keyling setup claude` (or `--mode popup`)"
         guard let settings else { return Check(.fix, name, "~/.claude/settings.json is missing or not JSON; " + addIt) }
         let hooks = hookEntries(settings, event: "PreToolUse").filter { keylingHook($0.command) == DeleteGuard.command }
         guard let hook = hooks.first(where: { matches($0.matcher, tool: "Bash") }) else {
@@ -213,8 +211,8 @@ enum Doctor {
             !hookEntries(settings ?? [:], event: event).contains { keylingHook($0.command) == SandboxHint.command && matches($0.matcher, tool: "Bash") }
         }
         guard missing.isEmpty else {
-            return Check(.fix, name, "the user adds `~/.local/bin/keyling \(SandboxHint.command)` (matcher Bash) under "
-                + missing.joined(separator: " and ") + " in ~/.claude/settings.json, so agents learn what to do when the sandbox refuses")
+            return Check(.fix, name, "missing under " + missing.joined(separator: " and ")
+                + ", so agents don't learn what to do when the sandbox refuses; the user runs `keyling setup claude`")
         }
         return Check(.ok, name, "agents are told what to do when the sandbox refuses something")
     }

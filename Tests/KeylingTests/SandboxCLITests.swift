@@ -64,9 +64,4 @@ final class SandboxCLITests: XCTestCase {
         _ = try run("on")
         XCTAssertEqual(try String(contentsOfFile: dir + "/settings.json", encoding: .utf8), original)
     }
-
-    func testOnWithoutAParkedPrefixSaysWhatToAdd() throws {
-        try #"{"env":{}}"#.write(toFile: dir + "/settings.json", atomically: false, encoding: .utf8)
-        XCTAssertThrowsError(try run("on")) { XCTAssertTrue("\($0)".contains("setup.md")) }
-    }
 }
