@@ -68,6 +68,15 @@ struct GrantInfo: Codable, Equatable {
     var until: Date
 }
 
+/// A repo the user approved writes to: every Claude Code session with its own grant writes there
+/// without asking again until `until`.
+struct RepoApproval: Codable, Equatable {
+    var id: String
+    var repo: String
+    var since: Date
+    var until: Date
+}
+
 /// Unlocks per caller: a decrypted secret kept in the agent's memory after one Touch ID, usable
 /// only by the grantee that approved it. Keyed by (id, record digest, grantee), so neither a
 /// different record under the same id nor another caller ever reaches the value. A grant ends
@@ -92,9 +101,19 @@ final class GrantStore {
     }
 
     static let hardCap: TimeInterval = 8 * 3600
+    /// How long the first write to a repo, approved in one Claude Code session, covers the others.
+    static let repoApprovalLife: TimeInterval = 12 * 3600
+
+    private struct RepoKey: Hashable {
+        var id: String
+        var digest: String
+        var repo: String
+    }
 
     private let lock = NSLock()
     private var grants: [Key: Grant] = [:]
+    /// When each approval was given.
+    private var repoApprovals: [RepoKey: Date] = [:]
     private let now: () -> Date
     private let cap: TimeInterval
     private let idleSeconds: () -> TimeInterval
@@ -137,7 +156,20 @@ final class GrantStore {
             grants = grants.filter { $0.key.id != key.id || $0.key.grantee != key.grantee }
             grants[key] = Grant(value: value, opened: now(), label: label, presenceIdle: presenceIdle,
                                 callers: opener.map { [$0] } ?? [], repos: repos)
+            approve(key, repos)
         }
+    }
+
+    /// Only Claude Code sessions share: another agent or an unknown program may be anything.
+    private func approve(_ key: Key, _ repos: Set<String>) {
+        guard key.grantee.callerClass == .claudeCode else { return }
+        for repo in repos { repoApprovals[RepoKey(id: key.id, digest: key.digest, repo: repo)] = now() }
+    }
+
+    private func isApproved(_ key: Key, _ repo: String) -> Bool {
+        guard key.grantee.callerClass == .claudeCode,
+              let since = repoApprovals[RepoKey(id: key.id, digest: key.digest, repo: repo)] else { return false }
+        return now().timeIntervalSince(since) < Self.repoApprovalLife
     }
 
     func use(_ key: Key) -> String? { lock.withLock { live(key)?.value } }
@@ -156,11 +188,40 @@ final class GrantStore {
     }
 
     func hasWritten(_ key: Key, _ repos: Set<String>) -> Bool {
-        lock.withLock { live(key).map { repos.isSubset(of: $0.repos) } ?? false }
+        lock.withLock {
+            guard let g = live(key) else { return false }
+            return repos.allSatisfy { g.repos.contains($0) || isApproved(key, $0) }
+        }
     }
 
-    func noteWritten(_ key: Key, _ repos: Set<String>) {
-        lock.withLock { if live(key) != nil { grants[key]?.repos.formUnion(repos) } }
+    /// `approved`: the user approved writing to these repos, so other Claude Code sessions may too.
+    func noteWritten(_ key: Key, _ repos: Set<String>, approved: Bool) {
+        lock.withLock {
+            guard live(key) != nil else { return }
+            grants[key]?.repos.formUnion(repos)
+            if approved { approve(key, repos) }
+        }
+    }
+
+    func approvedRepos() -> [RepoApproval] {
+        lock.withLock {
+            let t = now()
+            return repoApprovals.compactMap { key, since in
+                let until = since.addingTimeInterval(Self.repoApprovalLife)
+                return until > t ? RepoApproval(id: key.id, repo: key.repo, since: since, until: until) : nil
+            }.sorted { ($0.since, $0.id, $0.repo) < ($1.since, $1.id, $1.repo) }
+        }
+    }
+
+    /// `keyling lock`, a Lock in the app or the menu, a changed policy. Sleep keeps them: each
+    /// session still needs its own grant again after it.
+    func forgetRepos(id: String? = nil, repo: String? = nil) {
+        lock.withLock {
+            repoApprovals = repoApprovals.filter { key, since in
+                !((id == nil || key.id == id) && (repo == nil || key.repo == repo))
+                    && now().timeIntervalSince(since) < Self.repoApprovalLife
+            }
+        }
     }
 
     func list() -> [GrantInfo] {

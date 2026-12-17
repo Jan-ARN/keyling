@@ -95,7 +95,7 @@ p0=$(prompts)
 "$BIN" exec gh -- api -X POST repos/a/b/issues/1/comments -f body=y >/dev/null 2>&1
 "$BIN" exec gh -- api repos/c/d/pulls >/dev/null 2>&1
 expect "first write to a repo asks once, reads never" "$(( $(prompts) - p0 ))" '^1$'
-expect "…naming the repo" "$(tail -1 "$S/prompts.log")" '^write to a/b until the grant ends'
+expect "…naming the repo" "$(tail -1 "$S/prompts.log")" '^write to a/b for 12 h in every Claude Code session'
 p0=$(prompts)
 "$BIN" exec gh -- api -X POST repos/c/d/issues/1/comments -f body=x >/dev/null 2>&1
 expect "a write to another repo asks again" "$(( $(prompts) - p0 ))" '^1$'

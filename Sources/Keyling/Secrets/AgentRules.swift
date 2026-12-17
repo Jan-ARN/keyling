@@ -81,7 +81,7 @@ enum AgentRules {
             Rule(id: "github",
                  title: "GitHub (gh)",
                  blocked: "gh never holds the token. Writes outside everyday issue, PR, label, review and Actions rerun work are refused. "
-                     + "Each Claude Code session needs its own Touch ID once, and its first write to each repo asks once more.",
+                     + "Each Claude Code session needs its own Touch ID once, and the first write to each repo asks once more (for all sessions, 12 h).",
                  allowed: "\"gh is locked\" or \"blocked by Keyling: Needs the user\": stop, tell the user GitHub is locked, and wait. "
                      + "Your next gh call that may ask (no KEYLING_NO_PROMPT) asks the user for Touch ID; a `keyling unlock` the user runs in "
                      + "their own terminal does not unlock it for you. \"the user is away\": nobody answered "

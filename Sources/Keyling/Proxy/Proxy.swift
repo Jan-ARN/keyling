@@ -132,7 +132,7 @@ enum Proxy {
                 what += " on \(PromptText.clean(host, cap: 40)) (\(PromptText.clean(session.id, cap: 30)))"
             }
             try confirm(what, rule: rule, session: session, head: head)
-            if case .repos(let repos) = writes { AgentServer.grants.noteWritten(key, repos) }
+            if case .repos(let repos) = writes { AgentServer.grants.noteWritten(key, repos, approved: false) }
         }
         if case .allow(let rule) = decision, rule != "follow-up-of-merge", let secret {
             try confirmFirstWrite(writes, key: key, session: session, head: head, authorization: profile.authorization(secret))
@@ -225,7 +225,8 @@ enum Proxy {
             (repos, unplaced) = (nil, text)
         }
         if let repos, AgentServer.grants.hasWritten(key, repos) { return }
-        let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + " until the grant ends" }
+        let lasts = key.grantee.callerClass == .claudeCode ? " for 12 h in every Claude Code session" : " until the grant ends"
+        let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts }
             ?? "write with \(unplaced) to a repo Keyling can't name"
         if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts, needs: what) { throw refusal }
         let asked = Date()
@@ -235,7 +236,7 @@ enum Proxy {
             if refusal.cause == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
             throw refusal
         }
-        if let repos { AgentServer.grants.noteWritten(key, repos) }
+        if let repos { AgentServer.grants.noteWritten(key, repos, approved: true) }
     }
 
     /// One Touch ID for this request alone, naming `what`.

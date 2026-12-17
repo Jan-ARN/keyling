@@ -13,8 +13,8 @@ You run `gh pr view` as usual. The first time, Touch ID asks
 `use GitHub for 15 min · asked by you in ghostty · gh pr view`. After that, your gh works while
 you are at the Mac, until 15 minutes without keyboard or mouse or the screen locks. A Claude Code
 session asks once for itself, and its approval lasts until the session ends (8 hours at most),
-screen lock included. Its first write to each repo asks once more, naming the repo. Merging,
-approving and workflow dispatch ask again each time, and the prompt names the pull request, or the
+screen lock included. The first write to each repo asks once more, naming the repo, and then
+covers every Claude Code session for 12 hours. Merging, approving and workflow dispatch ask again each time, and the prompt names the pull request, or the
 workflow's ref and inputs. Releases ask each time too when you run gh from your terminal; agents
 and anything Keyling can't trace to your terminal can't touch them at all.
 

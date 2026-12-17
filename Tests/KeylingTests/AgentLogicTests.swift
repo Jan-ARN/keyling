@@ -205,15 +205,65 @@ final class GrantStoreTests: XCTestCase {
 
     func testWritesAreRememberedPerGrant() {
         let store = store()
-        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil, repos: ["a/b"])
-        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
-        XCTAssertTrue(store.hasWritten(key(sessionA), ["a/b"]), "the approval named it")
-        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b"]), "per grant, not per secret")
-        XCTAssertFalse(store.hasWritten(key(sessionA), ["a/b", "c/d"]))
-        store.noteWritten(key(sessionA), ["c/d"])
-        XCTAssertTrue(store.hasWritten(key(sessionA), ["a/b", "c/d"]))
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900, repos: ["a/b"])
+        XCTAssertTrue(store.hasWritten(key(jan), ["a/b"]), "the approval named it")
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b", "c/d"]))
+        store.noteWritten(key(jan), ["c/d"], approved: true)
+        XCTAssertTrue(store.hasWritten(key(jan), ["a/b", "c/d"]))
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b"]), "a new grant starts with no repos")
+        XCTAssertTrue(store.approvedRepos().isEmpty, "only Claude Code sessions share")
+    }
+
+    func testAnApprovedRepoCoversEveryClaudeSessionWithItsOwnGrant() {
+        let clock = FakeClock()
+        let store = store(clock)
         store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
-        XCTAssertFalse(store.hasWritten(key(sessionA), ["a/b"]), "a new grant starts with no repos")
+        store.noteWritten(key(sessionA), ["a/b"], approved: true)
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b"]), "no grant of its own, no writes")
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["a/b"]))
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b", "c/d"]), "only the repo the user approved")
+        let unknown = Grantee(callerClass: .unknown, pid: 5, started: 5)
+        store.open(key(unknown), value: "v", label: "x", presenceIdle: nil)
+        XCTAssertFalse(store.hasWritten(key(unknown), ["a/b"]), "other callers don't inherit it")
+        store.open(key(jan), value: "v", label: "you", presenceIdle: 900)
+        XCTAssertFalse(store.hasWritten(key(jan), ["a/b"]))
+        XCTAssertFalse(store.hasWritten(key(sessionB, digest: "resealed"), ["a/b"]), "a new record starts over")
+        XCTAssertEqual(store.approvedRepos().map(\.repo), ["a/b"])
+        XCTAssertEqual(store.approvedRepos().first?.until, clock.now.addingTimeInterval(GrantStore.repoApprovalLife))
+
+        store.closeAll()
+        let sessionC = Grantee(callerClass: .claudeCode, pid: 1000, started: 4)
+        store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionC), ["a/b"]), "sleep ends grants, not the day's repo approvals")
+        clock.advance(GrantStore.repoApprovalLife)
+        store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
+        XCTAssertFalse(store.hasWritten(key(sessionC), ["a/b"]), "12 h")
+        XCTAssertTrue(store.approvedRepos().isEmpty)
+    }
+
+    func testAStepUpOrTheUnlockPromptShareOnlyWhatTheyApproved() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil, repos: ["a/b"])
+        store.noteWritten(key(sessionA), ["c/d"], approved: false)
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["a/b"]), "the unlock prompt named a/b")
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["c/d"]), "a merge approves that merge, not writes")
+        XCTAssertTrue(store.hasWritten(key(sessionA), ["c/d"]))
+    }
+
+    func testRevokingARepoApproval() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        store.noteWritten(key(sessionA), ["a/b", "c/d"], approved: true)
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        store.forgetRepos(id: "gh", repo: "a/b")
+        XCTAssertFalse(store.hasWritten(key(sessionB), ["a/b"]))
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["c/d"]))
+        XCTAssertTrue(store.hasWritten(key(sessionA), ["a/b"]), "the session that asked keeps its own")
+        store.forgetRepos()
+        XCTAssertTrue(store.approvedRepos().isEmpty)
     }
 
     func testAnUnknownCallerIsItsOwnProcessAndAClaudeCallerItsSession() throws {

@@ -75,7 +75,7 @@ struct HelpView: View {
                 RowDivider()
                 HelpTerm("Tier C", "No Touch ID. Still sealed, and only a `keyling exec` session of the pinned program can use it. Discord webhooks.")
                 RowDivider()
-                HelpTerm("First write to a repo", "Reads are free. The first write to each GitHub repo asks once per approval, naming the repo.")
+                HelpTerm("First write to a repo", "Reads are free. The first write to each GitHub repo asks once, naming the repo. For Claude Code the answer covers every session for 12 h; the menu bar can take it back.")
                 RowDivider()
                 HelpTerm("Step-up", "Some requests ask for Touch ID every time, even when approved: merging a PR or dispatching a workflow.")
             }

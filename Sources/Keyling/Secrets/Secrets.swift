@@ -403,7 +403,7 @@ enum SecretOps {
 
     /// For display: served from the record cache (see Secrets.cachedAll).
     static func all() throws -> [Info] {
-        let open = Dictionary(grouping: Agent.grants(), by: \.id)
+        let open = Dictionary(grouping: Agent.approvals().grants, by: \.id)
         return try Secrets.cachedAll().map { id, record in
             let grants = open[id] ?? []
             return Info(id: id, policy: try record.decodedPolicy(), expires: record.effectiveExpiry, renewURL: record.effectiveRenewURL,

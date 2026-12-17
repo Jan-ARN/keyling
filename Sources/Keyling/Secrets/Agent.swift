@@ -22,6 +22,8 @@ enum Agent {
         var pid: Int32?
         /// For `lock`: one grant of `id` (GrantInfo.grantee).
         var grantee: String?
+        /// For `lock`: forget one repo approval of `id` instead (RepoApproval.repo).
+        var repo: String?
     }
 
     struct Response: Codable {
@@ -31,6 +33,7 @@ enum Agent {
         var ids: [String]?
         /// For `list`: every open grant.
         var grants: [GrantInfo]?
+        var repos: [RepoApproval]?
         var windowOpen: Bool?
         /// For `prompt-begin`: go, wait or refuse.
         var admission: String?
@@ -65,9 +68,15 @@ enum Agent {
         (try? send(Request(op: "lock", id: id, grantee: grantee), startIfNeeded: false))?.ids ?? []
     }
 
-    /// Every open grant; none when no agent runs.
-    static func grants() -> [GrantInfo] {
-        (try? send(Request(op: "list"), startIfNeeded: false))?.grants ?? []
+    /// Stops other Claude Code sessions writing to `repo` without asking.
+    static func forget(id: String, repo: String) {
+        _ = try? send(Request(op: "lock", id: id, repo: repo), startIfNeeded: false)
+    }
+
+    /// Every open grant and repo approval; none when no agent runs.
+    static func approvals() -> (grants: [GrantInfo], repos: [RepoApproval]) {
+        let response = try? send(Request(op: "list"), startIfNeeded: false)
+        return (response?.grants ?? [], response?.repos ?? [])
     }
 
     /// Registers this process for a proxy session. Returns whether its grant is open now, and the

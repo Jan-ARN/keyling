@@ -52,7 +52,8 @@ process. It ends when that caller exits, after 8 h, on sleep, logout or `keyling
   reviews, requested reviewers, update-branch, reactions, and Actions rerun and cancel.
 - **New private repos** on your own account pass.
 - **First write per repo**: within one caller's approval, the first allowed write to each repo asks
-  once and names it. A GraphQL mutation's target node is looked up in GitHub to find its repo; a
+  once and names it. Approved in one Claude Code session, it covers every other Claude Code session
+  with its own approval for 12 h; the menu bar lists these repos and can take each back. A GraphQL mutation's target node is looked up in GitHub to find its repo; a
   write Keyling can't place (a mutation it doesn't map, a literal or fragment input,
   `/repositories/{id}`) asks every time.
 - **Touch ID every time**: merging, approving a review, workflow dispatch, and creating, editing

@@ -57,6 +57,7 @@ enum LoginLaunch {
 final class MenuBarLock: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var grants: [GrantInfo] = []
+    private var repos: [RepoApproval] = []
     private var timer: Timer?
     private var watchSink: AnyCancellable?
 
@@ -75,10 +76,11 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     /// Asks the agent off the main thread; no agent means nothing is unlocked.
     private func poll() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let latest = Agent.grants()
+            let latest = Agent.approvals()
             DispatchQueue.main.async { [weak self] in
-                self?.grants = latest
-                self?.show()
+                guard let self else { return }
+                (grants, repos) = (latest.grants, latest.repos)
+                show()
             }
         }
     }
@@ -168,6 +170,16 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
                 menu.addItem(all)
             }
         }
+        if !repos.isEmpty {
+            menu.addItem(.sectionHeader(title: "Claude Code May Write To"))
+            for approval in repos {
+                let forget = action("Ask Again for \(approval.repo)", #selector(forgetRepo(_:)))
+                forget.representedObject = approval
+                forget.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+                forget.subtitle = MenuBarLock.approvalLine(approval)
+                menu.addItem(forget)
+            }
+        }
         menu.addItem(.separator())
         let watch = WatchCenter.shared
         menu.addItem(disabled("Watch · \(watch.summary)"))
@@ -203,6 +215,21 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         let time = DateFormatter()
         time.timeStyle = .short
         return "since \(time.string(from: grant.since)) · ends by \(time.string(from: grant.until)) at the latest"
+    }
+
+    /// "gh · approved 10:42 · until 22:42".
+    static func approvalLine(_ approval: RepoApproval) -> String {
+        let time = DateFormatter()
+        time.timeStyle = .short
+        return "\(approval.id) · approved \(time.string(from: approval.since)) · until \(time.string(from: approval.until))"
+    }
+
+    @objc private func forgetRepo(_ sender: NSMenuItem) {
+        guard let approval = sender.representedObject as? RepoApproval else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            Agent.forget(id: approval.id, repo: approval.repo)
+            self?.poll()
+        }
     }
 
     @objc private func lockOne(_ sender: NSMenuItem) {

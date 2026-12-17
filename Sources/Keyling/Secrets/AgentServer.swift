@@ -188,13 +188,19 @@ enum AgentServer {
             let open = grants.list()
             response.ids = Set(open.map(\.id)).sorted()
             response.grants = open
+            response.repos = grants.approvedRepos()
         case "lock":
             // With an id only its grants close, with a grantee too only that one; an agent that ignored
             // either would lock more, never less.
-            switch (request.id, request.grantee) {
-            case (let id?, let grantee?): response.ids = grants.close(id: id, grantee: grantee)
-            case (let id?, nil): response.ids = grants.close(id: id)
-            default: response.ids = grants.closeAll()
+            switch (request.id, request.grantee, request.repo) {
+            case (let id?, nil, let repo?): grants.forgetRepos(id: id, repo: repo)
+            case (let id?, let grantee?, _): response.ids = grants.close(id: id, grantee: grantee)
+            case (let id?, nil, nil):
+                response.ids = grants.close(id: id)
+                grants.forgetRepos(id: id)
+            default:
+                response.ids = grants.closeAll()
+                grants.forgetRepos()
             }
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only the user's pkill stops it.

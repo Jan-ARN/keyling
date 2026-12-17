@@ -56,10 +56,11 @@ a/b"). The full list:
   exits, 8 hours at most, sleep, logout or `keyling lock`. It survives screen lock, so an agent
   keeps working while you are away. Gh run from your own terminal lasts while you are at the Mac
   (15 minutes without keyboard or mouse ends it, configurable) and ends on screen lock. Every
-  other caller gets its own prompt that names it. No caller uses another caller's approval.
-- Within an approval, reads pass. The first write to each repo asks once and names the repo; a
-  write Keyling can't place in a repo (some GraphQL mutations, `/repositories/{id}` paths) asks
-  every time. Merges, approvals, releases and workflow dispatch ask every time as before.
+  other caller gets its own prompt that names it. No caller uses another caller's secret approval.
+- Within an approval, reads pass. The first write to each repo asks once and names the repo. For
+  Claude Code that answer covers every Claude Code session holding its own approval, for 12 hours
+  or until `keyling lock`; other callers ask for themselves. A write Keyling can't place in a repo
+  (some GraphQL mutations, `/repositories/{id}` paths) asks every time. Merges, approvals, releases and workflow dispatch ask every time as before.
 - Some secrets need no Touch ID at all; see the [tiers](docs/security/secrets-and-proxy.md#tiers).
 - Only the Keyling agent shows prompts. Parallel callers share one prompt, prompts are at least
   10 s apart, and after 3 denials in a row Keyling stops asking for a while (30 s, doubling up to
