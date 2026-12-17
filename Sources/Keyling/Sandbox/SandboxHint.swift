@@ -31,7 +31,7 @@ enum SandboxHint {
             output += ["stdout", "stderr", "output"].compactMap { fields[$0] as? String }
         }
         let all = output.joined(separator: "\n")
-        guard all.range(of: #"operation not permitted|\bEPERM\b|unable to unlink"#, options: [.regularExpression, .caseInsensitive]) != nil,
+        guard all.range(of: #"operation not permitted|\bEPERM\b|unable to unlink|permission to save the file"#, options: [.regularExpression, .caseInsensitive]) != nil,
               !all.contains("keyling rules") else { return nil }
         return (event, text)
     }

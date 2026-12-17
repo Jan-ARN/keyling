@@ -12,7 +12,8 @@ import UserNotifications
 /// targets. For Write and Edit it asks before Claude changes a file that controls the protection,
 /// and for a plain git call before git changes one (`GitSafetyChanges`).
 ///
-/// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
+/// A crash, timeout or refusal here costs nothing in the code folders: without a pass the sandbox
+/// still refuses. Elsewhere in home the kernel lets deletes through, so there this popup is all.
 ///
 /// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
 /// delete just runs and git is not limited. A delete git can restore, or of a file Claude just made,
@@ -51,8 +52,12 @@ enum DeleteGuard {
         return patterns.contains { $0.firstMatch(in: text, range: range) != nil }
     }
 
+    /// `sed -i` writes a new copy and renames it over the file: a delete to the sandbox. (`perl -i`
+    /// can't be passed: its work file has a random name the sandbox refuses to rename.)
+    static let inPlaceEditPatterns: [NSRegularExpression] = [#"\bsed\b[^\n;&|]*\s-[A-Za-z]*i"#].map(regex)
+
     static func looksLikeDelete(_ command: String) -> Bool {
-        matches(deletePatterns, command) || matches(scriptPatterns, command)
+        matches(deletePatterns, command) || matches(scriptPatterns, command) || matches(inPlaceEditPatterns, command)
     }
 
     static let interpreters = #"eval|source|\.|sh|bash|zsh|dash|ksh|fish|csh|tcsh|pwsh|ssh|su|sudo|xargs|parallel|osascript|"#
@@ -375,11 +380,32 @@ enum DeleteGuard {
     exec "$real" "$@"
     """#
 
+    /// `sed -i` records the files it would replace; without -i it runs as usual. BSD sed: `-i ''`
+    /// takes the suffix as its own word, `-i.bak` glued; without -e or -f the first operand is the script.
+    private static let sedStub = #"""
+    #!/bin/bash
+    real=$(PATH="$KEYLING_REAL_PATH" command -v sed)
+    inplace=0; script=0; files=(); skip=0
+    for a in "$@"; do
+      if (( skip )); then skip=0; continue; fi
+      case $a in
+        -i) inplace=1; skip=1;;
+        -i*) inplace=1;;
+        -e|-f) script=1; skip=1;;
+        -*) ;;
+        *) if (( script )); then files+=("$a"); else script=1; fi;;
+      esac
+    done
+    (( inplace )) || exec "$real" "$@"
+    for f in "${files[@]}"; do printf 'sed -i\t%s\t%s\0' "$(pwd -P)" "$f" >> "$KEYLING_DELETE_LOG"; done
+    exit 0
+    """#
+
     private static let quietStub = "#!/bin/sh\nexit 0\n"
     private static let refuseStub = "#!/bin/sh\nexit 1\n"
 
     private static let stubs: [String: String] = {
-        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub]
+        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub, "sed": sedStub]
         for tool in ["rm", "rmdir", "unlink", "shred", "srm"] { s[tool] = recorder }
         for tool in ["open", "osascript", "say", "afplay", "pbcopy", "launchctl", "killall", "pkill", "kill",
                      "curl", "wget", "ssh", "scp", "gh", "keyling", "claude", "npm", "npx", "pnpm", "yarn", "bun",
@@ -390,7 +416,7 @@ enum DeleteGuard {
 
     /// Absolute paths would skip the stubs on PATH.
     static func rewriteAbsoluteTools(_ command: String) -> String {
-        let re = try! NSRegularExpression(pattern: #"(?<![\w.-])(?:/usr/local|/opt/homebrew|/usr)?/s?bin/(rm|rmdir|unlink|shred|srm|find|git|rsync|mv|dd|diskutil|kill|killall|pkill|open|osascript|sudo)\b"#)
+        let re = try! NSRegularExpression(pattern: #"(?<![\w.-])(?:/usr/local|/opt/homebrew|/usr)?/s?bin/(rm|rmdir|unlink|shred|srm|find|git|rsync|mv|dd|diskutil|kill|killall|pkill|open|osascript|sudo|sed)\b"#)
         return re.stringByReplacingMatches(in: command, range: NSRange(command.startIndex..., in: command), withTemplate: "$1")
     }
 
@@ -825,8 +851,10 @@ enum DeleteGuard {
         let shell = environment["SHELL"] ?? "/bin/zsh"
         let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
         let allowedNames = sandboxed ? SandboxCLI.loadAllowed(support: support) : []
+        // Outside the code folders the kernel lets deletes through, so there the popup-only rules decide.
+        let inRoots = { (path: String) in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
         var guarded = preview.targets.map { canonical($0.path) }
-            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: sandboxed ? codeFolders : nil,
+            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: sandboxed && inRoots($0) ? codeFolders : nil,
                                                                   allowedNames: allowedNames) }
         let passed = guarded
         if !guarded.isEmpty {
@@ -835,7 +863,10 @@ enum DeleteGuard {
             // Unforced, git refuses to remove a worktree with changes or untracked files; its commits stay in the repo.
             let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
             let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
-            guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
+            // An edit in place replaces a file with new content, which writing to it could do as well.
+            let edited = Set(preview.targets.filter { $0.tool == "sed -i" }.map { canonical($0.path) }.filter(isRegularFile))
+            guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || edited.contains($0)
+                || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
@@ -846,7 +877,7 @@ enum DeleteGuard {
         // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
         if sandboxed && guarded.isEmpty && !passed.isEmpty {
             return withPass(input, deletes: passed, writes: [], reason: "Keyling checked that git or this session can restore these files",
-                            log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(input.command), issuePass: issuePass)
+                            log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(withoutLeadingCd(input.command)), issuePass: issuePass)
         }
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
@@ -920,11 +951,21 @@ enum DeleteGuard {
         }
     }
 
+    static func isRegularFile(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+    }
+
     /// A path that isn't there yet can only be made by this command, so deleting it loses nothing.
     /// Only a folder the command can create counts: not the home folder or a code folder's direct child.
     static func missingTarget(_ path: String, home: String, cwd: String) -> Bool {
         var info = stat()
         return lstat(path, &info) != 0 && errno == ENOENT && warning(for: path, home: home, cwd: cwd) == nil
+    }
+
+    /// `cd <dir> && rm x` is still just the delete.
+    static func withoutLeadingCd(_ command: String) -> String {
+        command.replacingOccurrences(of: #"^\s*cd\s+[^\s;&|`$()<>'"\\]+\s*&&\s*"#, with: "", options: .regularExpression)
     }
 
     static func runsMoreThanTheDelete(_ command: String) -> Bool {

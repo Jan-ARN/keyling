@@ -28,7 +28,7 @@ LOG=$KEYLING_DEBUG_SUPPORT_DIR/delete-guard.log
 FAILED=0
 
 # step <name> <dir> <command> [check]: the check runs unsandboxed in <dir> after a successful run.
-# refused <name> <dir> <command> <check>: the sandbox must refuse it, and the check must still hold.
+# refused <name> <dir> <command> <check>: a known limit. The sandbox must refuse it and the check must still hold.
 refused() { EXPECT_REFUSAL=1 step "$@"; }
 step() {
     local name=$1 dir=$2 command=$3 check=${4:-true}
@@ -50,8 +50,8 @@ step() {
     quoted=${run//\'/\'\\\'\'}
     (cd "$dir" && "$BIN/keyling-shell" "eval '$quoted' < /dev/null") >"$ROOT/out" 2>&1; rc=$?
     if [[ -n ${EXPECT_REFUSAL:-} ]]; then
-        if [[ $rc != 0 ]] && grep -qi "operation not permitted" "$ROOT/out" && (cd "$dir" && eval "$check") >/dev/null 2>&1; then
-            printf '%-44s %-16s %s\n' "$name" "$verdict" "refused, as expected"
+        if [[ $rc != 0 ]] && grep -qiE "operation not permitted|permission to save" "$ROOT/out" && (cd "$dir" && eval "$check") >/dev/null 2>&1; then
+            printf '%-44s %-16s %s\n' "$name" "$verdict" "refused: known limit"
         else
             printf '%-44s %-16s %s\n' "$name" "$verdict" "FAIL: not refused (exit $rc)"
             FAILED=$((FAILED + 1))
@@ -97,7 +97,10 @@ step "make a scratch file"                      "$REPO" "echo x > notes-scratch.
 step "rm the scratch file (next call)"           "$REPO" "rm notes-scratch.md" "test ! -e notes-scratch.md"
 refused "make and rm a file in one call"         "$REPO" "echo x > notes-scratch.md && rm notes-scratch.md" "test -e notes-scratch.md"
 (cd "$REPO" && rm notes-scratch.md)
-refused "sed -i on a tracked file"               "$REPO" "sed -i '' s/b/B/ src/a.rs" "grep -q b src/a.rs"
+step "sed -i on a tracked file"                  "$REPO" "sed -i '' s/b/B/ src/a.rs" "grep -q B src/a.rs"
+step "sed -i again (now uncommitted)"            "$REPO" "sed -i '' s/B/BB/ src/a.rs" "grep -q BB src/a.rs"
+(cd "$REPO" && git checkout -q src/a.rs)
+refused "perl -pi on a tracked file"             "$REPO" "perl -pi -e s/b/B/ src/a.rs" "grep -q '^b$' src/a.rs"
 refused "atomic save (temp + rename over)"       "$REPO" "printf 'new\n' > src/.a.rs.swp1 && mv src/.a.rs.swp1 src/a.rs" "grep -q b src/a.rs"
 rm -f "$REPO/src/.a.rs.swp1"
 step "overwrite a file in place"                 "$REPO" "printf 'a\nB\nc\n' > src/a.rs" "grep -q B src/a.rs"
@@ -110,6 +113,16 @@ echo '["gen"]' > "$KEYLING_DEBUG_SUPPORT_DIR/sandbox-allowed.json"
 step "same, after keyling sandbox allow gen"     "$REPO" "node -e 'const fs=require(\"fs\"); fs.mkdirSync(\"gen\",{recursive:true}); fs.writeFileSync(\"gen/a.json\",\"1\"); fs.rmSync(\"gen\",{recursive:true})'" "test ! -e gen"
 rm "$KEYLING_DEBUG_SUPPORT_DIR/sandbox-allowed.json"
 
+if [[ -x $HOME/.local/bin/biome ]]; then
+    printf 'let  a = 1;;\n' > "$REPO/src/fmt.js"
+    step "biome lint --write"                    "$REPO" "$HOME/.local/bin/biome lint --write src/fmt.js >/dev/null 2>&1; true" "test -f src/fmt.js"
+    step "biome format --write"                  "$REPO" "$HOME/.local/bin/biome format --write src/fmt.js" "! grep -q 'let  a' src/fmt.js"
+fi
+if have swift && swift format --version >/dev/null 2>&1; then
+    printf 'let  a = 1\n' > "$REPO/src/fmt.swift"
+    refused "swift format -i (saves by renaming)" "$REPO" "swift format -i src/fmt.swift" "grep -q 'let  a' src/fmt.swift"
+    step "swift format to stdout, written back"  "$REPO" "swift format src/fmt.swift > \$TMPDIR/f.swift && cat \$TMPDIR/f.swift > src/fmt.swift" "grep -q '^let a = 1' src/fmt.swift"
+fi
 if have npm; then
     printf '{"name":"app","version":"1.0.0","private":true,"dependencies":{"is-number":"7.0.0"},"scripts":{"build":"node -e \\"const fs=require(%s);fs.rmSync(%s,{recursive:true,force:true});fs.mkdirSync(%s);fs.writeFileSync(%s,%s)\\""}}\n' \
         "'fs'" "'dist'" "'dist'" "'dist/x.js'" "'1'" > "$REPO/package.json"

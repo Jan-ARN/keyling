@@ -13,6 +13,7 @@ final class SandboxHintTests: XCTestCase {
         XCTAssertNil(SandboxHint.context(for: hook(["stderr": "Keyling stopped this … (see: keyling rules)"])), "already explained")
         XCTAssertNil(SandboxHint.context(for: hook("Operation not permitted", tool: "Read")))
         XCTAssertNotNil(SandboxHint.context(for: hook(["stdout": "Error: EPERM: operation not permitted, rmdir 'src'"])))
+        XCTAssertNotNil(SandboxHint.context(for: hook("error: You don’t have permission to save the file “a.swift” in the folder “src”.")), "Foundation's atomic save")
     }
 
     /// A Bash call that exits nonzero reaches PostToolUseFailure, with the output in `error`.

@@ -43,7 +43,7 @@ final class SandboxCLITests: XCTestCase {
         XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/Library/Developer/CoreSimulator/Devices/x", home: home, codeFolders: ["workspace"]))
         XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/Documents", home: home, codeFolders: ["workspace"]), "the popup is all there is")
         XCTAssertTrue(ShellSandbox.isFreeToDelete(home + "/.npm", home: home, codeFolders: ["workspace"]))
-        XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/Library/Developer/CoreSimulator/Devices/x", home: home), "popup-only guards all of home")
+        XCTAssertFalse(ShellSandbox.isFreeToDelete(home + "/Library/Mail/x", home: home), "popup-only guards all of home")
     }
 
     /// The switch renames the key, so every other byte of the user's settings stays.

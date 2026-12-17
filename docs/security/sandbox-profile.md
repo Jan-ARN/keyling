@@ -25,7 +25,12 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
   one-time pass valid 2 minutes for exactly that command and those paths: without asking when git
   can restore every target or this session made it, else after your approval (Touch ID). Repo
   roots, top-level folders, uncommitted or old untracked work and deletes of more than 500 files
-  ask. A missing or bad pass means the strict profile. A broken profile runs nothing.
+  ask. `sed -i` on an existing file and an unforced `git worktree remove` get a pass without
+  asking. Outside the code folders the hook asks as in popup-only mode.
+- Refused, with no pass: deleting in the same call that made the files (`make && rm`), scripts
+  that delete (`node`, `python`, `npm run clean`), `perl -i` and tools that save by renaming a new
+  copy over a file (`swift format -i`). `scripts/sandbox-workflows.sh` runs these and the
+  everyday workflows that pass. A missing or bad pass means the strict profile. A broken profile runs nothing.
 
 ## Ways out
 

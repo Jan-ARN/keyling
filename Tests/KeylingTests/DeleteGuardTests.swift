@@ -434,7 +434,7 @@ final class DeleteGuardTests: XCTestCase {
             XCTAssertTrue(result.log?.hasPrefix("silent pass\n") == true, command)
             let specific = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])?["hookSpecificOutput"] as? [String: Any])
             XCTAssertNotNil(specific["updatedInput"], command)
-            XCTAssertEqual(specific["permissionDecision"] as? String, command.contains("&&") ? nil : "allow", command)
+            XCTAssertEqual(specific["permissionDecision"] as? String, "allow", command)
         }
     }
 
@@ -455,12 +455,37 @@ final class DeleteGuardTests: XCTestCase {
         }
     }
 
-    /// Outside the code folders the kernel doesn't guard deletes, so the hook doesn't hand out passes there.
-    func testSandboxedDeletesOutsideTheCodeFoldersAreFree() throws {
+    func testAChainedSilentPassLeavesThePermissionToClaudeCode() throws {
+        try committedRepo()
+        let result = decide(input("rm src/a.rs && curl -s example.com"), confirm: { _ in XCTFail("asked") })
+        let specific = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])?["hookSpecificOutput"] as? [String: Any])
+        XCTAssertNotNil(specific["updatedInput"])
+        XCTAssertNil(specific["permissionDecision"])
+    }
+
+    /// Outside the code folders the kernel doesn't guard deletes: caches go free, the rest asks as in popup-only mode.
+    func testSandboxedDeletesOutsideTheCodeFolders() throws {
         try FileManager.default.createDirectory(atPath: home + "/Library/Developer/CoreSimulator/Devices/x", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: home + "/Documents/x", withIntermediateDirectories: true)
         let result = decide(input("rm -rf " + home + "/Library/Developer/CoreSimulator/Devices/x")) { _ in XCTFail("asked") }
         XCTAssertEqual(result.code, 0)
         XCTAssertEqual(result.output, "")
+        XCTAssertTrue(asks("rm -rf " + home + "/Documents/x", sandboxed: true))
+        XCTAssertTrue(asks("rm -rf " + home + "/Documents/*", sandboxed: true))
+    }
+
+    /// sed -i renames a new copy over the file: an existing file gets its pass without asking.
+    func testEditsInPlaceGetASilentPass() throws {
+        try committedRepo()
+        try "changed".write(toFile: home + "/workspace/app/src/b.rs", atomically: false, encoding: .utf8)
+        for command in ["sed -i '' s/a/b/ src/b.rs", "sed -i.bak -e s/a/b/ src/b.rs", "sed -E -i '' 's/a/b/' src/b.rs"] {
+            var paths: [String]?
+            let result = decide(input(command), confirm: { _ in XCTFail("asked: " + command) }, issued: { paths = $1 })
+            XCTAssertEqual(paths, [home + "/workspace/app/src/b.rs"], command)
+            XCTAssertEqual(result.code, 0)
+        }
+        XCTAssertEqual(decide(input("sed -n p src/b.rs"), confirm: { _ in XCTFail("asked") }).output, "", "no -i: nothing to pass")
+        XCTAssertFalse(asks("sed -i '' s/a/b/ src/b.rs"), "popup-only: no popup either")
     }
 
     func testAFolderNameTheUserAllowedGoesFree() throws {

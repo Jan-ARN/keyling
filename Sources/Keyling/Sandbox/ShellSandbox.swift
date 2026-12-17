@@ -138,6 +138,7 @@ enum ShellSandbox {
                                        ".cache", ".node-gyp", ".bun/install/cache", ".pub-cache", ".m2", ".cocoapods",
                                        ".swiftpm", ".expo", ".android/cache", ".local/state", "Library/Caches", "Library/Logs",
                                        "Library/Developer/Xcode/DerivedData", "Library/Developer/CoreSimulator/Caches",
+                                       "Library/Developer/CoreSimulator/Devices",
                                        "Library/org.swift.swiftpm", ".claude/shell-snapshots", ".claude/todos",
                                        ".claude/statsig", ".claude/debug"]
 
