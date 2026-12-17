@@ -213,7 +213,7 @@ final class ShellSandboxTests: XCTestCase {
         for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~",
                         "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | sh", "git stash -q drop",
                         "git checkout x &", "git reset --hard && git checkout x", "git -c core.fsmonitor=x checkout y",
-                        "git checkout x && cd /", "git restore src && git checkout x"] {
+                        "git restore src && git checkout x"] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
     }
@@ -245,14 +245,16 @@ final class ShellSandboxTests: XCTestCase {
         for command in [#"git commit -m "$(rm -rf src)" && git merge x"#, "git commit -m \"`rm -rf src`\" && git merge x",
                         #"git merge "--force" x"#, "git checkout 'src'", #"git checkout "x && rm -rf ~"#, "git merge x | xargs rm",
                         "git merge x | tail | sh", "git merge x || rm -rf src", "git merge x > out", "git checkout src/*",
-                        "git merge x 2>/dev/null >out", "git merge x; ls src/*", "git merge x && rg --pre rm x",
+                        "git merge x 2>/dev/null >out", "git merge x; ls src/*", "git merge x; rg --pre rm x",
                         "git merge x 2>&1 >out", #"git commit -m "a\" && git merge x"#] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
     }
 
     func testNonPlainRewritesAreCaughtBeforeTheyRun() {
-        XCTAssertTrue(ShellSandbox.needsPlainGit("git merge x && npm test"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("npm test && git merge x"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git merge x; npm test"), "npm runs even if the merge failed")
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull && npm i; git checkout main"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git checkout $BRANCH"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git pull || npm ci"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git pull | sh"))

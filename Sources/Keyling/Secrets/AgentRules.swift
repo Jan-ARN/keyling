@@ -52,16 +52,18 @@ enum AgentRules {
                  allowed: "Make the Bash call git and read-only programs only: `git " + sandbox.gitWorkingTreeCommands.sorted().joined(separator: "|")
                      + " …`, chained with &&, || or ;, optionally after a `cd <dir>` or with `git -C <dir>`. Quoted messages like "
                      + "`-m \"fix(scope): x\"` are fine, so are `2>&1`, `>/dev/null` and pipes into read-only filters. Read-only programs: "
-                     + sandbox.readOnlyPrograms.sorted().joined(separator: ", ") + ". No variables, $(), "
-                     + "backticks, loops, globs or other programs in the same call. The other git commands allowed in that call: "
-                     + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout -- <path>`, "
-                     + "`reset --hard`) ask the user.",
+                     + sandbox.readOnlyPrograms.sorted().joined(separator: ", ") + ". Other programs may follow the last of "
+                     + "those git commands, chained with && (`git pull && npm install`). No `git -c`, variables, $(), backticks, loops, "
+                     + "globs, and no other programs before the git commands. The other git commands allowed in that call: "
+                     + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout .`, `checkout -f`, "
+                     + "`switch --discard-changes`, `reset --hard`, `git rm`, `stash drop`) ask the user when they lose uncommitted work.",
                  recognise: "\"Keyling stopped this before it ran: git commands that change checked-out files…\", or "
                      + "\"Operation not permitted\" or \"unable to unlink\" from git checkout, pull, rebase, stash and the like.",
                  details: ["Refused in a plain git call (needs the user): " + forcing.joined(separator: " ")
-                               + ", and anything starting with -f or --exec",
-                           "Untracked and ignored files, uncommitted changes and submodules are always kept. A `git commit` "
-                               + "chained with && before the rewrite counts as committed.",
+                               + ", and anything starting with -f or --exec, except a checkout's or switch's -f and --discard-changes",
+                           "Untracked and ignored files, uncommitted changes and submodules are kept unless the call saves them "
+                               + "first: a `git commit` chained with && before the rewrite (after `git add -A`, new files too), or "
+                               + "`git stash` (with -u or -a, untracked or ignored files too).",
                            "\"Untracked working tree files would be overwritten\": git itself refuses, often because an earlier "
                                + "attempt failed half-way. Delete those files with a plain `rm` in its own call, then run the git call again."]),
             Rule(id: "secret-files",
@@ -138,8 +140,9 @@ enum AgentRules {
     static var brief: String {
         """
         Keyling guards this session (`keyling rules` has the full list). Get these right the first time:
-        - git checkout/switch/pull/merge/rebase/stash: in a call of git commands and read-only programs only \
-        (ls, echo, grep, head, tail, wc; pipes into them are fine). No loops, variables, $(), cp or build tools in that call.
+        - git checkout/switch/pull/merge/rebase/stash: in a call of git commands and read-only programs \
+        (ls, echo, grep, head, tail, wc; pipes into them are fine). Other programs only after the git commands, with && \
+        (`git pull && npm install`). No loops, variables, $() or `git -c` in that call.
         - Delete with a plain `rm <real paths>` in its own Bash call; files git can restore or made this session go through, \
         others ask the user. Never delete another way after a refusal.
         - Don't save by renaming over a file (perl -pi, swift format -i, mv over a file): use the Edit tool. `sed -i` works.

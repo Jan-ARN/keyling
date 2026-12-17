@@ -340,6 +340,8 @@ enum ShellSandbox {
         var stashes: Stash? = nil
         /// A `git commit` chained with && before the first rewrite: what it commits is in git by then.
         var commitsFirst: Commit? = nil
+        /// Programs after the git commands (`git pull && npm install`) run with the same allowance.
+        var runsOtherPrograms = false
     }
 
     enum Stash: Equatable {
@@ -494,10 +496,20 @@ enum ShellSandbox {
         guard calls.contains(where: { $0.map(rewritesTree) ?? false }) else { return false }
         if calls.contains(where: { $0?.setsConfig == true }) { return true }
         let firstGit = segments.firstIndex { $0.words.first == "git" } ?? segments.count
+        let othersFrom = otherProgramsStart(segments)
         return segments.enumerated().contains { index, segment in
             let first = segment.words.first ?? ""
-            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && segment.movesTheRest))
+            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && segment.movesTheRest) || index >= othersFrom)
         }
+    }
+
+    /// Other programs may follow the last git command that changes the working tree, chained with
+    /// &&: they run only once git is done, and the allowance gives them nothing git couldn't
+    /// restore. Before it they could delete what git was about to save, or make git fail half-way.
+    private static func otherProgramsStart(_ segments: [GitSegment]) -> Int {
+        let last = segments.lastIndex { gitCall($0.words).map { gitWorkingTreeCommands.contains($0.sub) } ?? false } ?? segments.count
+        guard last < segments.count else { return segments.count }
+        return segments[(last + 1)...].allSatisfy(\.afterAnd) ? last + 1 : segments.count
     }
 
     /// A Bash call that is only git commands and read-only programs (chained with `&&`, `||` or `;`,
@@ -510,8 +522,14 @@ enum ShellSandbox {
         var plain: PlainGit?
         var commits: Commit?
         var adds: Commit?
+        var others = false
+        let othersFrom = otherProgramsStart(segments)
         for (index, segment) in segments.enumerated() {
             let words = segment.words
+            if index >= othersFrom, words.first != "git" {
+                others = true
+                continue
+            }
             if words.first == "cd" {
                 guard !segments[..<index].contains(where: { $0.words.first == "git" }), segment.movesTheRest else { return nil }
                 dir = resolve(words[1], from: dir)
@@ -538,6 +556,7 @@ enum ShellSandbox {
                 commits = max(commits ?? .staged, adds ?? .staged, commitsAll(rest) ? .all : .staged)
             }
         }
+        plain?.runsOtherPrograms = others
         return plain
     }
 

@@ -350,13 +350,22 @@ final class DeleteGuardTests: XCTestCase {
     func testARewriteMixedWithOtherProgramsIsRefusedBeforeAnyPopup() {
         for command in [#"git status --porcelain | awk '/^\?\?/{print $2}' | xargs rm && git merge --no-edit origin/master 2>&1 | tail -15; git status -sb | head -20"#,
                         "xargs rm < /tmp/list.txt && git merge --no-edit origin/master 2>&1 | tail -8; git status -sb | head -15; git submodule status",
-                        "git stash && npm test"] {
+                        "npm test && git stash", "git pull; npm install"] {
             let result = decide(input(command)) { _ in XCTFail("asked: \(command)") }
             XCTAssertEqual(result.code, 2, command)
             XCTAssertTrue(result.message.contains("keyling rules"), command)
         }
         XCTAssertEqual(decide(input("git stash list | cat")) { _ in XCTFail("asked") }.code, 0)
         XCTAssertEqual(decide(input(#"git commit -qam "fix(x): y" && git merge x 2>&1 | tail -5"#)) { _ in XCTFail("asked") }.code, 0)
+        XCTAssertEqual(decide(input("git pull && npm install")) { _ in XCTFail("asked") }.code, 0)
+    }
+
+    /// The pass for an approved safety file holds for the whole call, so other programs may not share it.
+    func testASafetyFileChangeMixedWithOtherProgramsIsRefused() throws {
+        try repoWithMCPBranch()
+        let result = decide(input("git merge --no-edit two && npm install")) { _ in XCTFail("asked") }
+        XCTAssertEqual(result.code, 2)
+        XCTAssertTrue(result.message.contains("alone in their own Bash call"))
     }
 
     func testDataHeredocsAreNotCode() {

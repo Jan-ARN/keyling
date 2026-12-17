@@ -841,9 +841,16 @@ enum DeleteGuard {
     static let plainGitRefusal = """
         Keyling stopped this before it ran: git commands that change checked-out files (checkout, switch, merge, pull, rebase, \
         cherry-pick, revert, am, stash) only work in a call of git commands and read-only programs (ls, echo, cat, grep, head, \
-        tail, wc, …), chained with &&, || or ;, optionally after a `cd <dir>`. Pipes into those filters, `2>&1` and `>/dev/null` \
-        are fine. No `git -c`, variables, $(), loops, globs or other programs (build tools, cp, rm) in that call; run those separately. \
-        Run an `rm` in its own call: the user gets a popup for it.
+        tail, wc, …), chained with &&, || or ;, optionally after a `cd <dir>`. Other programs may come after the last of those \
+        git commands, chained with && (`git pull && npm install`). Pipes into those filters, `2>&1` and `>/dev/null` are fine. \
+        No `git -c`, variables, $(), loops or globs in that call, and no other programs before the git commands; run those \
+        separately. Run an `rm` in its own call: the user gets a popup for it.
+        """ + AgentRules.hint
+
+    /// An approved safety-file write holds for the whole call, so nothing but git may share it.
+    static let mixedGitSafetyRefusal = """
+        Keyling stopped this before it ran: git would change files that control Claude's safety checks, and the call also runs \
+        other programs. Run the git commands alone in their own Bash call so the user can approve those files, then the rest.
         """ + AgentRules.hint
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
@@ -885,6 +892,9 @@ enum DeleteGuard {
            let git = GitSafetyChanges.predict(input.command, cwd: canonical(input.cwd), home: home, support: canonical(support)) {
             let question = GitSafetyChanges.ask(git.changes, repo: git.repo, home: home)
             let log = question.title + "\n" + question.body + "\nCommand: \(input.command)"
+            if ShellSandbox.plainGit(input.command, cwd: canonical(input.cwd))?.runsOtherPrograms == true {
+                return Decision(code: 2, message: mixedGitSafetyRefusal, log: "mixed git change\n" + log)
+            }
             do {
                 try confirm(question)
             } catch {

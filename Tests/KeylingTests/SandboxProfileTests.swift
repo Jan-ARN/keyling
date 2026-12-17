@@ -86,6 +86,21 @@ final class SandboxProfileTests: XCTestCase {
         }
     }
 
+    func testOtherProgramsMayFollowTheGitCommands() throws {
+        let repo = try tempRepo()
+        for command in ["git pull && npm install", "git stash && git pull && npm i 2>&1 | tail -3", "git checkout -b x && make",
+                        "cd \(repo) && git pull --rebase && cd web && npm ci"] {
+            XCTAssertFalse(ShellSandbox.needsPlainGit(command), command)
+            XCTAssertEqual(ShellSandbox.plainGit(command, cwd: repo)?.repo, repo, command)
+        }
+        XCTAssertEqual(ShellSandbox.plainGit("git pull && npm install", cwd: repo)?.runsOtherPrograms, true)
+        XCTAssertEqual(ShellSandbox.plainGit("git pull && git log | head", cwd: repo)?.runsOtherPrograms, false)
+        for command in ["npm i && git pull", "git pull; npm i", "git pull || npm i", "git pull && npm i; git merge x"] {
+            XCTAssertTrue(ShellSandbox.needsPlainGit(command), command)
+            XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
+        }
+    }
+
     func testWhatAStashSavesAndACommitCovers() throws {
         let repo = try tempRepo()
         let plain = { (command: String) in ShellSandbox.plainGit(command, cwd: repo) }
