@@ -14,6 +14,7 @@ struct HomeView: View {
     let onNewSecret: () -> Void
     @ObservedObject var watch = WatchCenter.shared
     @State private var queue: [QueueEntry] = []
+    @State private var queuePulse: FieldPulse?
 
     private var open: [SecretOps.Info] { SecretOrder.openSoonestFirst(secrets) }
 
@@ -61,7 +62,10 @@ struct HomeView: View {
         .task {
             while !Task.isCancelled {
                 let latest = QueueFile.load().entries
-                if latest != queue { queue = latest }
+                if latest != queue {
+                    queuePulse = Self.pulse(from: queue, to: latest, id: (queuePulse?.id ?? 0) + 1) ?? queuePulse
+                    queue = latest
+                }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -69,6 +73,18 @@ struct HomeView: View {
 
     private var loginsCard: some View {
         HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
+    }
+
+    /// The mockup's queue beats: a green ring when an action went through, an accent one when a new one waits.
+    static func pulse(from old: [QueueEntry], to new: [QueueEntry], id: Int) -> FieldPulse? {
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if new.contains(where: { $0.outcome?.kind == .done && before[$0.id]?.isWaiting == true }) {
+            return FieldPulse(id: id, tone: .green, amp: 0.7)
+        }
+        if new.contains(where: { $0.isWaiting && before[$0.id] == nil }) {
+            return FieldPulse(id: id, tone: .accent, amp: 0.6)
+        }
+        return nil
     }
 
     // MARK: Hero
@@ -104,7 +120,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity)
         // The lens: 99 points tall, 258 in from the hero's right edge, as in the mockup's 1080-point window.
         .overlay(alignment: .topTrailing) {
-            Color.clear.frame(width: 99, height: 99).fieldLens(mood).padding(.top, 56.5).padding(.trailing, 208.5)
+            Color.clear.frame(width: 99, height: 99).fieldLens(mood, pulse: queuePulse).padding(.top, 56.5).padding(.trailing, 208.5)
         }
         .heroPanel()
         .animation(Motion.fade, value: headline)

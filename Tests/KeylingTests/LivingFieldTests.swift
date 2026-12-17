@@ -51,6 +51,14 @@ final class LivingFieldTests: XCTestCase {
             let f = run(e, seconds: 0.1)
             XCTAssertEqual(f.rippleAmp, amp, "\(mood)")
         }
+        // Another page with another mood: the field eases over, nothing fires.
+        let moved = FieldEngine()
+        moved.start(.alert, progress: 0, now: 0)
+        _ = run(moved, seconds: 10)
+        moved.move(to: .unlocked, progress: 0, now: 10)
+        let m = run(moved, seconds: 0.2, from: 10)
+        XCTAssertLessThan(m.rippleAge, 0)
+        XCTAssertEqual(m.bloom, 0)
         let quiet = FieldEngine()
         quiet.start(.unlocked, progress: 0, now: 0)
         quiet.set(.locked, from: .unlocked, progress: 0, now: 0)
@@ -125,6 +133,46 @@ final class LivingFieldTests: XCTestCase {
     /// Each mood, dark and light, as a banner:
     ///
     ///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k swift test --filter LivingFieldTests
+    /// The mockup's one-shots through the real shader, at 0.2, 0.7, 1.5 and 3 s: unlock, success,
+    /// alert, failure, a queue pulse and a build gathering.
+    func testRenderAnimationFilmstrip() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }
+        let dir = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let size = CGSize(width: 900, height: 600)
+        let stories: [(String, LivingField.Mood, (FieldEngine, Double) -> Void)] = [
+            ("unlock", .locked, { $0.set(.unlocked, from: .scanning, progress: 0, now: $1) }),
+            ("success", .working, { $0.set(.success, from: .working, progress: 1, now: $1) }),
+            ("alert", .locked, { $0.set(.alert, from: .locked, progress: 0, now: $1) }),
+            ("failure", .working, { $0.set(.failure, from: .working, progress: 0.6, now: $1) }),
+            ("pulse", .unlocked, { $0.pulse(FieldPulse(id: 1, tone: .green, amp: 0.7), now: $1) }),
+            ("gather", .locked, { $0.set(.working, from: .locked, progress: 0.8, now: $1) }),
+        ]
+        for dark in [true, false] {
+        for (name, from, kick) in stories {
+            let engine = FieldEngine()
+            engine.start(from, progress: from == .working ? 0.8 : 0, now: 0)
+            _ = run(engine, seconds: 2)
+            kick(engine, 2)
+            var at = 2.0
+            for mark in [0.2, 0.7, 1.5, 3.0] {
+                let frame = run(engine, seconds: 2 + mark - at, from: at)
+                at = 2 + mark
+                let renderer = ImageRenderer(content: LivingField(mood: .locked, lens: UnitPoint(x: 700 / 900, y: 160 / 600), lensHeight: 80 * 1.24, frame: frame)
+                    .frame(width: size.width, height: size.height).background(Theme.background)
+                    .environment(\.colorScheme, dark ? .dark : .light))
+                renderer.scale = 1
+                let image = try XCTUnwrap(renderer.nsImage)
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    .write(to: dir.appendingPathComponent("film-\(name)-\(mark)\(dark ? "" : "-light").png"))
+            }
+        }
+        }
+    }
+
     func testRenderMoods() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }

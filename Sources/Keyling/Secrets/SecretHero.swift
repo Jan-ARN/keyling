@@ -41,7 +41,7 @@ struct SecretHero: View {
     /// The room the lens sits in.
     private var art: some View {
         Color.clear.frame(width: artSide, height: artSide).overlay {
-            Color.clear.frame(width: artSide * 0.62, height: artSide * 0.62).fieldLens(secret.unlocked ? .unlocked : .locked)
+            Color.clear.frame(width: artSide * 0.62, height: artSide * 0.62).fieldLens(secret.unlocked ? .unlocked : .locked, page: "secret:\(secret.id)")
         }
     }
 

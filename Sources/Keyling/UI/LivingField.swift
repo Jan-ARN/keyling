@@ -42,9 +42,16 @@ struct LivingField: View {
     var veiled = false
     /// A one-shot ripple out of the lens (a queue entry approved, a search made); a new id fires it.
     var pulse: FieldPulse?
+    /// Which page the field sits behind. A new page moves the field to its mood without the
+    /// one-shot a change of state sets off, as the mockup's Field.attach.
+    var page: AnyHashable = 0
     /// A fixed moment, for render tests: the mood is drawn settled at this time, without a timeline.
     /// An alert shows its shockwave 0.7 s in, as the mockup's still frame does.
     var still: TimeInterval?
+    #if DEBUG
+    /// One frame of a running engine, drawn as the window draws it: the animation filmstrip test.
+    var frame: FieldFrame?
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -59,7 +66,9 @@ struct LivingField: View {
 
     var body: some View {
         Group {
-            if let still {
+            if let fixed = debugFrame {
+                GeometryReader { geo in draw(fixed, size: geo.size, center: point(in: geo.size)) }
+            } else if let still {
                 stillFrame(time: still)
             } else if reduceMotion {
                 ZStack {
@@ -91,8 +100,13 @@ struct LivingField: View {
             engine.start(mood, progress: progress, now: Date.timeIntervalSinceReferenceDate)
         }
         .onDisappear { appeared = false }
-        .onChange(of: mood) { old, new in
-            engine.set(new, from: old, progress: progress, now: Date.timeIntervalSinceReferenceDate)
+        .onChange(of: PageMood(page: page, mood: mood)) { old, new in
+            let now = Date.timeIntervalSinceReferenceDate
+            if old.page == new.page {
+                engine.set(new.mood, from: old.mood, progress: progress, now: now)
+            } else {
+                engine.move(to: new.mood, progress: progress, now: now)
+            }
             settled = false
         }
         .onChange(of: progress) { _, new in
@@ -106,6 +120,14 @@ struct LivingField: View {
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
+    }
+
+    private var debugFrame: FieldFrame? {
+        #if DEBUG
+        frame
+        #else
+        nil
+        #endif
     }
 
     /// The moment Reduce Motion shows.
@@ -204,6 +226,11 @@ struct LivingField: View {
     }
 }
 
+private struct PageMood: Equatable {
+    let page: AnyHashable
+    let mood: LivingField.Mood
+}
+
 /// A one-shot ripple out of the lens, fired when `id` changes (the mockup's Field.pulse).
 struct FieldPulse: Equatable {
     enum Tone { case accent, rose, green }
@@ -279,6 +306,15 @@ final class FieldEngine {
         self.progress = progress
         tgt = FieldLevels(mood, progress: progress)
         cur = tgt
+        holdUntil = now + (mood.hold ?? 0)
+        driftTarget = 1
+    }
+
+    /// Another page: its mood, eased to, with no one-shot.
+    func move(to mood: LivingField.Mood, progress: Double, now: Double) {
+        self.mood = mood
+        self.progress = progress
+        tgt = FieldLevels(mood, progress: progress)
         holdUntil = now + (mood.hold ?? 0)
         driftTarget = 1
     }
@@ -500,7 +536,7 @@ extension View {
 
     /// Content on the window's living field, in a hero panel, with the field's lens in it.
     func fieldBanner(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, lens: BannerLens = .trailing(64),
-                     lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil) -> some View {
+                     lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil, page: String = #fileID) -> some View {
         let alignment: Alignment
         let edge: Edge.Set
         let inset: CGFloat
@@ -510,7 +546,7 @@ extension View {
         }
         return overlay(alignment: alignment) {
             Color.clear.frame(width: lensHeight, height: lensHeight)
-                .fieldLens(mood, shape: shape, progress: progress, restingHue: restingHue)
+                .fieldLens(mood, shape: shape, progress: progress, restingHue: restingHue, page: page)
                 .padding(edge, max(0, inset - lensHeight / 2))
         }
         .heroPanel(radius: Theme.cardRadius)
@@ -580,10 +616,12 @@ struct FieldScene: Equatable {
     var progress = 0.0
     var restingHue: Color?
     var pulse: FieldPulse?
+    /// The page that set it: a new page moves the field without a one-shot.
+    var page = ""
 
     static func == (a: FieldScene, b: FieldScene) -> Bool {
         a.mood == b.mood && a.shape === b.shape && a.lens == b.lens && a.progress == b.progress && a.restingHue == b.restingHue
-            && a.pulse == b.pulse
+            && a.pulse == b.pulse && a.page == b.page
     }
 }
 
@@ -598,12 +636,12 @@ struct FieldSceneKey: PreferenceKey {
 extension View {
     /// Puts the window's field lens on this view's frame (its height is the shape's height), in `mood`.
     func fieldLens(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, progress: Double = 0, restingHue: Color? = nil,
-                   pulse: FieldPulse? = nil) -> some View {
+                   pulse: FieldPulse? = nil, page: String = #fileID) -> some View {
         background {
             GeometryReader { geo in
                 Color.clear.preference(key: FieldSceneKey.self,
                                        value: FieldScene(mood: mood, shape: shape, lens: geo.frame(in: .named(WindowField.space)),
-                                                         progress: progress, restingHue: restingHue, pulse: pulse))
+                                                         progress: progress, restingHue: restingHue, pulse: pulse, page: page))
             }
         }
     }
@@ -626,8 +664,13 @@ struct WindowField: View {
             let field = LivingField(mood: scene?.mood ?? mood, shape: scene?.shape ?? .keyhole,
                                     lens: UnitPoint(x: lens.midX / max(size.width, 1), y: lens.midY / max(size.height, 1)),
                                     lensHeight: max(lens.height, 16), progress: scene?.progress ?? 0,
-                                    restingHue: scene?.restingHue, pulse: scene?.pulse, still: still)
-            if still != nil {
+                                    restingHue: scene?.restingHue, pulse: scene?.pulse, page: scene?.page ?? "", still: still)
+            #if DEBUG
+            let capturing = still != nil
+            #else
+            let capturing = false
+            #endif
+            if capturing {
                 // For window captures: a view's cacheDisplay leaves shader output out, ImageRenderer draws it.
                 let renderer = ImageRenderer(content: field.frame(width: size.width, height: size.height).environment(\.self, environment))
                 if let image = { renderer.scale = 2; return renderer.nsImage }() { Image(nsImage: image) }

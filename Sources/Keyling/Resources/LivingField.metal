@@ -157,7 +157,10 @@ static float segmentDistance(float2 p, device const float *segments, int count) 
     col = mix(col, base, veil * 0.6 * smoothstep(0.7, 3.0, r / max(S * 1.24, 1e-4)));
     // The mockup is dark only. In light mode the same light becomes ink on the light background.
     if (dark < 0.5) {
-        col = float3(0.965, 0.969, 0.973) - (col - base) * 0.55;
+        // Brightness flips to ink; the hue keeps its sign, so a rose ripple stays rose.
+        float3 d = col - base;
+        float l = dot(d, float3(0.299, 0.587, 0.114));
+        col = float3(0.965, 0.969, 0.973) - l * 0.55 + (d - l) * 0.8;
     }
     return half4(half3(col), 1.0);
 }
