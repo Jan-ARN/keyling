@@ -75,3 +75,34 @@ final class WatchWormsTests: XCTestCase {
         }.filter { $0.detector == .worms }.isEmpty)
     }
 }
+
+final class WatchNpmrcTests: XCTestCase {
+    func testOnlyTokensWrittenOutCount() {
+        let npmrc = """
+        min-release-age=7
+        //registry.npmjs.org/:_authToken=npm_abcdefghijklmnop
+        # //registry.npmjs.org/:_authToken=npm_old
+        //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+        _auth = dXNlcjpwYXNz
+        """
+        XCTAssertEqual(WatchNpmrc.tokenLines(Data(npmrc.utf8)), [2, 5])
+        XCTAssertEqual(WatchNpmrc.tokenLines(Data("registry=https://registry.npmjs.org/\n".utf8)), [])
+        XCTAssertFalse(WatchNpmrc.describe(lines: [2]).contains("npm_"), "never the token")
+    }
+
+    func testWatchNotesATokenOnce() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("npmrc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try "//registry.npmjs.org/:_authToken=npm_abcdefghijklmnop\n".write(to: dir.appendingPathComponent(".npmrc"), atomically: true, encoding: .utf8)
+        var events: [WatchEvent] = []
+        let w = Watcher(paths: WatchPaths(folder: dir.path), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                        runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir.path) { events = $0.events }
+        w.queue.sync { w.checkNpmToken(); w.checkNpmToken() }
+        w.queue.sync { w.checkSwitches() }
+        let notes = events.filter { $0.detector == .worms }
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertEqual(notes.first?.severity, .info)
+        XCTAssertEqual(notes.first?.count, 1, "not again on later looks")
+    }
+}

@@ -43,7 +43,9 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   `config.sh --url --token`); and an AI coding agent (claude, gemini, q, codex, ...) started with
   its permission checks off (`--dangerously-skip-permissions`, `--yolo`, `--trust-all-tools`, ...)
   by something other than a terminal, as s1ngularity's postinstall did. Inside a package install
-  these break through paused banners. Keyling's own Ask Claude is skipped.
+  these break through paused banners. Keyling's own Ask Claude is skipped. An npm auth token
+  written out in `~/.npmrc` (not `${VAR}`) is noted once as info, and `keyling scan` lists its
+  line; the token itself is never shown.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.

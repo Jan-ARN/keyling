@@ -555,6 +555,7 @@ final class Watcher {
         }
         for (s, state) in now where state != .unknown { baseline.switches[s.rawValue] = state }
         checkBrewHardening()
+        checkNpmToken()
         flushBanners()
         switches = now
         WatchFiles.save(baseline, to: paths.baseline)
@@ -573,6 +574,16 @@ final class Watcher {
         let issues = WatchBrew.hardeningIssues(env, home: home)
         if let event = WatchBrew.hardeningEvent(issues: issues, previous: baseline.brewHardening) { record(event) }
         baseline.brewHardening = issues.map(\.id)
+    }
+
+    func checkNpmToken() {
+        guard settings.isOn(.worms) else { return }
+        let lines = files.read(WatchNpmrc.path(home: home)).map(WatchNpmrc.tokenLines) ?? []
+        if !lines.isEmpty, baseline.npmToken != true {
+            record(WatchEvent(date: Date(), detector: .worms, severity: .info, title: "~/.npmrc holds an npm token",
+                              detail: WatchNpmrc.describe(lines: lines), file: WatchNpmrc.path(home: home)))
+        }
+        baseline.npmToken = !lines.isEmpty
     }
 
     // MARK: Events
