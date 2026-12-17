@@ -386,6 +386,13 @@ final class WriteTargetTests: XCTestCase {
         guard case .unknown = target("POST", "/user/repos", #"{"name":"x","private":true}"#) else { return XCTFail("a new repo") }
     }
 
+    func testAWriteWithoutARepoIsNamedInPlainWords() {
+        XCTAssertEqual(target("POST", "/user/repos", #"{"name":"notes","private":true}"#), .unknown("create repository notes (private)"))
+        let create = "mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { url } } }"
+        XCTAssertEqual(graphql(create, ["input": ["name": "notes", "visibility": "PRIVATE"]]), .unknown("create repository notes (private)"))
+        XCTAssertEqual(target("POST", "/repositories/123/issues"), .unknown("write with \u{201C}POST /repositories/123/issues\u{201D} to a repo Keyling can't name"))
+    }
+
     func testGhShapedMutationsNameTheirNode() {
         let comment = "mutation CommentCreate($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }"
         XCTAssertEqual(graphql(comment, ["input": ["subjectId": "I_1", "body": "x"]]), .nodes(["I_1"]))

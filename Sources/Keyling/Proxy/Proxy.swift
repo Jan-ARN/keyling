@@ -238,14 +238,13 @@ enum Proxy {
             (repos, unplaced) = (named, "")
         case .nodes(let nodes):
             let found = authorization.map { auth in nodes.compactMap { GitHubLookup.repository(node: $0, authorization: auth) } } ?? []
-            (repos, unplaced) = (found.count == nodes.count ? Set(found) : nil, "GraphQL")
+            (repos, unplaced) = (found.count == nodes.count ? Set(found) : nil, "write with GraphQL to a repo Keyling can't name")
         case .unknown(let text):
             (repos, unplaced) = (nil, text)
         }
         if let repos, AgentServer.grants.hasWritten(key, repos) { return }
         let lasts = key.grantee.callerClass == .claudeCode ? " for 12 h in every Claude Code session" : " until the grant ends"
-        let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts }
-            ?? "write with \(unplaced) to a repo Keyling can't name"
+        let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts } ?? unplaced
         // A parallel write to the same repo waits for this prompt's answer instead of asking again.
         try confirmOrQueue(what, rule: "first-write", session: session, head: head, request: request, profile: profile,
                            authorization: authorization, satisfied: { repos.map { AgentServer.grants.hasWritten(key, $0) } ?? false })
