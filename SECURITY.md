@@ -21,10 +21,12 @@ reproduce it and which version (`keyling version`) you ran.
 
 ## The layers
 
-1. **Sandbox.** Every Bash call from Claude Code runs under `sandbox-exec`. Every child inherits
-   it and nothing inside can lift it. [Sandbox profile](docs/security/sandbox-profile.md)
-2. **Delete guard.** A hook previews each delete and asks you in plain words. Approving needs
-   Touch ID and gives a one-time pass for exactly those paths.
+1. **Sandbox.** In sandbox mode (the default), every Bash call from Claude Code runs under
+   `sandbox-exec`. Every child inherits it and nothing inside can lift it.
+   [Sandbox profile](docs/security/sandbox-profile.md)
+2. **Delete guard.** A hook previews each delete and asks you in plain words, unless git can
+   restore the files or the agent made them. Approving needs Touch ID and gives a one-time pass
+   for exactly those paths.
 3. **Secret files.** The sandbox refuses to read private keys, AWS credentials and `.env` files in
    your code folders.
 4. **Prompt check.** A hook stops a prompt that contains a key before it reaches the model.
