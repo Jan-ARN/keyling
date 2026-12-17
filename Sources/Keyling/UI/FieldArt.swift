@@ -11,8 +11,10 @@ struct FieldArt: View {
     enum State: Equatable, CaseIterable {
         case locked, scanning, unlocked, alert, working
 
-        /// A resting state: its drift is decoration, so it stops a few seconds after it settles.
-        var isAmbient: Bool { self == .locked || self == .unlocked }
+        /// A state that can wait for hours: after a few seconds its motion holds still (the colour
+        /// still tells the state) and plays again when the window comes back to the front. An alert
+        /// waits like this too: Home and Watch show one until it is read, which can be all day.
+        var isAmbient: Bool { self != .scanning && self != .working }
 
         fileprivate var target: FieldProgress {
             switch self {
@@ -65,10 +67,11 @@ struct FieldArt: View {
                     }
                     .animation(.easeInOut(duration: 0.5), value: state)
                 } else {
-                    // Small motifs move less per frame, so fewer frames read just as smooth.
+                    // A small motif's slow drift moves less per frame, so fewer frames read just as smooth.
+                    // Anything that answers the user (a scan, work, an alert) gets the full 30.
                     MotionGate(isAmbient: state.isAmbient, restartOn: state) { moving in
                         let live = moving && running
-                        TimelineView(.animation(minimumInterval: side < 160 ? 1 / 20 : 1 / 30, paused: !live)) { context in
+                        TimelineView(.animation(minimumInterval: state.isAmbient && side < 160 ? 1 / 20 : 1 / 30, paused: !live)) { context in
                             // A paused clock's date predates a new state, so easing towards it would show the old one.
                             field(live ? progress(at: context.date) : state.target, time: context.date.timeIntervalSince(Self.epoch))
                         }
@@ -116,10 +119,10 @@ struct FieldArt: View {
         }
     }
 
-    /// The same exponential approach the design's script takes each frame, as a closed form so a
-    /// frame depends only on its date.
+    /// An exponential approach (95% there after about 0.75 s), as a closed form so a frame depends
+    /// only on its date.
     fileprivate static func ease(from: FieldProgress, to target: FieldProgress, since start: Date, now: Date) -> FieldProgress {
-        let k = exp(-3.2 * max(0, now.timeIntervalSince(start)))
+        let k = exp(-4 * max(0, now.timeIntervalSince(start)))
         func mix(_ a: Double, _ b: Double) -> Double { b + (a - b) * k }
         return FieldProgress(open: mix(from.open, target.open), alert: mix(from.alert, target.alert),
                              scan: mix(from.scan, target.scan), gather: mix(from.gather, target.gather))
@@ -155,7 +158,7 @@ struct FieldArt: View {
         let glowColor = mix(mix(breath == nil ? resolve(Theme.muted) : restGlow, resolve(Theme.accentFill), max(lit, p.scan)),
                             resolve(Theme.warning), p.alert)
 
-        let glow = p.open * 0.55 + p.gather * (0.4 + 0.12 * sin(t * 2.4)) + p.alert * (0.25 + 0.25 * sin(t * 9))
+        let glow = p.open * 0.55 + p.gather * (0.4 + 0.1 * sin(t * 1.2)) + p.alert * (0.25 + 0.25 * sin(t * 9))
             + (breath == nil ? 0 : rest * (0.06 + 0.16 * pulse))
         if glow > 0.005 {
             let c = Color(glowColor), center = shape.glowCenter
@@ -183,10 +186,10 @@ struct FieldArt: View {
             var len = 7.5 * unit * (0.55 + 0.45 * near)
             let band = exp(-pow((o.y - ys) / 26, 2)) * p.scan, ring = exp(-pow((o.r - rp) / 24, 2)) * p.alert
             let wave = p.open * 0.7 * pow(sin(o.r * 0.045 - t * 3.2), 2)
-            let inflow = p.gather * 0.8 * pow(sin(o.d * 0.05 + t * 3.6), 2)
+            let inflow = p.gather * 0.6 * pow(sin(o.d * 0.05 + t * 1.5), 2)
             var op: Double
             if o.d < 0 {
-                let fill = p.gather * (0.45 + 0.35 * sin(t * 2.4 - o.y * 0.02))
+                let fill = p.gather * (0.45 + 0.25 * sin(t * 1.2 - o.y * 0.02))
                 len *= p.open * 1.25 + band * 0.6 + fill * 1.6
                 op = p.open * 0.95 + band * 0.5 + fill
             } else {
@@ -206,12 +209,12 @@ struct FieldArt: View {
         }
 
         if p.gather > 0.01 {
-            context.fill(shape.edge, with: .color(ink.opacity(p.gather * (0.3 + 0.12 * sin(t * 2.4)))))
+            context.fill(shape.edge, with: .color(ink.opacity(p.gather * (0.3 + 0.1 * sin(t * 1.2)))))
         }
         let edgeOpacity = min(1, 0.35 + 0.5 * p.scan + 0.4 * lit + 0.25 * pulse)
         context.stroke(shape.edge, with: .color(Color(glowColor).opacity(edgeOpacity)),
                        style: StrokeStyle(lineWidth: max(1.2, 0.9 / scale), dash: [3, 7].map { $0 * max(1, 0.5 / scale) },
-                                          dashPhase: -t * 24 * (1 - 2 * p.gather)))
+                                          dashPhase: -t * 24 * (1 - 1.5 * p.gather)))
     }
 }
 
