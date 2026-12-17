@@ -180,6 +180,16 @@ final class AlertCenter {
 
     var isIdle: Bool { tracker.isEmpty && away.isEmpty }
 
+    static let queuedKey = "queue"
+
+    /// An agent's gh action went into the queue. The first one of an absence shows on the Mac at
+    /// once; Discord gets one message for the absence, like any agent that waits.
+    func queued(caller: CallerInfo, pid: pid_t) {
+        let (who, repo) = Self.origin(caller: caller, pid: pid)
+        guard tracker.begin(Self.queuedKey, kind: .queued, who: who, repo: repo) else { return }
+        local("GitHub action queued", "An agent's GitHub action waits for your approval. Approve or reject it from Keyling in the menu bar.")
+    }
+
     /// A grant of `secretId` opened: someone answered, so the absence is over, and the caller that
     /// waited for it (`stuckKey`) no longer waits. Other callers waiting for their own grant still do.
     func granted(_ secretId: String, stuckKey: String) {
@@ -190,6 +200,7 @@ final class AlertCenter {
     /// Every few seconds: posts the due events in one message when the user is away and the limits
     /// allow. Events that wait for the limit go out together later.
     func tick() {
+        tracker.userIsBack(idleSeconds: probe.screenLocked() ? .infinity : probe.idleSeconds())
         let settings = settings()
         guard settings.isReady else { return }
         let due = tracker.due(minutes: settings.minutes)

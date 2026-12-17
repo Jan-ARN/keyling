@@ -9,14 +9,25 @@ PORT_FILE = sys.argv[2]
 
 
 def node_answer(body):
-    """Keyling asking which repo a GraphQL node is in: ids "N:owner/repo" are in that repo, others in none."""
+    """Keyling asking GitHub about a node or a pull request. Ids "N:owner/repo" are in that repo,
+    "P:owner/repo#12" is pull request 12 there (head abc123), others are nowhere. Pull request 99
+    is closed."""
     try:
         request = json.loads(body)
     except ValueError:
         return None
-    if not isinstance(request, dict) or "nameWithOwner" not in str(request.get("query")):
+    if not isinstance(request, dict):
         return None
-    node = str((request.get("variables") or {}).get("id", ""))
+    query, variables = str(request.get("query")), request.get("variables") or {}
+    if "pullRequest(number" in query:
+        state = "CLOSED" if variables.get("number") == 99 else "OPEN"
+        return {"data": {"repository": {"pullRequest": {"state": state, "headRefOid": "abc123"}}}}
+    if "nameWithOwner" not in query:
+        return None
+    node = str(variables.get("id", ""))
+    if node.startswith("P:"):
+        repo, number = node[2:].split("#")
+        return {"data": {"node": {"number": int(number), "headRefOid": "abc123", "repository": {"nameWithOwner": repo}}}}
     repo = {"repository": {"nameWithOwner": node[2:]}} if node.startswith("N:") else None
     return {"data": {"node": repo}}
 

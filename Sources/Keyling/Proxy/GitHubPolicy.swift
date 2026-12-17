@@ -270,9 +270,12 @@ enum GitHubPolicy {
         return "ref \(ref)" + (inputs.isEmpty ? "" : ", inputs " + inputs.joined(separator: ", "))
     }
 
-    static func isTrue(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
-        return number.boolValue
+    static func isTrue(_ value: Any?) -> Bool { isBoolean(value) && (value as? NSNumber)?.boolValue == true }
+
+    /// JSON true or false, not a number that Foundation would also read as one.
+    static func isBoolean(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
     static func privateRepoREST(_ body: [UInt8]) -> PolicyDecision {

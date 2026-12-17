@@ -45,6 +45,7 @@ struct AwayProbe {
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         },
         screenLocked: {
+            if DebugSeams.isAway { return true }
             guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
             return session["CGSSessionScreenIsLocked"] as? Bool ?? false
         })
@@ -53,6 +54,8 @@ struct AwayProbe {
 /// Something an agent waits on that only the user can give.
 enum StuckKind: String, Codable {
     case locked, touchID, deleteApproval
+    /// GitHub actions an agent left in the queue. One per absence, however many there are.
+    case queued
 }
 
 struct StuckEvent: Equatable {
@@ -66,12 +69,16 @@ struct StuckEvent: Equatable {
     /// The prompt or popup is over without an answer; the agent still waits.
     var unanswered = false
     var posted = false
+    /// For `queued`: how many actions went into the queue during this absence.
+    var count = 1
 
     var waitingFor: String {
         switch kind {
         case .locked: "\(AlertText.label(secretId ?? "a secret", cap: 30)) is locked for it. Approve Touch ID on the Mac when it asks again"
         case .touchID: "a Touch ID request went unanswered. Open Keyling on the Mac"
         case .deleteApproval: "a delete needs your approval and nobody answered. Check the agent on the Mac"
+        case .queued: "\(count == 1 ? "a GitHub action is" : "\(count) GitHub actions are") queued for your approval. "
+            + "Approve or reject them in Keyling on the Mac"
         }
     }
 }
@@ -87,11 +94,26 @@ final class StuckTracker {
 
     init(now: @escaping () -> Date = Date.init) { self.now = now }
 
-    func begin(_ key: String, kind: StuckKind, secretId: String? = nil, who: String, repo: String?) {
+    /// True when this starts the event; a repeat only counts once more.
+    @discardableResult
+    func begin(_ key: String, kind: StuckKind, secretId: String? = nil, who: String, repo: String?) -> Bool {
         lock.withLock {
             prune()
-            guard events[key] == nil else { return }
+            guard events[key] == nil else {
+                events[key]?.count += 1
+                return false
+            }
             events[key] = StuckEvent(key: key, kind: kind, secretId: secretId, who: who, repo: repo, started: now())
+            return true
+        }
+    }
+
+    /// Ends the queue's event once the user typed or clicked since it began: they are back, and
+    /// the next absence gets its own message.
+    func userIsBack(idleSeconds: TimeInterval) {
+        lock.withLock {
+            let t = now()
+            events = events.filter { $0.value.kind != .queued || idleSeconds >= t.timeIntervalSince($0.value.started) }
         }
     }
 
@@ -124,9 +146,10 @@ final class StuckTracker {
 
     var all: [StuckEvent] { lock.withLock { Array(events.values) } }
 
+    /// The queue's event lasts the whole absence, so a long one still gets a single message.
     private func prune() {
         let t = now()
-        events = events.filter { t.timeIntervalSince($0.value.started) < Self.lifetime }
+        events = events.filter { $0.value.kind == .queued || t.timeIntervalSince($0.value.started) < Self.lifetime }
     }
 }
 
@@ -160,6 +183,7 @@ final class AwayLocks {
             let t = now()
             let open = t.timeIntervalSince(asked)
             // A prompt that failed at once (no Touch ID with the lid closed) says nothing about who is there.
+            // A denied one doesn't count either: pressing Deny is a click.
             guard probe.screenLocked() || (open >= 30 && probe.idleSeconds() >= open) else { return false }
             if absences[secretId] != nil {
                 absences[secretId]?.quietUntil = t.addingTimeInterval(Self.quiet)
@@ -285,7 +309,8 @@ enum AlertText {
     }
 
     static func awayLocked(_ secretId: String) -> String {
-        "Nobody answered Touch ID for \(label(secretId, cap: 30)). Agents that need it are told to stop and wait until you are back."
+        "Nobody answered Touch ID for \(label(secretId, cap: 30)). Agents that need it are told to stop and wait until you are back; "
+            + "GitHub actions that can wait go into Keyling's queue for you."
     }
 
     static func test(mac: String) -> String {

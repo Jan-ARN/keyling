@@ -24,6 +24,8 @@ enum Agent {
         var grantee: String?
         /// For `lock`: forget one repo approval of `id` instead (RepoApproval.repo).
         var repo: String?
+        /// For `queue-approve` and `queue-reject`: the entries the user saw.
+        var ids: [Int]?
     }
 
     struct Response: Codable {
@@ -42,6 +44,8 @@ enum Agent {
         var port: Int?
         /// With `error`: who has to act, so the CLI's exit code does not depend on the wording.
         var kind: ExitKind?
+        /// For `queue-approve` and `queue-reject`: the entries with their outcomes.
+        var queue: [QueueEntry]?
     }
 
     // MARK: Client
@@ -71,6 +75,18 @@ enum Agent {
     /// Stops other Claude Code sessions writing to `repo` without asking.
     static func forget(id: String, repo: String) {
         _ = try? send(Request(op: "lock", id: id, repo: repo), startIfNeeded: false)
+    }
+
+    /// Runs the queued entries `ids` after one Touch ID; they come back with their outcomes.
+    static func approveQueued(_ ids: [Int]) throws -> [QueueEntry] {
+        let response = try send(Request(op: "queue-approve", ids: ids), startIfNeeded: true, timeout: 240)
+        guard response.ok else { throw CLIError(response.error ?? "the agent did not run the queue", kind: response.kind) }
+        return response.queue ?? []
+    }
+
+    static func rejectQueued(_ ids: [Int]) throws {
+        let response = try send(Request(op: "queue-reject", ids: ids), startIfNeeded: true)
+        guard response.ok else { throw CLIError(response.error ?? "the agent did not change the queue", kind: response.kind) }
     }
 
     /// Every open grant and repo approval; none when no agent runs.

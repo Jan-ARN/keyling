@@ -1,0 +1,293 @@
+@testable import Keyling
+import XCTest
+
+final class GitHubIntentTests: XCTestCase {
+    private func rest(_ method: String, _ path: String, _ body: [String: Any], query: String? = nil) -> ProxyRequest {
+        ProxyRequest(method: method, host: "api.github.com", path: path, body: Array(try! JSONSerialization.data(withJSONObject: body)), query: query)
+    }
+
+    private func graphql(_ query: String, input: [String: Any]) -> ProxyRequest {
+        rest("POST", "/graphql", ["query": query, "variables": ["input": input]])
+    }
+
+    /// "PR_12" is pull request 12 in a/b with head abc; "R_1" is the repo a/b.
+    private let github = GitHubIntent.Lookup(
+        node: { node in
+            switch node {
+            case "PR_12": .init(repo: "a/b", number: 12, headSha: "abc")
+            case "R_1": .init(repo: "a/b", number: 0, headSha: nil)
+            default: nil
+            }
+        },
+        pullRequest: { repo, number in repo == "a/b" && number == 12 ? .init(state: "OPEN", headSha: "abc") : nil })
+
+    func testRESTActionsBecomeIntents() {
+        XCTAssertEqual(GitHubIntent.of(rest("POST", "/repos/A/B/issues/3/comments", ["body": "hi"]), lookup: .none),
+                       .comment(repo: "a/b", number: 3, body: "hi"))
+        XCTAssertEqual(GitHubIntent.of(rest("POST", "/repos/a/b/pulls", ["title": "T", "head": "x", "base": "main", "draft": true]), lookup: .none),
+                       .openPullRequest(repo: "a/b", head: "x", base: "main", title: "T", body: "", draft: true))
+        XCTAssertEqual(GitHubIntent.of(rest("PUT", "/repos/a/b/pulls/12/merge", ["merge_method": "squash", "sha": "def"]), lookup: .none),
+                       .merge(repo: "a/b", number: 12, method: "squash", headSha: "def"))
+        XCTAssertEqual(GitHubIntent.of(rest("PUT", "/repos/a/b/pulls/12/merge", [:]), lookup: github),
+                       .merge(repo: "a/b", number: 12, method: "merge", headSha: "abc"), "the head GitHub names now")
+        XCTAssertEqual(GitHubIntent.of(rest("POST", "/repos/a/b/pulls/12/reviews", ["event": "APPROVE"]), lookup: github),
+                       .review(repo: "a/b", number: 12, event: "APPROVE", body: "", headSha: "abc"))
+        XCTAssertEqual(GitHubIntent.of(rest("POST", "/repos/a/b/actions/workflows/ci.yml/dispatches", ["ref": "main", "inputs": ["env": "prod"]]),
+                                       lookup: .none),
+                       .dispatch(repo: "a/b", workflow: "ci.yml", ref: "main", inputs: ["env": "prod"]))
+    }
+
+    func testRESTRequestsKeylingCantNameFullyStayRefused() {
+        let cases: [ProxyRequest] = [
+            rest("PUT", "/repos/a/b/pulls/12/merge", [:]), // no head commit without a token
+            rest("POST", "/repos/a/b/issues/3/comments", ["body": "hi", "extra": 1]),
+            rest("POST", "/repos/a/b/pulls", ["title": "T", "head": "x", "base": "main", "maintainer_can_modify": false]),
+            rest("POST", "/repos/a/b/pulls/12/reviews", ["event": "APPROVE", "comments": [["path": "x", "body": "y"]]]),
+            rest("POST", "/repos/a/b/actions/workflows/ci.yml/dispatches", ["ref": "main", "inputs": ["n": 1]]),
+            rest("POST", "/repos/a/b/labels", ["name": "x"]),
+            rest("POST", "/repositories/1/issues/3/comments", ["body": "hi"]),
+            rest("POST", "/repos/a/b/issues/3/comments", ["body": "hi"], query: "x=1"),
+            rest("POST", "/repos/a/b/releases", ["tag_name": "v1"]),
+            rest("GET", "/repos/a/b/issues/3/comments", [:]),
+        ]
+        for request in cases { XCTAssertNil(GitHubIntent.of(request, lookup: .none), "\(request.method) \(request.path)") }
+    }
+
+    func testGhsGraphQLMutationsBecomeIntents() {
+        let merge = "mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }"
+        XCTAssertEqual(GitHubIntent.of(graphql(merge, input: ["pullRequestId": "PR_12", "mergeMethod": "SQUASH"]), lookup: github),
+                       .merge(repo: "a/b", number: 12, method: "squash", headSha: "abc"))
+        XCTAssertEqual(GitHubIntent.of(graphql(merge, input: ["pullRequestId": "PR_12", "expectedHeadOid": "def"]), lookup: github),
+                       .merge(repo: "a/b", number: 12, method: "merge", headSha: "def"))
+        let create = "mutation($input: CreatePullRequestInput!) { createPullRequest(input: $input) { pullRequest { url } } }"
+        XCTAssertEqual(GitHubIntent.of(graphql(create, input: ["repositoryId": "R_1", "headRefName": "x", "baseRefName": "main", "title": "T",
+                                                               "body": "B", "draft": false, "maintainerCanModify": true]), lookup: github),
+                       .openPullRequest(repo: "a/b", head: "x", base: "main", title: "T", body: "B", draft: false))
+        let comment = "mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }"
+        XCTAssertEqual(GitHubIntent.of(graphql(comment, input: ["subjectId": "PR_12", "body": "hi"]), lookup: github),
+                       .comment(repo: "a/b", number: 12, body: "hi"))
+        let review = "mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { clientMutationId } }"
+        XCTAssertEqual(GitHubIntent.of(graphql(review, input: ["pullRequestId": "PR_12", "event": "APPROVE"]), lookup: github),
+                       .review(repo: "a/b", number: 12, event: "APPROVE", body: "", headSha: "abc"))
+    }
+
+    func testGraphQLKeylingCantNameFullyStaysRefused() {
+        let merge = "mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }"
+        XCTAssertNil(GitHubIntent.of(graphql(merge, input: ["pullRequestId": "PR_12"]), lookup: .none), "no token: GitHub can't name the PR")
+        XCTAssertNil(GitHubIntent.of(graphql(merge, input: ["pullRequestId": "PR_404"]), lookup: github))
+        XCTAssertNil(GitHubIntent.of(graphql(merge, input: ["pullRequestId": "PR_12", "commitHeadline": "x"]), lookup: github))
+        let two = "mutation($input: AddCommentInput!) { a: addComment(input: $input) { clientMutationId } b: addComment(input: $input) { clientMutationId } }"
+        XCTAssertNil(GitHubIntent.of(graphql(two, input: ["subjectId": "PR_12", "body": "hi"]), lookup: github))
+        let literal = #"mutation { addComment(input: {subjectId: "PR_12", body: "hi"}) { clientMutationId } }"#
+        XCTAssertNil(GitHubIntent.of(rest("POST", "/graphql", ["query": literal]), lookup: github))
+        let auto = "mutation($input: EnablePullRequestAutoMergeInput!) { enablePullRequestAutoMerge(input: $input) { clientMutationId } }"
+        XCTAssertNil(GitHubIntent.of(graphql(auto, input: ["pullRequestId": "PR_12"]), lookup: github))
+        let badRepo = GitHubIntent.Lookup(node: { _ in .init(repo: "a/../b", number: 1, headSha: "abc") }, pullRequest: { _, _ in nil })
+        let comment = "mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }"
+        XCTAssertNil(GitHubIntent.of(graphql(comment, input: ["subjectId": "X", "body": "hi"]), lookup: badRepo))
+    }
+
+    func testTheRequestItRunsIsTheOneThePolicyKnows() throws {
+        let merge = GitHubIntent.merge(repo: "a/b", number: 12, method: "squash", headSha: "abc")
+        XCTAssertEqual(merge.request.method, "PUT")
+        XCTAssertEqual(merge.request.path, "/repos/a/b/pulls/12/merge")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(merge.request.body)) as? [String: String])
+        XCTAssertEqual(body, ["merge_method": "squash", "sha": "abc"])
+        XCTAssertEqual(ProxyProfile.github.check(merge.request, caller: .claudeCode), .stepUp(rule: "pr-merge"))
+        let approve = GitHubIntent.review(repo: "a/b", number: 12, event: "APPROVE", body: "", headSha: "abc")
+        XCTAssertEqual(ProxyProfile.github.check(approve.request, caller: .claudeCode), .stepUp(rule: "pr-approve"))
+        XCTAssertEqual(merge.summary, "merge pull request a/b#12 (squash)")
+    }
+
+    func testTheAgentHearsQueuedNotBlocked() throws {
+        let rest = ProxyQueued(id: 3, intent: .comment(repo: "a/b", number: 1, body: "x"), graphQL: false)
+        let restText = String(decoding: rest.response, as: UTF8.self)
+        XCTAssertTrue(restText.hasPrefix("HTTP/1.1 423 Locked\r\n"), restText)
+        XCTAssertTrue(rest.message.hasPrefix("Queued by Keyling for the user's approval as #3 (comment on a/b#1)."), rest.message)
+        XCTAssertTrue(rest.message.contains("Keep working; don't retry, poll"))
+        XCTAssertFalse(rest.message.contains("blocked by Keyling"))
+
+        let graphQL = ProxyQueued(id: 3, intent: .comment(repo: "a/b", number: 1, body: "x"), graphQL: true)
+        let text = String(decoding: graphQL.response, as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix("HTTP/1.1 200 OK\r\n"), "gh shows GraphQL errors only from a 200")
+        let body = try XCTUnwrap(text.components(separatedBy: "\r\n\r\n").last)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        let error = try XCTUnwrap((object["errors"] as? [[String: Any]])?.first)
+        XCTAssertEqual(error["type"] as? String, "KEYLING_QUEUED")
+        XCTAssertEqual(error["message"] as? String, graphQL.message)
+    }
+}
+
+final class GitHubQueueTests: XCTestCase {
+    private var folder: URL!
+    private var clock = Date(timeIntervalSince1970: 1_800_000_000)
+    private let record = SecretRecord(version: 2, policy: Data("{}".utf8), enclaveKey: Data([1]), ephemeralPublicKey: Data([2]), sealed: Data([3]))
+    private let comment = GitHubIntent.comment(repo: "a/b", number: 1, body: "hi")
+    private let merge = GitHubIntent.merge(repo: "a/b", number: 12, method: "merge", headSha: "abc")
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    private var path: String { folder.appendingPathComponent(QueueFile.fileName).path }
+
+    private func queue() -> GitHubQueue { GitHubQueue(path: path, now: { self.clock }) }
+
+    private func add(_ queue: GitHubQueue, _ intent: GitHubIntent, digest: String? = nil) -> Int? {
+        queue.add(intent, secretId: "gh", digest: digest ?? record.digest, caller: .claudeCode, askedBy: "Claude Code session in ~/x")
+    }
+
+    func testSurvivesARestartPrivatelyAndNeverQueuesTwice() throws {
+        XCTAssertEqual(add(queue(), comment), 1)
+        XCTAssertEqual(add(queue(), merge), 2)
+        XCTAssertEqual(add(queue(), comment), 1, "the same action waiting keeps its number")
+        let entries = queue().entries
+        XCTAssertEqual(entries.map(\.id), [1, 2])
+        XCTAssertEqual(entries.first?.askedBy, "Claude Code session in ~/x")
+        let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        XCTAssertTrue(ShellSandbox.protectedSupportFiles.contains(QueueFile.fileName), "agents can't rewrite what the user approves")
+    }
+
+    func testEntriesExpireAfterADayAndNumbersAreNotReused() {
+        XCTAssertEqual(add(queue(), comment), 1)
+        clock += 23 * 3600
+        XCTAssertEqual(queue().entries.count, 1)
+        clock += 3600
+        XCTAssertTrue(queue().entries.isEmpty)
+        XCTAssertFalse(queue().hasWaiting)
+        XCTAssertEqual(add(queue(), comment), 2)
+    }
+
+    func testAFullQueueRefuses() {
+        let q = queue()
+        for n in 1...GitHubQueue.maxWaiting { XCTAssertNotNil(add(q, .comment(repo: "a/b", number: n, body: "x"))) }
+        XCTAssertNil(add(q, .comment(repo: "a/b", number: 999, body: "x")))
+        q.reject([1])
+        XCTAssertNotNil(add(q, .comment(repo: "a/b", number: 999, body: "x")))
+    }
+
+    private final class Calls {
+        var unlocks: [String] = []
+        var sent: [String] = []
+    }
+
+    private func runner(_ calls: Calls, digest: String? = nil, pr: GitHubIntent.PullRequestState? = .init(state: "OPEN", headSha: "abc"),
+                        status: Int = 201, unlock: Bool = true) -> QueueRunner {
+        var current = record
+        if let digest { current.policy = Data(digest.utf8) }
+        let policy = SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900)
+        return QueueRunner(load: { _ in (current, policy) },
+                           unlock: { _, reason in
+                               calls.unlocks.append(reason)
+                               guard unlock else { throw CLIError("Touch ID was denied", kind: .needsUser) }
+                               return "token T"
+                           },
+                           pullRequest: { _, _, _ in pr },
+                           send: { request, _ in
+                               calls.sent.append("\(request.method) \(request.path)")
+                               return (status, Data(#"{"html_url":"https://github.com/a/b/pull/3","message":"Validation Failed"}"#.utf8))
+                           },
+                           log: { _, _, _ in })
+    }
+
+    func testApprovingABatchAsksOnceAndRunsEach() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        _ = add(q, .comment(repo: "a/b", number: 2, body: "not chosen"))
+        let calls = Calls()
+        let done = try q.approve([1, 2], runner: runner(calls))
+        XCTAssertEqual(calls.unlocks, ["2 queued GitHub actions: comment on a/b#1; merge pull request a/b#12"])
+        XCTAssertEqual(calls.sent, ["POST /repos/a/b/issues/1/comments", "PUT /repos/a/b/pulls/12/merge"])
+        XCTAssertEqual(done.map { $0.outcome?.kind }, [.done, .done])
+        XCTAssertEqual(done.first?.outcome?.text, "done: https://github.com/a/b/pull/3")
+        XCTAssertEqual(q.entries.filter(\.isWaiting).map(\.id), [3])
+        XCTAssertThrowsError(try q.approve([1], runner: runner(calls)), "nothing waits under #1 any more")
+    }
+
+    func testADeniedTouchIDLeavesTheQueueAsItWas() {
+        let q = queue()
+        _ = add(q, comment)
+        let calls = Calls()
+        XCTAssertThrowsError(try q.approve([1], runner: runner(calls, unlock: false)))
+        XCTAssertEqual(calls.sent, [])
+        XCTAssertTrue(q.entries[0].isWaiting)
+    }
+
+    func testRejectNeedsNoPromptAndSendsNothing() {
+        let q = queue()
+        _ = add(q, comment)
+        q.reject([1])
+        XCTAssertEqual(q.entries[0].outcome?.kind, .rejected)
+        XCTAssertFalse(q.hasWaiting)
+    }
+
+    func testTargetsAreCheckedAgainWhenTheyRun() throws {
+        let calls = Calls()
+        var q = queue()
+        _ = add(q, merge)
+        XCTAssertEqual(try q.approve([1], runner: runner(calls, pr: .init(state: "MERGED", headSha: "abc")))[0].outcome?.text,
+                       "the pull request is merged now")
+        _ = add(q, merge)
+        XCTAssertEqual(try q.approve([2], runner: runner(calls, pr: .init(state: "OPEN", headSha: "new")))[0].outcome?.text,
+                       "the pull request has new commits since it was queued")
+        _ = add(q, merge)
+        XCTAssertEqual(try q.approve([3], runner: runner(calls, digest: "other"))[0].outcome?.kind, .skipped, "a changed record")
+        XCTAssertEqual(calls.sent, [], "none of them was sent")
+        XCTAssertEqual(calls.unlocks.count, 2, "a changed record isn't even unlocked")
+
+        q = queue()
+        _ = add(q, comment)
+        let failed = try q.approve([4], runner: runner(calls, status: 422))[0].outcome
+        XCTAssertEqual(failed?.kind, .failed)
+        XCTAssertEqual(failed?.text, "GitHub answered 422: Validation Failed")
+    }
+
+    func testTheQueueInWords() {
+        let q = queue()
+        _ = add(q, .openPullRequest(repo: "a/b", head: "fix", base: "main", title: "Fix it", body: "", draft: false))
+        let text = QueueText.list(q.entries, now: clock)
+        XCTAssertTrue(text.hasPrefix("#1  open a pull request in a/b from fix into main\n    asked by Claude Code session in ~/x · "), text)
+        XCTAssertTrue(text.contains(" · waiting\n    \"Fix it\"\n"), text)
+        XCTAssertEqual(QueueText.list([]), "Nothing queued.\n")
+    }
+}
+
+final class QueuedAlertTests: XCTestCase {
+    func testOneMessagePerAbsenceHoweverManyAreQueued() {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        var idle: TimeInterval = 1000
+        var discord: [String] = []
+        var local: [String] = []
+        var settings = DiscordAlertSettings()
+        settings.enabled = true
+        settings.secretId = "alerts"
+        settings.event = "agentStuck"
+        let alerts = AlertCenter(now: { clock }, probe: AwayProbe(idleSeconds: { idle }, screenLocked: { false }),
+                                 settings: { settings }, ledger: AlertLedger(), persist: { _ in },
+                                 send: { text, _ in discord.append(text) }, local: { title, _ in local.append(title) },
+                                 mac: "Mac", background: { $0() })
+        let agent = CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code")
+        alerts.queued(caller: agent, pid: getpid())
+        alerts.queued(caller: agent, pid: getpid())
+        XCTAssertEqual(local, ["GitHub action queued"], "the Mac hears it once")
+        clock += 121
+        idle += 121
+        alerts.tick()
+        XCTAssertEqual(discord.count, 1)
+        XCTAssertTrue(discord[0].contains("2 GitHub actions are queued for your approval"), discord[0])
+        alerts.queued(caller: agent, pid: getpid())
+        clock += 3600
+        idle += 3600
+        alerts.tick()
+        XCTAssertEqual(discord.count, 1, "still the same absence")
+        idle = 5
+        alerts.tick()
+        alerts.queued(caller: agent, pid: getpid())
+        XCTAssertEqual(local.count, 2, "back and away again: a new absence")
+    }
+}

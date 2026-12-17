@@ -220,9 +220,12 @@ enum HTTPHead {
     }
 
     /// A small response Keyling writes itself (denials, upstream failures).
-    static func response(status: Int, message: String) -> Data {
-        let reason = [400: "Bad Request", 403: "Forbidden", 421: "Misdirected Request", 502: "Bad Gateway"][status] ?? "Error"
-        let json = (try? JSONSerialization.data(withJSONObject: ["message": message])) ?? Data("{}".utf8)
+    static func response(status: Int, message: String) -> Data { response(status: status, object: ["message": message]) }
+
+    static func response(status: Int, object: [String: Any]) -> Data {
+        let reason = [200: "OK", 400: "Bad Request", 403: "Forbidden", 421: "Misdirected Request", 423: "Locked",
+                      502: "Bad Gateway"][status] ?? "Error"
+        let json = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         var out = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json; charset=utf-8\r\n".utf8)
         out += Data("Content-Length: \(json.count)\r\nConnection: close\r\n\r\n".utf8)
         return out + json

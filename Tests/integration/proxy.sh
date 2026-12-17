@@ -15,7 +15,8 @@ if [[ -z ${GH_REAL:-} ]]; then
     done
 fi
 [[ -x ${GH_REAL:-} ]] || { echo "no gh binary found; install gh or set GH_REAL"; exit 1; }
-swift build >/dev/null || exit 1
+# Sandboxes can't nest: inside Keyling's own sandbox SwiftPM must not start one.
+swift build $([[ ${KEYLING_SANDBOX:-} == 1 ]] && echo --disable-sandbox) >/dev/null || exit 1
 T=$(mktemp -d "${KEYLING_IT_TMP:-${DEVLOGIN_IT_TMP:-/tmp}}/keyling-it.XXXX")
 # A copy, so a rebuild during the run can't leave the CLI and the agent as different builds.
 cp .build/debug/keyling "$T/keyling"
@@ -241,6 +242,37 @@ expect "discord: messages refused" "$(dc PATCH /hook/prOpened/messages/1)" '^403
 expect "discord: unknown event refused" "$(dc POST /hook/nope)" '^403$'
 if grep -q "$HOOKTOKEN" "$S/proxy.log"; then fail "webhook token absent from proxy.log"; else pass "webhook token absent from proxy.log"; fi
 if grep -q "$HOOKTOKEN" "$S"/records/*.json 2>/dev/null; then fail "webhook token sealed in the record"; else pass "webhook token sealed in the record"; fi
+
+# The queue: while nobody is at the Mac (the harness's debug-away), an agent's gh action that can
+# wait is queued instead of refused, and runs after one Touch ID for the batch.
+"$BIN" unlock gh >/dev/null
+touch "$S/debug-away"
+p0=$(prompts)
+out=$("$BIN" exec gh -- api -X POST repos/q/r/issues/3/comments -f body=hello 2>&1)
+expect "away: a first write nobody answers is queued" "$out" "gh: Queued by Keyling for the user's approval as #1 \(comment on q/r#3\)"
+expect "…after the one prompt that went unanswered" "$(( $(prompts) - p0 ))" '^1$'
+out=$("$BIN" exec gh -- api -X POST repos/q/r/issues/3/comments -f body=hello 2>&1)
+expect "…asked again: the same entry, no prompt" "$out" 'as #1 '
+merge='mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }'
+out=$("$BIN" exec gh -- api graphql -f query="$merge" -f 'input[pullRequestId]=P:q/r#7' -f 'input[mergeMethod]=SQUASH' 2>&1)
+expect "away: a GraphQL merge is queued, gh shows the message" "$out" "gh: Queued by Keyling for the user's approval as #2 \(merge pull request q/r#7 \(squash\)\)"
+"$BIN" exec gh -- api graphql -f query="$merge" -f 'input[pullRequestId]=P:q/r#99' >/dev/null 2>&1
+expect "…no prompt while away" "$(( $(prompts) - p0 ))" '^1$'
+out=$("$BIN" exec gh -- api -X POST repos/q/r/labels -f name=x 2>&1)
+expect "away: a write Keyling can't name as one action is refused as before" "$out" 'the user is away'
+out=$(KEYLING_NO_PROMPT=1 "$BIN" exec gh -- api -X POST repos/q/r/issues/4/comments -f body=x 2>&1)
+expect "away: a background call is not queued" "$out" 'blocked by Keyling'
+expect "…the queue lists what waits" "$("$BIN" queue)" '#3  merge pull request q/r#99'
+expect "…and the user was told on the Mac" "$(cat "$S/notifications.log")" 'GitHub action queued'
+rm "$S/debug-away"
+p0=$(prompts)
+out=$("$BIN" queue approve 1 2 3 2>&1)
+expect "approving three asks once" "$(( $(prompts) - p0 ))" '^1$'
+expect "…naming them" "$(tail -1 "$S/prompts.log")" '^approve 3 queued GitHub actions: comment on q/r#3; merge pull request q/r#7'
+expect "…the comment is sent" "$(grep '/repos/q/r/issues/3/comments' "$T/upstream.log" | tail -1)" 'hello'
+expect "…the merge goes out as REST with the head it was queued on" "$(grep '/repos/q/r/pulls/7/merge' "$T/upstream.log" | tail -1)" 'merge_method.*squash.*sha.*abc123'
+expect "…a closed pull request is skipped" "$out" 'skipped: the pull request is closed now'
+expect "…and logged" "$(grep -c 'queue-approved' "$S/proxy.log")" '^2$'
 
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi

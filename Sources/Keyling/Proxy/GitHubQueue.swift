@@ -1,0 +1,233 @@
+import Foundation
+
+/// A gh action that waits for the user, and what became of it.
+struct QueueEntry: Codable, Equatable, Identifiable {
+    var id: Int
+    var intent: GitHubIntent
+    /// The secret it runs with, and the record as it was then: a changed record (a new token, a
+    /// new policy) skips it.
+    var secretId: String
+    var digest: String
+    var caller: CallerClass
+    /// "Claude Code session in ~/workspace/x".
+    var askedBy: String
+    var asked: Date
+    /// nil while it waits.
+    var outcome: Outcome?
+
+    struct Outcome: Codable, Equatable {
+        enum Kind: String, Codable {
+            case done, failed, skipped, rejected
+        }
+
+        var kind: Kind
+        var text: String
+        var at: Date
+    }
+
+    var isWaiting: Bool { outcome == nil }
+}
+
+/// The queue file, `<support>/github-queue.json` (0600). Only the agent writes it; the app reads it.
+/// The sandbox keeps agents from writing it, so an entry can't change between the user seeing it
+/// and approving it. Ids are never reused.
+struct QueueFile: Codable, Equatable {
+    var nextId = 1
+    var entries: [QueueEntry] = []
+
+    static let fileName = "github-queue.json"
+    static var path: String { Support.path(fileName) }
+    /// After this an entry is gone, waiting or not.
+    static let lifetime: TimeInterval = 24 * 3600
+
+    static func load(from path: String = path, now: Date = Date()) -> QueueFile {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let data = FileManager.default.contents(atPath: path), var file = try? decoder.decode(QueueFile.self, from: data)
+        else { return QueueFile() }
+        file.entries.removeAll { now.timeIntervalSince($0.asked) >= lifetime || $0.asked > now.addingTimeInterval(60) }
+        return file
+    }
+
+    func save(to path: String = path) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
+        try WatchFiles.write(encoder.encode(self), to: path)
+    }
+
+    var waiting: [QueueEntry] { entries.filter(\.isWaiting) }
+}
+
+/// The agent's side of the queue: adds what an agent asked for while the user was away, and runs
+/// what the user approved.
+final class GitHubQueue {
+    /// More waiting entries than this are refused as today: a looping agent can't bury the list.
+    static let maxWaiting = 30
+
+    private let lock = NSLock()
+    private let path: String
+    private let now: () -> Date
+
+    init(path: String = QueueFile.path, now: @escaping () -> Date = Date.init) {
+        self.path = path
+        self.now = now
+    }
+
+    private func change<T>(_ body: (inout QueueFile) -> T) -> T {
+        lock.withLock {
+            var file = QueueFile.load(from: path, now: now())
+            let result = body(&file)
+            do { try file.save(to: path) } catch { AgentNotify.log("the GitHub queue was not saved: \(error)") }
+            return result
+        }
+    }
+
+    var entries: [QueueEntry] { lock.withLock { QueueFile.load(from: path, now: now()).entries } }
+
+    var hasWaiting: Bool { entries.contains(where: \.isWaiting) }
+
+    /// The entry's id. The same action from the same secret already waiting keeps its id, so a
+    /// retry never queues it twice. nil when the queue is full.
+    func add(_ intent: GitHubIntent, secretId: String, digest: String, caller: CallerClass, askedBy: String) -> Int? {
+        change { file in
+            if let same = file.waiting.first(where: { $0.intent == intent && $0.secretId == secretId }) { return same.id }
+            guard file.waiting.count < Self.maxWaiting else { return nil }
+            let id = file.nextId
+            file.nextId += 1
+            file.entries.append(QueueEntry(id: id, intent: intent, secretId: secretId, digest: digest, caller: caller,
+                                           askedBy: askedBy, asked: now()))
+            return id
+        }
+    }
+
+    func reject(_ ids: Set<Int>) {
+        change { file in
+            for i in file.entries.indices where ids.contains(file.entries[i].id) && file.entries[i].isWaiting {
+                file.entries[i].outcome = .init(kind: .rejected, text: "rejected", at: now())
+            }
+        }
+    }
+
+    func record(_ id: Int, _ kind: QueueEntry.Outcome.Kind, _ text: String) {
+        change { file in
+            guard let i = file.entries.firstIndex(where: { $0.id == id && $0.isWaiting }) else { return }
+            file.entries[i].outcome = .init(kind: kind, text: text, at: now())
+        }
+    }
+
+    /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. The prompt
+    /// names every action. Returns the entries with their outcomes.
+    func approve(_ ids: Set<Int>, runner: QueueRunner = .live) throws -> [QueueEntry] {
+        let chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
+        guard !chosen.isEmpty else { throw CLIError("nothing waiting under \(ids.sorted().map { "#\($0)" }.joined(separator: ", "))", kind: .usage) }
+        for (secretId, group) in Dictionary(grouping: chosen, by: \.secretId).sorted(by: { $0.key < $1.key }) {
+            let record: SecretRecord, policy: SecretPolicy
+            do { (record, policy) = try runner.load(secretId) } catch {
+                for entry in group { self.record(entry.id, .skipped, "\(secretId) can't be read: \(error)") }
+                continue
+            }
+            let current = group.filter { $0.digest == record.digest }
+            for entry in group where entry.digest != record.digest {
+                self.record(entry.id, .skipped, "\(secretId) changed since it was queued (a new token or policy)")
+            }
+            guard !current.isEmpty else { continue }
+            let authorization = try runner.unlock(record, Self.reason(current))
+            for entry in current {
+                let (kind, text) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
+                self.record(entry.id, kind, text)
+            }
+        }
+        return entries.filter { ids.contains($0.id) }
+    }
+
+    static func reason(_ entries: [QueueEntry]) -> String {
+        let what = entries.map(\.intent.summary).joined(separator: "; ")
+        return entries.count == 1 ? what : "\(entries.count) queued GitHub actions: \(what)"
+    }
+
+    /// Checks again, then sends. The policy is the record's as it is now; a pull request that was
+    /// closed or got new commits since is skipped, not acted on.
+    static func run(_ entry: QueueEntry, policy: SecretPolicy, authorization: String, runner: QueueRunner) -> (QueueEntry.Outcome.Kind, String) {
+        let request = entry.intent.request
+        let extra = (policy.extraAllow ?? []).compactMap { try? RoutePattern.parseExtra($0) }
+        if case .deny(let rule, _) = ProxyProfile.github.check(request, caller: entry.caller, extraAllow: extra, policy: policy) {
+            return (.skipped, "Keyling's policy now refuses it (\(rule))")
+        }
+        if let pr = entry.intent.pullRequest {
+            guard let now = runner.pullRequest(entry.intent.repo, pr.number, authorization) else {
+                return (.failed, "GitHub didn't say whether the pull request is still open")
+            }
+            guard now.state == "OPEN" else { return (.skipped, "the pull request is \(now.state.lowercased()) now") }
+            guard now.headSha == pr.headSha else { return (.skipped, "the pull request has new commits since it was queued") }
+        }
+        guard let (status, body) = runner.send(request, authorization) else { return (.failed, "GitHub did not answer") }
+        runner.log(entry, request, status)
+        let answer = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        guard (200..<300).contains(status) else {
+            let message = (answer?["message"] as? String).map { ": " + PromptText.clean($0, cap: 120) } ?? ""
+            return (.failed, "GitHub answered \(status)\(message)")
+        }
+        if let url = answer?["html_url"] as? String { return (.done, "done: \(PromptText.clean(url, cap: 120))") }
+        return (.done, "done")
+    }
+}
+
+/// What running the queue touches, so tests can stand in for the keychain, Touch ID and GitHub.
+struct QueueRunner {
+    var load: (String) throws -> (SecretRecord, SecretPolicy)
+    /// One Touch ID naming `reason`; the Authorization header value.
+    var unlock: (SecretRecord, String) throws -> String
+    var pullRequest: (_ repo: String, _ number: Int, _ authorization: String) -> GitHubIntent.PullRequestState?
+    var send: (ProxyRequest, _ authorization: String) -> (Int, Data)?
+    var log: (QueueEntry, ProxyRequest, Int) -> Void
+
+    static let live = QueueRunner(
+        load: { id in
+            let record = try Secrets.load(id)
+            return (record, try record.decodedPolicy())
+        },
+        unlock: { record, reason in
+            var value = ""
+            try AgentServer.broker.run("queue:\(UUID().uuidString)") {
+                value = try Secrets.open(record, reason: PromptText.touchID("approve " + reason, by: "you in Keyling"))
+            }
+            guard let authorization = ProxyProfile.github.authorization(value),
+                  authorization.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) })
+            else { throw CLIError("the stored value cannot go in a header") }
+            return authorization
+        },
+        pullRequest: { GitHubLookup.pullRequest(repo: $0, number: $1, authorization: $2) },
+        send: { request, authorization in
+            GitHubLookup.send(request.method, request.path, body: Data(request.body), authorization: authorization, timeout: 30)
+        },
+        log: { entry, request, status in
+            ProxyLog.write(.init(pid: 0, caller: entry.caller.rawValue, method: request.method, path: request.path, status: status,
+                                 rule: "queue-approved", profile: ProxyProfile.github.name, id: entry.secretId))
+        })
+}
+
+/// The queue in words, for the CLI, the menu bar and the window alike.
+enum QueueText {
+    /// "Claude Code session in ~/workspace/x · 10:42" (with the day when it was not today).
+    static func asked(_ entry: QueueEntry, now: Date = Date()) -> String {
+        let time = DateFormatter()
+        time.dateStyle = Calendar.current.isDate(entry.asked, inSameDayAs: now) ? .none : .short
+        time.timeStyle = .short
+        return "\(entry.askedBy) · \(time.string(from: entry.asked))"
+    }
+
+    static func state(_ entry: QueueEntry) -> String {
+        guard let outcome = entry.outcome else { return "waiting" }
+        return outcome.kind == .done || outcome.kind == .rejected ? outcome.text : "\(outcome.kind.rawValue): \(outcome.text)"
+    }
+
+    static func list(_ entries: [QueueEntry], now: Date = Date()) -> String {
+        guard !entries.isEmpty else { return "Nothing queued.\n" }
+        return entries.map { entry in
+            var line = "#\(entry.id)  \(entry.intent.summary)\n    asked by \(asked(entry, now: now)) · \(state(entry))\n"
+            if let text = entry.intent.text { line += "    \"\(text)\"\n" }
+            return line
+        }.joined()
+    }
+}
