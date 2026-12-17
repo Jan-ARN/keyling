@@ -1299,3 +1299,41 @@ extension SkillOriginTests {
         XCTAssertEqual(events.first?.checkTitle, "New autostart entries (Claude Code skills and commands)")
     }
 }
+
+/// Each check runs under the switch its events are filed under.
+final class WatchSwitchGatingTests: XCTestCase {
+    private func watcher(_ dir: String, off: [WatchDetector], events: @escaping ([WatchEvent]) -> Void) -> Watcher {
+        let w = Watcher(paths: WatchPaths(folder: dir + "/state"), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                        runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir) { events($0.events) }
+        for d in off { w.setDetector(d, on: false) }
+        return w
+    }
+
+    private func folder() throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-gating-\(UUID().uuidString)").path
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/.homebrew", withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testHomebrewChangesFollowTheInstallsSwitch() throws {
+        for (off, alerts) in [([WatchDetector.autostart], true), ([.installs], false)] {
+            let dir = try folder()
+            var events: [WatchEvent] = []
+            let w = watcher(dir, off: off) { events = $0 }
+            w.queue.sync { w.checkDevHooks(silent: true) }
+            try "HOMEBREW_NO_INSTALL_FROM_API=1\n".write(toFile: dir + "/.homebrew/brew.env", atomically: true, encoding: .utf8)
+            w.queue.sync { w.checkDevHooks(silent: false) }
+            XCTAssertEqual(events.contains { $0.detector == .installs }, alerts, "off: \(off)")
+        }
+    }
+
+    func testTheNpmTokenNoteDoesNotNeedTheSwitchesCheck() throws {
+        let dir = try folder()
+        try "//registry.npmjs.org/:_authToken=npm_abcdefghijklmnop\n".write(toFile: dir + "/.npmrc", atomically: true, encoding: .utf8)
+        var events: [WatchEvent] = []
+        let w = watcher(dir, off: [.switches]) { events = $0 }
+        w.queue.sync { w.checkSwitches() }
+        XCTAssertEqual(events.filter { $0.detector == .worms }.count, 1)
+    }
+}

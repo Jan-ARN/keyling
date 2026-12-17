@@ -14,6 +14,7 @@ enum WatchDevHooks {
                                 wormFile, brewEnv, brewTrust, brewTaps, workflow, claudePlugin, browserExtensions }
 
     /// Kinds whose first look on an existing install records silently (they came later).
+    static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
     static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill, .workflow, .claudePlugin,
                                      .browserExtensions]
     /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
