@@ -237,6 +237,9 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(ShellSandbox.plainGit("git commit -qam x && echo ok && git merge y", cwd: repo)?.commitsFirst, .all)
         XCTAssertNil(ShellSandbox.plainGit("git commit -qam x; echo ok && git merge y", cwd: repo)?.commitsFirst, "the commit may fail")
         XCTAssertNil(ShellSandbox.plainGit("git commit -qam x || git merge y", cwd: repo)?.commitsFirst, "runs when the commit failed")
+        XCTAssertNil(ShellSandbox.plainGit("git commit -qam x 2>&1 | tail -1 && git merge y", cwd: repo)?.commitsFirst, "tail's status, not the commit's")
+        XCTAssertNil(ShellSandbox.plainGit("cd /tmp | cat; git merge y", cwd: repo), "a piped cd moves nothing")
+        XCTAssertNil(ShellSandbox.plainGit("cd /tmp || cd \(repo) && git merge y", cwd: repo), "which cd ran is unknown")
         XCTAssertNil(ShellSandbox.plainGit("git commit -am x; git merge y", cwd: repo)?.commitsFirst, "the commit may fail")
         XCTAssertNil(ShellSandbox.plainGit("git merge y && git commit -am x", cwd: repo)?.commitsFirst, "after the rewrite")
         for command in [#"git commit -m "$(rm -rf src)" && git merge x"#, "git commit -m \"`rm -rf src`\" && git merge x",
@@ -254,6 +257,7 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(ShellSandbox.needsPlainGit("git pull || npm ci"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git pull | sh"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git pull; cd .. && git merge x"), "a cd after git")
+        XCTAssertTrue(ShellSandbox.needsPlainGit("cd x | cat; git merge y"), "a piped cd")
         XCTAssertTrue(ShellSandbox.needsPlainGit("for b in a c; do git checkout $b; done"))
         for command in ["git pull || true", "git checkout main && git pull && git merge origin/x 2>&1 | grep -i conflict; git status --short | grep -v '^??'",
                         "git stash && git pull 2>/dev/null && git stash pop; git log --oneline -3 | head -5 | cat",

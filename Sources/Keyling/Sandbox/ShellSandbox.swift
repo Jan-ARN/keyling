@@ -350,12 +350,19 @@ enum ShellSandbox {
         var words: [String]
         /// Runs only when the segment before succeeded.
         var afterAnd: Bool
+        /// Runs only when the segment before failed.
+        var afterOr = false
+        /// Its output goes into filters, whose exit status (no pipefail) and subshell (a piped `cd`) hide its own.
+        var piped = false
+
+        /// A `cd` that surely moves the commands after it.
+        var movesTheRest: Bool { words.first == "cd" && words.count == 2 && !piped && !afterOr }
     }
 
     /// Programs that only read and print. They may share a plain git call, as a command of their own
-    /// or after a `|`, because nothing they do can delete a file. (Not `rg`: `--pre` runs a program.)
+    /// or after a `|`, because nothing they do can delete a file. (Not `rg` or `sort`: `--pre` and `--compress-program` run programs.)
     static let readOnlyPrograms: Set<String> = ["ls", "echo", "printf", "pwd", "true", "cat", "head", "tail", "grep", "egrep",
-                                                "fgrep", "wc", "sort", "uniq", "cut", "tr", "date", "basename", "dirname", "column"]
+                                                "fgrep", "wc", "uniq", "cut", "tr", "date", "basename", "dirname", "column"]
 
     /// Output thrown away or merged; anything else that redirects is refused.
     private static let harmlessRedirects = ["2>&1", "2>/dev/null", ">/dev/null", "1>/dev/null", "&>/dev/null"]
@@ -365,21 +372,22 @@ enum ShellSandbox {
     /// for anything else the shell would expand, redirect or run.
     static func gitSegments(_ command: String) -> [GitSegment]? {
         let text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
-        var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false
+        var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false, afterOr = false
+        var piped = false
         var head: [String]?
         var quote: Character?
         func endWord() { if inWord { words.append(word) }; word = ""; inWord = false }
         func endStage() -> Bool {
             endWord()
             guard let first = words.first else { return false }
-            if head == nil { head = words } else if !readOnlyPrograms.contains(first) { return false }
+            if head == nil { head = words } else if readOnlyPrograms.contains(first) { piped = true } else { return false }
             words = []
             return true
         }
-        func endSegment(_ and: Bool) -> Bool {
+        func endSegment(_ joint: String) -> Bool {
             guard endStage(), let command = head else { return false }
-            segments.append(GitSegment(words: command, afterAnd: afterAnd))
-            head = nil; afterAnd = and
+            segments.append(GitSegment(words: command, afterAnd: afterAnd, afterOr: afterOr, piped: piped))
+            head = nil; piped = false; afterAnd = joint == "&&"; afterOr = joint == "||"
             return true
         }
         var i = text.startIndex
@@ -395,11 +403,11 @@ enum ShellSandbox {
                       text[i...].dropFirst(redirect.count).first.map({ " \t;&|".contains($0) }) ?? true {
                 i = text.index(i, offsetBy: redirect.count - 1)
             } else if c == ";" {
-                guard endSegment(false) else { return nil }
+                guard endSegment(";") else { return nil }
             } else if c == "&" || c == "|" {
                 let next = text.index(after: i)
                 if next < text.endIndex, text[next] == c {
-                    guard endSegment(c == "&") else { return nil }
+                    guard endSegment(String([c, c])) else { return nil }
                     i = next
                 } else {
                     guard c == "|", endStage() else { return nil }
@@ -411,7 +419,7 @@ enum ShellSandbox {
             }
             i = text.index(after: i)
         }
-        guard quote == nil, endSegment(false) else { return nil }
+        guard quote == nil, endSegment(";") else { return nil }
         return segments
     }
 
@@ -434,7 +442,7 @@ enum ShellSandbox {
         let firstGit = segments.firstIndex { $0.words.first == "git" } ?? segments.count
         return segments.enumerated().contains { index, segment in
             let first = segment.words.first ?? ""
-            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && first == "cd" && segment.words.count == 2))
+            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && segment.movesTheRest))
         }
     }
 
@@ -450,7 +458,7 @@ enum ShellSandbox {
         for (index, segment) in segments.enumerated() {
             var words = segment.words
             if words.first == "cd" {
-                guard !segments[..<index].contains(where: { $0.words.first == "git" }), words.count == 2 else { return nil }
+                guard !segments[..<index].contains(where: { $0.words.first == "git" }), segment.movesTheRest else { return nil }
                 dir = resolve(words[1], from: dir)
                 continue
             }
@@ -473,7 +481,7 @@ enum ShellSandbox {
                                  commitsFirst: plain == nil ? (segment.afterAnd ? commits : nil) : plain?.commitsFirst)
             } else if !leavesTheTree(sub, rest) {
                 return nil
-            } else if sub == "commit", plain == nil, index == 0 || segment.afterAnd {
+            } else if sub == "commit", !segment.piped, plain == nil, index == 0 || segment.afterAnd {
                 commits = commitsAll(rest) ? .all : (commits ?? .staged)
             } else if plain == nil, !segment.afterAnd, index > 0 {
                 commits = nil
