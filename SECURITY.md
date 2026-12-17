@@ -104,7 +104,8 @@ a/b"). The full list:
 - **Programs that get the token in their environment** (secrets not behind the proxy).
 - **Pinned interpreters.** Pinning `node` trusts any JavaScript that node runs, including npm
   dependencies.
-- **Broad tokens.** A classic GitHub token reads every repo it can see. Use a fine-grained token.
+- **Broad tokens.** A classic GitHub token reads every repo it can see. Use a fine-grained token with
+  [these permissions](docs/secrets-and-gh.md#the-gh-token).
 - **Comments that trigger automation.** Allowed comments can start workflows or bots.
 - **A determined attacker on Watch.** Watch polls every 2 s, sees arguments, not file opens, and
   can be killed or fooled by renamed tools. It catches off-the-shelf stealers and worms, not a

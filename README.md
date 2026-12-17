@@ -30,7 +30,7 @@ usual, refuses the dangerous parts, and asks you only about the few that need a 
 
 | | |
 |---|---|
-| **Sandbox and delete guard.** Every Bash call from Claude Code runs in a macOS sandbox. Nothing in your home folder is deleted without your OK, except rebuildable folders (`node_modules`, `build`, caches) and temp files. Keys, AWS credentials and `.env` files in your code folders can't be read, and the agent can't change its own settings. [Sandbox](docs/sandbox.md) | <img src="docs/assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="320"> |
+| **Sandbox and delete guard.** In the default mode, every Bash call from Claude Code runs in a macOS sandbox. Nothing in your code folders (`~/workspace` unless you pick others) is deleted without your OK, except rebuildable folders (`node_modules`, `build`, caches) and files git can restore or the agent just made. A lighter popup-only mode asks before deletes without the sandbox. Keys, AWS credentials and `.env` files in your code folders can't be read, and the agent can't change its own settings. [Sandbox](docs/sandbox.md) | <img src="docs/assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="320"> |
 | **Secrets behind Touch ID.** gh and API clients get a random stand-in. Keyling's proxy adds the real token only to requests the policy allows. Merges ask for Touch ID each time. Deleting a repo or making it public is refused for agents, and asks for Touch ID when you run gh from your terminal. [Secrets and gh](docs/secrets-and-gh.md) | <img src="docs/assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked with 13:15 left, its unlock window, and a warning that the token expires in 5 days" width="320"> |
 | **Test logins.** Agents log in to apps in the iOS Simulator, on Android and in Firefox without seeing the password. [Logins](docs/logins.md) | <img src="docs/assets/diagrams/logins-simple.svg" alt="The agent runs keyling fill with the name of a test login. Keyling reads the password from the login keychain and puts it into the app under test: on the iOS Simulator pasteboard, into an Android device through adb, or into a Firefox started by WebDriver. The agent gets back only ok." width="320"> |
 | **Watch.** The menu bar icon turns red when something acts like an infostealer or a worm: fake password prompts, keychain grabs, cookie theft, planted hooks. [Watch](docs/watch.md) | <img src="docs/assets/screens/watch.png" alt="The Watch page with one warning: an unsigned program read a browser's password key from the keychain" width="320"> |
@@ -41,7 +41,7 @@ usual, refuses the dangerous parts, and asks you only about the few that need a 
 
 Stops:
 
-- `rm -rf ~/project` in a Bash call from Claude Code, unless you approve it with Touch ID
+- `rm -rf ~/workspace/project` in a Bash call from Claude Code, unless you approve it with Touch ID
 - a Bash call reading `~/.ssh`, `~/.aws`, gh's config or a `.env` file in your code folders (default `~/workspace`)
 - a stolen gh stand-in token: it works only inside the exact gh process Keyling started
 - an agent deleting a repo, making one public or adding SSH keys through the GitHub API
@@ -64,10 +64,11 @@ You need macOS 26, Xcode (built and tested with Xcode 27.2) and an Apple Develop
 ```sh
 export KEYLING_SIGN_IDENTITY=<SHA-1 of the identity>   # put this in ~/.zshrc too
 ./build.sh install                                     # or double-click "Install Keyling.command"
-keyling doctor                                         # lists the missing setup steps; needs ~/.local/bin on PATH
+keyling setup claude                                   # guard Claude Code (sandbox mode); needs ~/.local/bin on PATH
+keyling doctor                                         # lists the missing setup steps
 ```
 
-Then connect it to Claude Code and gh: [Set up](docs/setup.md). Later updates come from the app.
+The modes, and connecting gh: [Set up](docs/setup.md). Later updates come from the app.
 To remove it, run `keyling uninstall` in Terminal; it keeps your stored secrets and settings unless you add `--purge`.
 
 ## More

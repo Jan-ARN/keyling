@@ -59,6 +59,18 @@ keyling repin <id>                                      # trust a program after 
 
 Every change to a secret needs Touch ID.
 
+## The gh token
+
+Give gh a fine-grained token ([new token](https://github.com/settings/personal-access-tokens/new)),
+not a classic one, limited to the repositories agents work on, with these repository permissions
+and nothing else:
+
+- Contents, Issues, Pull requests, Actions: read and write
+- Commit statuses, Metadata: read
+
+No Administration, Workflows, Secrets or account permissions. Keyling's policy refuses those calls
+for agents anyway; a token without them can't make them, even outside Keyling.
+
 ## Keys left in plain text
 
 `keyling scan` finds keys saved in plain text (Claude Code chats, shell history, Downloads,

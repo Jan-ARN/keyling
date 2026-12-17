@@ -38,9 +38,7 @@ stay at the top of `Sources/Keyling/`, so copying the add-on over it replaces th
 two files of the same name in one module, so to replace any other Keyling file, copy it into its
 own folder, not to the top.
 
-Tests go in `Tests/KeylingTests/` the same way and start with `@testable import Keyling`. Before
-the module was renamed these were `Sources/devlogin/`, `Tests/devloginTests/` and
-`@testable import devlogin`; an add-on made for those moves its files and changes the import.
+Tests go in `Tests/KeylingTests/` the same way and start with `@testable import Keyling`.
 
 ## Keeping it up to date
 
