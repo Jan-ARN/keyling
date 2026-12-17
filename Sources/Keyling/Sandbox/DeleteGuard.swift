@@ -789,10 +789,10 @@ enum DeleteGuard {
     /// Refused before it runs: the sandbox would stop git half-way and leave a broken checkout.
     static let plainGitRefusal = """
         Keyling stopped this before it ran: git commands that change checked-out files (checkout, switch, merge, pull, rebase, \
-        cherry-pick, revert, am, stash) only work in a plain git call. Run it again with git commands only, chained with && or ;, \
-        optionally after one `cd <dir>`. Quoted messages are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. \
-        No variables, $(), ||, globs or other programs in that call; run those separately. Run an `rm` in its own call \
-        first: The user gets a popup for it.
+        cherry-pick, revert, am, stash) only work in a call of git commands and read-only programs (ls, echo, cat, grep, head, \
+        tail, wc, …), chained with &&, || or ;, optionally after a `cd <dir>`. Pipes into those filters, `2>&1` and `>/dev/null` \
+        are fine. No variables, $(), loops, globs or other programs (build tools, cp, rm) in that call; run those separately. \
+        Run an `rm` in its own call: the user gets a popup for it.
         """ + AgentRules.hint
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
@@ -864,7 +864,10 @@ enum DeleteGuard {
             let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
             let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
             // An edit in place replaces a file with new content, which writing to it could do as well.
+            // Not when another tool in the call deletes the same file: the pass would let that go too.
+            let deleted = Set(preview.targets.filter { $0.tool != "sed -i" }.map { canonical($0.path) })
             let edited = Set(preview.targets.filter { $0.tool == "sed -i" }.map { canonical($0.path) }.filter(isRegularFile))
+                .subtracting(deleted)
             guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || edited.contains($0)
                 || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }

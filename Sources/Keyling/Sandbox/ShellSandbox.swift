@@ -159,6 +159,7 @@ enum ShellSandbox {
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
     /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
+    /// Only under home (`underHome`): a test's fake home in the temp folder is no one's real config.
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
@@ -168,6 +169,10 @@ enum ShellSandbox {
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName, SandboxCLI.allowedFileName,
                                         WatchDecoys.fileName, QueueFile.fileName]
 
+    static func underHome(_ pattern: String, home: String) -> String {
+        "^" + escapeRegex(home) + "(/.*)?" + pattern
+    }
+
     /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
     /// `.mcp.json` to Claude Code.
     static func protectedWrites(home: String, support: String) -> [String] {
@@ -175,7 +180,7 @@ enum ShellSandbox {
         let folder = { (path: String) in caselessRegex("^" + escapeRegex(path) + "(/|$)") }
         return protectedFiles.map { file(home + "/" + $0) }
             + protectedFolders.map { folder(home + "/" + $0) }
-            + protectedPatterns.map(caselessRegex)
+            + protectedPatterns.map { caselessRegex(underHome($0, home: home)) }
             + protectedSupportFiles.map { folder(support + "/" + $0) }
             + (Support.otherName(of: support).map { [folder($0)] } ?? [])
             + protectedSystemFolders.map(folder)
@@ -193,7 +198,7 @@ enum ShellSandbox {
         if protectedFolders.contains(where: { under(home + "/" + $0.lowercased()) }) { return true }
         if protectedSupportFiles.contains(where: { under(support + "/" + $0.lowercased()) }) { return true }
         if protectedSystemFolders.contains(where: { under($0) }) { return true }
-        return protectedPatterns.contains { path.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        return protectedPatterns.contains { path.range(of: underHome($0, home: home), options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
     /// Where the kernel refuses deletes and renames: the code folders (nil: all of home, for the
@@ -279,8 +284,8 @@ enum ShellSandbox {
             lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
         }
         // Without this the unlink allows above would let safety files be deleted, though not written.
-        let folders = protectedPatternFolders.map(caselessRegex)
-        let patterns = (protectedPatterns.map(caselessRegex) + folders).joined(separator: " ")
+        let folders = protectedPatternFolders.map { caselessRegex(underHome($0, home: h)) }
+        let patterns = (protectedPatterns.map { caselessRegex(underHome($0, home: h)) } + folders).joined(separator: " ")
         let ancestors = protectedAncestors(home: h, support: support, codeFolders: codeFolders).map { "(literal \(q($0)))" }
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders + ancestors).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
@@ -345,25 +350,44 @@ enum ShellSandbox {
         var words: [String]
         /// Runs only when the segment before succeeded.
         var afterAnd: Bool
+        /// Runs only when the segment before failed.
+        var afterOr = false
+        /// Its output goes into filters, whose exit status (no pipefail) and subshell (a piped `cd`) hide its own.
+        var piped = false
+
+        /// A `cd` that surely moves the commands after it.
+        var movesTheRest: Bool { words.first == "cd" && words.count == 2 && !piped && !afterOr }
     }
 
-    /// The call split into commands on unquoted `&&` and `;`, quotes removed. Also allowed: `2>&1`
-    /// and one final `| tail`, `| head` or `| grep` with literal arguments. Nil for anything else the
-    /// shell would expand, redirect or run.
+    /// Programs that only read and print. They may share a plain git call, as a command of their own
+    /// or after a `|`, because nothing they do can delete a file. (Not `rg` or `sort`: `--pre` and `--compress-program` run programs.)
+    static let readOnlyPrograms: Set<String> = ["ls", "echo", "printf", "pwd", "true", "cat", "head", "tail", "grep", "egrep",
+                                                "fgrep", "wc", "uniq", "cut", "tr", "date", "basename", "dirname", "column"]
+
+    /// Output thrown away or merged; anything else that redirects is refused.
+    private static let harmlessRedirects = ["2>&1", "2>/dev/null", ">/dev/null", "1>/dev/null", "&>/dev/null"]
+
+    /// The call split into commands on unquoted `&&`, `||` and `;`, quotes removed, each command's
+    /// pipe into read-only filters dropped. Also allowed: `2>&1` and output sent to /dev/null. Nil
+    /// for anything else the shell would expand, redirect or run.
     static func gitSegments(_ command: String) -> [GitSegment]? {
-        var text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
-        if let bar = unquotedPipe(text) {
-            guard isOutputFilter(text[text.index(after: bar)...]) else { return nil }
-            text = text[..<bar]
-        }
-        var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false
+        let text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
+        var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false, afterOr = false
+        var piped = false
+        var head: [String]?
         var quote: Character?
         func endWord() { if inWord { words.append(word) }; word = ""; inWord = false }
-        func endSegment(_ and: Bool) -> Bool {
+        func endStage() -> Bool {
             endWord()
-            guard !words.isEmpty else { return false }
-            segments.append(GitSegment(words: words, afterAnd: afterAnd))
-            words = []; afterAnd = and
+            guard let first = words.first else { return false }
+            if head == nil { head = words } else if readOnlyPrograms.contains(first) { piped = true } else { return false }
+            words = []
+            return true
+        }
+        func endSegment(_ joint: String) -> Bool {
+            guard endStage(), let command = head else { return false }
+            segments.append(GitSegment(words: command, afterAnd: afterAnd, afterOr: afterOr, piped: piped))
+            head = nil; piped = false; afterAnd = joint == "&&"; afterOr = joint == "||"
             return true
         }
         var i = text.startIndex
@@ -375,22 +399,27 @@ enum ShellSandbox {
                 quote = c; inWord = true
             } else if c == " " || c == "\t" {
                 endWord()
-            } else if !inWord, text[i...].hasPrefix("2>&1"), text[i...].dropFirst(4).first.map({ " \t;&".contains($0) }) ?? true {
-                i = text.index(i, offsetBy: 3)
+            } else if !inWord, let redirect = harmlessRedirects.first(where: { text[i...].hasPrefix($0) }),
+                      text[i...].dropFirst(redirect.count).first.map({ " \t;&|".contains($0) }) ?? true {
+                i = text.index(i, offsetBy: redirect.count - 1)
             } else if c == ";" {
-                guard endSegment(false) else { return nil }
-            } else if c == "&" {
+                guard endSegment(";") else { return nil }
+            } else if c == "&" || c == "|" {
                 let next = text.index(after: i)
-                guard next < text.endIndex, text[next] == "&", endSegment(true) else { return nil }
-                i = next
-            } else if "|`$<>(){}\\\n*?[]".contains(c) {
+                if next < text.endIndex, text[next] == c {
+                    guard endSegment(String([c, c])) else { return nil }
+                    i = next
+                } else {
+                    guard c == "|", endStage() else { return nil }
+                }
+            } else if "`$<>(){}\\\n*?[]".contains(c) {
                 return nil
             } else {
                 word.append(c); inWord = true
             }
             i = text.index(after: i)
         }
-        guard quote == nil, endSegment(false) else { return nil }
+        guard quote == nil, endSegment(";") else { return nil }
         return segments
     }
 
@@ -403,11 +432,6 @@ enum ShellSandbox {
         return nil
     }
 
-    /// `tail`, `head` or `grep` with plain words or single-quoted patterns: they only read the output.
-    private static func isOutputFilter(_ text: Substring) -> Bool {
-        text.range(of: #"^\s*(tail|head|grep)(\s+([A-Za-z0-9_.,:=+/-]+|'[^']*'))*\s*$"#, options: .regularExpression) != nil
-    }
-
     /// The call holds a git command that rewrites the working tree but is not shaped as a plain git
     /// call, so the sandbox would stop that command half-way.
     static func needsPlainGit(_ command: String) -> Bool {
@@ -415,12 +439,15 @@ enum ShellSandbox {
         guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash(?!\s+(list|show)))(\s|$|;)"#,
                              options: .regularExpression) != nil else { return false }
         guard let segments = gitSegments(command) else { return true }
+        let firstGit = segments.firstIndex { $0.words.first == "git" } ?? segments.count
         return segments.enumerated().contains { index, segment in
-            !(segment.words.first == "git" || (index == 0 && segment.words.first == "cd" && segment.words.count == 2))
+            let first = segment.words.first ?? ""
+            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && segment.movesTheRest))
         }
     }
 
-    /// A Bash call that is only git commands (chained with `&&` or `;`, after an optional `cd`),
+    /// A Bash call that is only git commands and read-only programs (chained with `&&`, `||` or `;`,
+    /// after an optional `cd`),
     /// where at least one rewrites the working tree as part of normal work and the rest leave it
     /// alone. Returns the repo it works in. Forcing variants and discards still need the user.
     static func plainGit(_ command: String, cwd: String) -> PlainGit? {
@@ -431,8 +458,12 @@ enum ShellSandbox {
         for (index, segment) in segments.enumerated() {
             var words = segment.words
             if words.first == "cd" {
-                guard index == 0, words.count == 2 else { return nil }
+                guard !segments[..<index].contains(where: { $0.words.first == "git" }), segment.movesTheRest else { return nil }
                 dir = resolve(words[1], from: dir)
+                continue
+            }
+            if let first = words.first, readOnlyPrograms.contains(first) {
+                if plain == nil, !segment.afterAnd, index > 0 { commits = nil }
                 continue
             }
             guard words.first == "git", words.count >= 2 else { return nil }
@@ -450,7 +481,7 @@ enum ShellSandbox {
                                  commitsFirst: plain == nil ? (segment.afterAnd ? commits : nil) : plain?.commitsFirst)
             } else if !leavesTheTree(sub, rest) {
                 return nil
-            } else if sub == "commit", plain == nil, index == 0 || segment.afterAnd {
+            } else if sub == "commit", !segment.piped, plain == nil, index == 0 || segment.afterAnd {
                 commits = commitsAll(rest) ? .all : (commits ?? .staged)
             } else if plain == nil, !segment.afterAnd, index > 0 {
                 commits = nil

@@ -5,8 +5,9 @@ your keys, or loosen its own rules. Every Bash command Claude Code runs goes thr
 `keyling-shell` under macOS's `sandbox-exec`, and nothing inside can lift it. To turn it on, see
 [Set up](setup.md).
 
-`keyling rules` prints, in plain words, what is blocked and the allowed way for each. A bare
-`Operation not permitted` in a Bash call comes from the sandbox.
+`keyling rules` prints, in plain words, what is blocked and the allowed way for each. Each Claude
+Code session starts with the few of them agents trip on most (`keyling rules --brief`, a
+SessionStart hook). A bare `Operation not permitted` in a Bash call comes from the sandbox.
 
 <p align="center">
   <img src="assets/diagrams/sandbox-simple.svg" alt="What the sandbox does with Claude Code's Bash calls: builds, tests, git and gh run as usual. Deletes in your home folder and git discards ask you first. Reading keys and .env files, changing agent settings and hooks, and running osascript, launchctl or sudo are refused." width="100%">

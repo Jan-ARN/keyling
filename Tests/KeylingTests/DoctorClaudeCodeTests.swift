@@ -66,4 +66,18 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
         XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook], "PostToolUseFailure": [hook]]]).state, .ok)
     }
+
+    func testTheSessionBriefIsChecked() {
+        let hook: [String: Any] = ["hooks": [["type": "command", "command": "~/.local/bin/keyling rules --brief"]]]
+        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["SessionStart": [hook]]]).state, .ok)
+        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
+        XCTAssertEqual(Doctor.sessionBriefCheck(nil).state, .fix)
+    }
+
+    /// Every session pays for the brief in context.
+    func testTheSessionBriefIsShort() {
+        XCTAssertLessThanOrEqual(AgentRules.brief.split(separator: "\n").count, 15)
+        XCTAssertLessThan(AgentRules.brief.count, 1500)
+        XCTAssertTrue(AgentRules.brief.contains("keyling rules"))
+    }
 }

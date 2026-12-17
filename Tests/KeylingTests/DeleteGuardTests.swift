@@ -486,6 +486,7 @@ final class DeleteGuardTests: XCTestCase {
         }
         XCTAssertEqual(decide(input("sed -n p src/b.rs"), confirm: { _ in XCTFail("asked") }).output, "", "no -i: nothing to pass")
         XCTAssertFalse(asks("sed -i '' s/a/b/ src/b.rs"), "popup-only: no popup either")
+        XCTAssertTrue(asks("sed -i '' s/a/b/ src/b.rs; rm src/b.rs", sandboxed: true), "the edit's pass must not cover the rm")
     }
 
     func testAFolderNameTheUserAllowedGoesFree() throws {

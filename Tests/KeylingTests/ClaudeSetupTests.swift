@@ -44,11 +44,14 @@ final class ClaudeSetupTests: XCTestCase {
         let prefix = (object?["env"] as? [String: Any])?[Doctor.shellPrefixKey] as? String
         let shell = Doctor.shellPrefixCheck(prefix, home: home, installed: installed, resolve: Doctor.resolvedPath, isSigned: { _ in true })
         XCTAssertEqual(shell.state, mode == .sandbox ? .ok : .info, "shell prefix", file: file, line: line)
-        if mode == .sandbox { XCTAssertEqual(Doctor.sandboxHintCheck(object).state, .ok, file: file, line: line) }
+        if mode == .sandbox {
+            XCTAssertEqual(Doctor.sandboxHintCheck(object).state, .ok, file: file, line: line)
+            XCTAssertEqual(Doctor.sessionBriefCheck(object).state, .ok, file: file, line: line)
+        }
     }
 
     func testANewFileGetsSandboxModeAndASecondRunChangesNothing() throws {
-        XCTAssertEqual(try setup(.sandbox).count, 5)
+        XCTAssertEqual(try setup(.sandbox).count, 6)
         assertDoctorAgrees(.sandbox)
         let first = text
         XCTAssertEqual(try setup(.sandbox), [], "idempotent")
@@ -91,7 +94,7 @@ final class ClaudeSetupTests: XCTestCase {
     func testSwitchingModes() throws {
         _ = try setup(.sandbox)
         let popup = try setup(.popup)
-        XCTAssertEqual(popup.filter { $0.hasPrefix("-") }.count, 3, "\(popup)")
+        XCTAssertEqual(popup.filter { $0.hasPrefix("-") }.count, 4, "\(popup)")
         XCTAssertTrue(popup.allSatisfy { $0.hasPrefix("-") }, "delete-guard and prompt-check stay")
         assertDoctorAgrees(.popup)
         XCTAssertEqual(try setup(.popup), [])

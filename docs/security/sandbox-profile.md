@@ -19,7 +19,8 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
 - Known gap: a refused `rm -rf <repo>` still takes git's bookkeeping files (`HEAD`, `index`,
   `config`), which git replaces by renaming; objects and refs stay, so the history can be recovered.
 - A Bash call made only of plain git commands that rewrite the tree (`checkout`, `pull`, `rebase`,
-  `stash`, ...) may unlink tracked files in its repo, never untracked or ignored files,
+  `stash`, ...) and read-only programs (`ls`, `echo`, `grep`, `head`, ...; also as pipe filters) may
+  unlink tracked files in its repo, never untracked or ignored files,
   uncommitted changes or submodules. Discards (`git restore`, `reset --hard`) ask first.
 - The delete guard hook previews a command with `rm` and friends replaced by stubs and writes a
   one-time pass valid 2 minutes for exactly that command and those paths: without asking when git
@@ -38,7 +39,8 @@ The sandbox refuses writes to Claude Code settings and hooks, `~/.claude.json`, 
 shell startup files, `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks (also in submodules and
 `.husky/`), repo MCP configs (`.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`), the bin
 folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings, delete passes and
-update-build folder. These rules ignore case, like APFS. It refuses `osascript`, `open`, Apple
+update-build folder. These rules ignore case, like APFS. Repo configs and git hooks count only
+below the home folder: a test's fake home in the temp folder is free. It refuses `osascript`, `open`, Apple
 events, `launchctl`, `crontab`, `at`, `batch`, `shortcuts`, `automator`, `sudo`, `su`, `login`,
 `sfltool`, `screen`, `tmux`, ssh to this Mac, the Docker and Podman sockets (Docker Desktop,
 Colima, OrbStack) and the sockets of tmux servers, so a tmux started outside, or a copy of tmux,

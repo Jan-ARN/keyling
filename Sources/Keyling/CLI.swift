@@ -245,7 +245,7 @@ struct CommandArgs {
         "clear": (["device"], []),
         "add": (["email", "name", "env", "role", "description", "server", "platform"], ["no-agent"]),
         "remove": ([], []),
-        AgentRules.command: ([], ["json"]),
+        AgentRules.command: ([], ["json", "brief"]),
         "notify": ([], []),
         "uninstall": ([], ["yes", "purge"]),
         "setup": (["mode"], ["yes"]),
@@ -306,7 +306,9 @@ func runCLI(_ raw: [String]) -> Int32 {
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
-        case AgentRules.command: print(args.flags.contains("json") ? try AgentRules.json() : AgentRules.text(), terminator: "")
+        case AgentRules.command:
+            print(args.flags.contains("json") ? try AgentRules.json() : args.flags.contains("brief") ? AgentRules.brief : AgentRules.text(),
+                  terminator: "")
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         case "uninstall": try Uninstall.main(args)
         case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")
