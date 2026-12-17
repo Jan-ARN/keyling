@@ -8,7 +8,9 @@ enum WatchSkillOrigin {
     static let ignoredNames: Set = [".DS_Store"]
 
     static func cameFromRemote(_ path: String) -> Bool {
-        guard let checkoutEnd = path.range(of: "/.claude/", options: .backwards) ?? path.range(of: "/.github/", options: .backwards) else { return false }
+        // A workflow in a Claude Code worktree (repo/.claude/worktrees/x/.github/…) belongs to x.
+        let marker = path.contains("/.github/workflows/") ? "/.github/" : "/.claude/"
+        guard let checkoutEnd = path.range(of: marker, options: .backwards) else { return false }
         let checkout = String(path[..<checkoutEnd.lowerBound])
         let relative = String(path[checkoutEnd.lowerBound...].dropFirst())
         guard let tree = committedBlobs(checkout: checkout, relative: relative), !tree.isEmpty,

@@ -53,7 +53,7 @@ enum WatchDevHooks {
         let skillDirs = ((try? FileManager.default.contentsOfDirectory(atPath: skills)) ?? []).sorted().map { skills + "/" + $0 }
         let claudeJSON = claudeJSON(home: home)
         return homePaths(home: home).filter { $0 != claudeJSON } + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
-            + [skills, home + "/.claude/commands", installedPlugins(home: home)] + skillDirs + skillDirs.map { $0 + "/SKILL.md" }
+            + [skills, home + "/.claude/commands"] + skillDirs + skillDirs.map { $0 + "/SKILL.md" }
     }
 
     /// Skill folders and command files under `base` (the home folder or a checkout).

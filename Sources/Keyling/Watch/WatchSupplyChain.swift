@@ -32,7 +32,7 @@ extension WatchDevHooks {
 
     /// Files whose change changes what Claude Code runs on its own: hook and MCP declarations.
     static let pluginDeclarations: Set = ["hooks.json", ".mcp.json", "plugin.json"]
-    static let pluginSkippedFolders: Set = ["node_modules", ".git", "tests", "test", "docs", "third_party", "evals", "assets"]
+    static let pluginSkippedFolders: Set = ["node_modules", ".git", ".in_use", "tests", "test", "docs", "third_party", "evals", "assets"]
 
     /// Three lines per plugin: its version, a hash of its hook and MCP declarations, and a hash of
     /// the scripts and skills those run. An update changes the version with them; an edit in place
@@ -49,7 +49,10 @@ extension WatchDevHooks {
                     continue
                 }
                 let isDeclaration = pluginDeclarations.contains(name)
-                guard isDeclaration || name == "SKILL.md" || isScript(path, files: files) else { continue }
+                let ext = (name as NSString).pathExtension.lowercased()
+                // Only a file without an extension is opened to look for `#!`: plugins ship images and databases.
+                let runs = scriptExtensions.contains(ext) || ext.isEmpty && isScript(path, files: files)
+                guard isDeclaration || name == "SKILL.md" || runs else { continue }
                 seen += 1
                 // plugin.json names the version too; only what it starts counts.
                 let print = name == "plugin.json" ? files.read(path).map(pluginManifestRuns) : pins.fingerprint(path)

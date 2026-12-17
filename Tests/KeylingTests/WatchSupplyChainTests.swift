@@ -78,6 +78,16 @@ final class WatchSupplyChainTests: XCTestCase {
         XCTAssertEqual(WatchDevHooks.kind(of: home + "/.vscode-oss/extensions"), .extensions, "editors keep their own kind")
     }
 
+    /// Chrome deletes an old version folder some time after the update; that alone says nothing.
+    func testAnOldVersionGoingAwayIsQuiet() {
+        let chrome = home + "/Library/Application Support/Google/Chrome"
+        let ext = chrome + "/Default/Extensions", id = ext + "/nkbihfbeogaeaoehlefnkodbefgpgknn"
+        var fs = Files(dirs: [chrome: [chrome + "/Default"], chrome + "/Default": [ext], ext: [id], id: [id + "/12.0.1_0", id + "/12.1.0_0"]])
+        let before = fs
+        fs.dirs[id] = [id + "/12.1.0_0"]
+        XCTAssertTrue(changes(before, fs).isEmpty)
+    }
+
     func testAChangedScriptInTheGlobalHooksPathAlerts() {
         let hooks = home + "/.githooks"
         var fs = Files(files: [home + "/.gitconfig": "[core]\n\thooksPath = ~/.githooks\n", hooks + "/pre-commit": "#!/bin/sh\nlint\n"],
