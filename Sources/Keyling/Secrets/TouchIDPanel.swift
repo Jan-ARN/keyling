@@ -74,7 +74,7 @@ enum TouchIDPanelState: Equatable {
 
     var mood: LivingField.Mood {
         switch self {
-        case .waiting: .locked
+        case .waiting: .working
         case .approved: .success
         case .refused, .timedOut: .failure
         }
@@ -83,28 +83,15 @@ enum TouchIDPanelState: Equatable {
 
 final class TouchIDPanelModel: ObservableObject {
     @Published var state = TouchIDPanelState.waiting
+    @Published var presence = PopupPresence.hidden
+    /// How far the field has gathered into the keyhole while it waits: a tenth every 0.3 s, up to 0.8.
+    @Published var progress = 0.0
+    @Published var showsPrint = false
 }
 
 /// Floats above normal and floating windows at the modal-panel level, which is still below system
 /// alerts and the lock screen. Kept out of screen sharing; it cannot be dragged aside.
-final class TouchIDPanel: NSPanel {
-    init(content: NSView) {
-        super.init(contentRect: NSRect(origin: .zero, size: content.fittingSize),
-                   styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-        level = .modalPanel
-        sharingType = .none
-        hidesOnDeactivate = false
-        isMovable = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(button)?.isHidden = true }
-        contentView = content
-    }
-
-    override var canBecomeKey: Bool { true }
-
+final class TouchIDPanel: FieldPopupPanel {
     enum Outcome {
         case approved
         case refused(CLIError)
@@ -165,10 +152,17 @@ private final class TouchIDPanelSession {
         panel.center()
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [model] in model.presence = .shown }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [model] in model.showsPrint = true }
+        for i in 1...8 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Double(i)) { [model] in
+                if model.state == .waiting { model.progress = Double(i) / 10 }
+            }
+        }
         // Activation and key status settle after a turn of the run loop.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
             guard panel.isKeyWindow, NSApp.isActive, panel.occlusionState.contains(.visible) else {
-                close(after: 0)
+                close(after: 0, calm: true)
                 answer(.notShown)
                 return
             }
@@ -208,7 +202,7 @@ private final class TouchIDPanelSession {
         guard !answered else { return }
         model.state = .approved
         answer(.approved)
-        close(after: 0.6)
+        close(after: 0.6, calm: false)
     }
 
     private func refuse(_ state: TouchIDPanelState, error: CLIError) {
@@ -216,7 +210,7 @@ private final class TouchIDPanelSession {
         model.state = state
         context.invalidate()
         answer(.refused(error))
-        close(after: 1.2)
+        close(after: 1.2, calm: true)
     }
 
     private func answer(_ outcome: TouchIDPanel.Outcome) {
@@ -227,17 +221,22 @@ private final class TouchIDPanelSession {
         report(outcome)
     }
 
-    private func close(after delay: TimeInterval) {
+    /// Approved shrinks and fades; anything else only fades, slower. The window goes once it has.
+    private func close(after delay: TimeInterval, calm: Bool) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-            panel?.orderOut(nil)
-            panel = nil
-            retainSelf = nil
+            let presence: PopupPresence = calm ? .closingCalm : .closingApproved
+            model.presence = presence
+            DispatchQueue.main.asyncAfter(deadline: .now() + (delay == 0 ? 0 : presence.closeDuration)) { [self] in
+                panel?.orderOut(nil)
+                panel = nil
+                retainSelf = nil
+            }
         }
     }
 }
 
 /// The panel's content: the field with the sensor in the keyhole, what is asked, who asks, Deny.
-/// It shows only the reason text, never a secret. `sensor` nil draws a placeholder (render tests).
+/// It shows only the reason text, never a secret. `sensor` nil draws the mockup's print (render tests).
 struct TouchIDPanelView: View {
     let parts: PromptParts
     @ObservedObject var model: TouchIDPanelModel
@@ -245,86 +244,65 @@ struct TouchIDPanelView: View {
     var still: TimeInterval?
     var deny: () -> Void
 
-    private static let width: CGFloat = 380
-    private static let fieldHeight: CGFloat = 190
-    private static let lensHeight: CGFloat = 150
-    /// Where the keyhole's round head sits, as KeyholeArt's path puts it: 0.23 of the lens height
-    /// above the lens centre, 0.27 of it as radius.
-    private static var headCenter: CGPoint { CGPoint(x: width / 2, y: fieldHeight * 0.55 - lensHeight * 0.23) }
-    private static let headSize = lensHeight * 0.4
+    static let width: CGFloat = 380
+    static let bandHeight: CGFloat = 186
+    static let lens = CGPoint(x: 190, y: 106)
+    static let lensUnit: CGFloat = 98
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                LivingField(mood: model.state.mood, shape: .keyhole, lens: UnitPoint(x: 0.5, y: 0.55),
-                            lensHeight: Self.lensHeight, still: still)
-                sensorView
-                    .frame(width: Self.headSize, height: Self.headSize)
-                    .position(Self.headCenter)
-            }
-            .frame(width: Self.width, height: Self.fieldHeight)
-            .clipped()
-            VStack(alignment: .leading, spacing: 10) {
-                Text("KEYLING WANTS TO")
-                    .font(Theme.sectionFont)
-                    .foregroundStyle(Theme.muted)
+        FieldPopup(width: Self.width, bandHeight: Self.bandHeight, lens: Self.lens, s: Self.lensUnit, mood: model.state.mood,
+                   progress: model.progress, presence: model.presence, print: print, sensor: sensor) {
+            VStack(alignment: .leading, spacing: 0) {
+                FieldPopupEyebrow(text: "Keyling wants to")
                 Text(parts.what)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.text)
+                    .font(.system(size: 18, weight: .semibold))
+                    .tracking(-0.18)
+                    .foregroundStyle(FieldPopupStyle.text)
+                    .cssLineHeight(18, weight: .semibold, 1.3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                 if let who = parts.who {
-                    Label { Text("Asked by \(who)") } icon: { Image(systemName: "person.crop.circle") }
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.text)
+                    AskedBy(icon: .person, who: who)
                 }
                 if let context = parts.context {
                     Text(context)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Theme.muted)
+                        .foregroundStyle(FieldPopupStyle.muted)
                         .lineLimit(2)
                         .truncationMode(.middle)
+                        .cssLineHeight(12, mono: true, 1.45)
+                        .padding(.top, parts.who == nil ? 2 : 4)
                 }
-                HStack {
+                HStack(spacing: 8) {
                     status
-                    Spacer()
-                    Button("Deny", action: deny)
-                        .buttonStyle(.soft)
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(model.state != .waiting)
+                    Spacer(minLength: 0)
+                    FieldPopupButton(title: "Deny", key: "esc", kind: .soft, isDisabled: model.state != .waiting, action: deny)
                 }
-                .padding(.top, 6)
+                .padding(.top, 12)
+                .background {
+                    // Esc denies, as the button's key says.
+                    Button("", action: deny).keyboardShortcut(.cancelAction).opacity(0).disabled(model.state != .waiting)
+                }
             }
-            .padding(20)
         }
-        .frame(width: Self.width)
-        .background(Theme.background)
     }
 
-    @ViewBuilder private var sensorView: some View {
-        if let sensor {
-            AuthenticationSensor(laContext: sensor)
-        } else {
-            Image(systemName: "touchid")
-                .font(.system(size: 34, weight: .light))
-                .foregroundStyle(model.state == .waiting ? Theme.art : model.state == .approved ? .white : Theme.warning)
+    private var print: KeyholePrint {
+        switch model.state {
+        case .waiting: model.showsPrint ? .waiting : .hidden
+        case .approved: .approved
+        case .refused, .timedOut: .failed
         }
     }
 
     private var status: some View {
         let (text, color): (String, Color) = switch model.state {
-        case .waiting: ("Touch the sensor to allow", Theme.muted)
-        case .approved: ("Allowed", Theme.ok)
-        case .refused(let reason): (reason, Theme.warning)
-        case .timedOut: ("Nobody confirmed in time", Theme.warning)
+        case .waiting: ("Touch the sensor to allow", FieldPopupStyle.muted)
+        case .approved: ("Allowed", FieldPopupStyle.green)
+        case .refused(let reason): (reason, FieldPopupStyle.rose)
+        case .timedOut: ("Nobody confirmed in time", FieldPopupStyle.rose)
         }
-        return Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(color).lineLimit(2)
+        return Text(text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(color).lineLimit(2)
     }
-}
-
-/// macOS draws its Touch ID prompt into this view instead of a sheet when the paired context evaluates.
-private struct AuthenticationSensor: NSViewRepresentable {
-    let laContext: LAContext
-
-    func makeNSView(context: Context) -> LAAuthenticationView { LAAuthenticationView(context: laContext, controlSize: .large) }
-    func updateNSView(_ view: LAAuthenticationView, context: Context) {}
 }
