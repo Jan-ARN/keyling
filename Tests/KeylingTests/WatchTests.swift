@@ -1265,6 +1265,17 @@ final class WatchAllowTests: XCTestCase {
         XCTAssertEqual(plist.checkTitle, "New autostart entries")
         XCTAssertTrue(WatchDetector.autostart.explanation.contains("skills"))
     }
+
+    func testEveryKindNamesItsOwnCheck() {
+        let names = WatchDevHooks.Kind.allCases.map(WatchDevHooks.checkName)
+        XCTAssertEqual(Set(names).count, WatchDevHooks.Kind.allCases.count, "\(names)")
+        let event = { (file: String) in WatchEvent(date: Date(), detector: .autostart, severity: .alert, title: "t", detail: "d", file: file) }
+        XCTAssertEqual(event("/u/workspace/app/.github/workflows/release.yml").checkTitle, "New autostart entries (GitHub workflows)")
+        XCTAssertEqual(event("/u/workspace/app/.mcp.json").checkTitle, "New autostart entries (MCP servers)")
+        XCTAssertEqual(event("/u/workspace/app/.claude/settings.json").checkTitle, "New autostart entries (Claude Code hooks)")
+        XCTAssertEqual(event("/u/Library/LaunchAgents/x.plist").checkTitle, "New autostart entries")
+        XCTAssertEqual(event("/u/.zshrc").checkTitle, "New autostart entries")
+    }
 }
 
 /// A clone that brings ten skills is one alert, and skills that came with it from the remote none.
@@ -1338,7 +1349,7 @@ extension SkillOriginTests {
         var last: Watcher.Snapshot?
         let w = Watcher(paths: WatchPaths(folder: dir + "/state"), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
                         runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir) { last = $0 }
-        w.skillCameFromRemote = { _ in true }
+        w.repoFileCameFromRemote = { _ in true }
         w.queue.sync { w.checkDevHooks(silent: true) }
         for name in ["a", "b"] {
             try FileManager.default.createDirectory(atPath: dir + "/.claude/skills/" + name, withIntermediateDirectories: true)

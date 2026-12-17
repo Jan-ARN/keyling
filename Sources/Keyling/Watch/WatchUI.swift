@@ -511,11 +511,11 @@ struct WatchLogRow: View, Equatable {
 }
 
 extension WatchEvent {
-    /// The check that found it. Skills are watched by the autostart check, whose name alone
-    /// doesn't say so.
+    /// The check that found it, with the dev-tool place it watched: the autostart check's name
+    /// alone doesn't say it covers workflows or MCP servers.
     var checkTitle: String {
-        guard detector == .autostart, let file, WatchDevHooks.kind(of: file) == .claudeSkill else { return detector.title }
-        return detector.title + " (Claude Code skills and commands)"
+        guard detector == .autostart || detector == .installs, let file, let kind = WatchDevHooks.watchedKind(of: file) else { return detector.title }
+        return detector.title + " (\(WatchDevHooks.checkName(kind)))"
     }
 
     /// What Keyling does with an event like this. Not recorded per event: it follows from the rank

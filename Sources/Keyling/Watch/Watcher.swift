@@ -107,8 +107,11 @@ final class Watcher {
     private var folderStream: WatchFolderStream?
     private var forkWatch: WatchForkWatch?
     private var lastBurst = Date.distantPast
-    /// A repo's skill that came with a clone or pull (`WatchSkillOrigin`) is no news.
-    var skillCameFromRemote: (String) -> Bool = WatchSkillOrigin.cameFromRemote
+    /// A repo's file or skill that came with a clone or pull (`WatchSkillOrigin`) is no news.
+    var repoFileCameFromRemote: (String) -> Bool = WatchSkillOrigin.cameFromRemote
+    /// What the remote's default branch has at a repo path, so a first sight of it in a new
+    /// worktree or clone is an edit, not a new file.
+    var repoFileOnDefaultBranch: (String) -> Data? = WatchSkillOrigin.onDefaultBranch
     private var burstPending = false
     private var decoys: [WatchDecoys.Planted] {
         get { processScanner.decoys }
@@ -471,7 +474,8 @@ final class Watcher {
         guard autostartOn || installsOn else { return }
         devHookPasses += 1
         let before = baseline
-        let (collected, collectedScope) = WatchDevHooks.collect(files: files, home: home, codeRoots: CodeFolders.absolute(home: home))
+        let codeRoots = CodeFolders.absolute(home: home)
+        let (collected, collectedScope) = WatchDevHooks.collect(files: files, home: home, codeRoots: codeRoots)
         let scope = { (path: String) in
             collectedScope(path) && (WatchDevHooks.brewKinds.contains(WatchDevHooks.kind(of: path)) ? installsOn : autostartOn)
         }
@@ -488,7 +492,8 @@ final class Watcher {
         let now = Date()
         typedTrust = typedTrust.filter { now.timeIntervalSince($0.value) < 900 }
         var skills: [WatchAutostartChange] = []
-        for change in result.changes {
+        for found in result.changes {
+            var change = found
             let kind = WatchDevHooks.kind(of: change.path)
             if WatchDevHooks.isNew(change, since: recordedWith) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
@@ -496,12 +501,22 @@ final class Watcher {
             if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill || kind == .workflow { continue }
             let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
             if WatchAllowlist.allows(rules, subject) { continue }
+            if WatchDevHooks.knownFromGit.contains(kind), codeRoots.contains(where: { change.path.hasPrefix($0 + "/") }) {
+                // Skills and workflows from the default branch stay quiet however they arrive; MCP
+                // configs and editor tasks only on first sight, so a pulled change to them still shows.
+                // A swapped program a file runs is news even when the file came from the remote.
+                let firstSight = change.kind == .added
+                if firstSight || kind == .claudeSkill || kind == .workflow, !WatchDevHooks.onlyPinsChanged(change),
+                   repoFileCameFromRemote(change.path) { continue }
+                if firstSight, let committed = repoFileOnDefaultBranch(change.path) {
+                    guard let edit = WatchDevHooks.edit(of: change, committed: committed) else { continue }
+                    change = edit
+                }
+            }
             if kind == .claudeSkill {
-                if !change.path.hasPrefix(home + "/.claude/"), skillCameFromRemote(change.path) { continue }
                 skills.append(change)
                 continue
             }
-            if kind == .workflow, skillCameFromRemote(change.path) { continue }
             var d = WatchDevHooks.describe(change)
             let isBrew = WatchDevHooks.brewKinds.contains(kind)
             // `brew trust x` typed in a terminal a moment ago: The user knows.
