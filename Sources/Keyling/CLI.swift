@@ -45,7 +45,7 @@ usage:
       Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json
       to stop prompts that contain a key before they reach the model.
   keyling sandbox-hint
-      Claude Code hook: add `keyling sandbox-hint` as a PostToolUse command (matcher Bash) so agents learn that
+      Claude Code hook: add `keyling sandbox-hint` as a PostToolUse and PostToolUseFailure command (matcher Bash) so agents learn that
       an "Operation not permitted" came from Keyling.
   keyling            (no arguments) opens the app
 

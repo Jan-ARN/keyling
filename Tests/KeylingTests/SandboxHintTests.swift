@@ -12,5 +12,15 @@ final class SandboxHintTests: XCTestCase {
         XCTAssertNil(SandboxHint.context(for: hook(["stdout": "ok", "stderr": ""])))
         XCTAssertNil(SandboxHint.context(for: hook(["stderr": "Keyling stopped this … (see: keyling rules)"])), "already explained")
         XCTAssertNil(SandboxHint.context(for: hook("Operation not permitted", tool: "Read")))
+        XCTAssertNotNil(SandboxHint.context(for: hook(["stdout": "Error: EPERM: operation not permitted, rmdir 'src'"])))
+    }
+
+    /// A Bash call that exits nonzero reaches PostToolUseFailure, with the output in `error`.
+    func testAFailedCallGetsTheHintToo() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["tool_name": "Bash", "hook_event_name": "PostToolUseFailure",
+                                                               "error": "Exit code 1\nrm: src/a.ts: Operation not permitted"])
+        let context = try XCTUnwrap(SandboxHint.context(for: data))
+        XCTAssertEqual(context.event, "PostToolUseFailure")
+        XCTAssertTrue(context.text.contains("keyling sandbox allow"))
     }
 }

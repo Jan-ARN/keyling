@@ -32,6 +32,10 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
       { "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
     ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
+    ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "~/.local/bin/keyling prompt-check" }] }
     ]
@@ -46,7 +50,7 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
 
 Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
 
-**Popup only.** Leave out the `env` line and `keyling-shell` is off: no sandbox, git works as
+**Popup only.** Run `keyling sandbox off` (or leave out the `env` line) and `keyling-shell` is off: no sandbox, git works as
 usual, and `delete-guard` still asks before a delete whose files its preview can list (`rm`,
 `find -delete`, `git clean`, `reset --hard`). It doesn't ask when git can restore every file
 (tracked and unchanged), when the files are new and untracked (made in the last 24 hours, while

@@ -9,17 +9,23 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
 
 ## Deletes
 
-- In the home folder, `/Applications` and `/Volumes` nothing may be unlinked or renamed, by any
-  program (`rm`, `mv`, python, `sed -i`).
-- Exceptions: rebuildable folders (`node_modules`, `build`, `DerivedData`, caches), temp files,
-  files tools replace by renaming (`package-lock.json`, `project.pbxproj`), SQLite journals and
-  git's own bookkeeping (not objects, refs or logs).
+- In the code folders (`~/workspace` unless you pick others), `/Applications` and `/Volumes`
+  nothing may be unlinked or renamed, by any program (`rm`, `mv`, python, `sed -i`). Elsewhere in
+  home, only safety files, the folders above them and the folders above the code folders are kept.
+- Exceptions: rebuildable folders below a project (`node_modules`, `build`, `DerivedData`, caches),
+  folder names you free with `keyling sandbox allow`, temp files, files tools replace by renaming
+  (`package-lock.json`, `project.pbxproj`), SQLite journals and git's own bookkeeping (not
+  objects, refs or logs). A code folder's direct children are projects, whatever their name.
+- Known gap: a refused `rm -rf <repo>` still takes git's bookkeeping files (`HEAD`, `index`,
+  `config`), which git replaces by renaming; objects and refs stay, so the history can be recovered.
 - A Bash call made only of plain git commands that rewrite the tree (`checkout`, `pull`, `rebase`,
   `stash`, ...) may unlink tracked files in its repo, never untracked or ignored files,
   uncommitted changes or submodules. Discards (`git restore`, `reset --hard`) ask first.
-- The delete guard hook previews a command with `rm` and friends replaced by stubs, asks you, and
-  on approval (Touch ID) writes a one-time pass valid 2 minutes for exactly that command and those
-  paths. A missing or bad pass means the strict profile. A broken profile runs nothing.
+- The delete guard hook previews a command with `rm` and friends replaced by stubs and writes a
+  one-time pass valid 2 minutes for exactly that command and those paths: without asking when git
+  can restore every target or this session made it, else after your approval (Touch ID). Repo
+  roots, top-level folders, uncommitted or old untracked work and deletes of more than 500 files
+  ask. A missing or bad pass means the strict profile. A broken profile runs nothing.
 
 ## Ways out
 
