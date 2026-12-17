@@ -25,12 +25,17 @@ are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-i
 Off by default. Turn on **Decoy secrets** under Watch > Checks and Keyling plants fakes where only
 stealers and worms look:
 
-- wallet folders for Exodus, Atomic and Electrum
-- a Vivaldi profile with saved logins, cookies and a MetaMask vault
+- wallet folders for Exodus, Atomic, Electrum and the Solana CLI
+- Vivaldi and Brave profiles with saved logins, cookies and MetaMask or Phantom wallet data
+- a Firefox profile with saved logins; Firefox opens only the profiles it lists, so this one is
+  planted even when Firefox is installed
 - `~/.aws/credentials.old`, `~/.npmrc.bak`, `~/.config/gh/hosts.yml.bak`, `~/.kube/config.old`
 - `~/.ssh/id_ed25519.old` and `~/.passwords.txt`
 
 Each is skipped when the file exists or the app is installed, and the contents are random per Mac.
+Worms read `~/.npmrc`, `~/.aws/credentials` and a repo's `.env` by name, but npm, the AWS SDKs
+and bun read those too, so a decoy there would break them. Those get a sibling name, which only a
+sweep of the whole folder reads.
 When a program reads or copies one, Keyling alerts within about a second and names the program
 when it is still running. **Stop it** ends it; **That was me** stops alerting for the same command.
 

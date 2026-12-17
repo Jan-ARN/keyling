@@ -39,9 +39,16 @@ enum WatchDecoys {
     /// Spotlight and backup tools may read a new file once; trips this soon after planting only re-arm.
     static let settleSeconds: TimeInterval = 120
 
+    /// What AMOS-family stealers and the npm worms read in 2025-26, but never a file a real tool
+    /// reads: `~/.npmrc`, `~/.aws/credentials`, `~/.git-credentials` and a repo's `.env` are read
+    /// (or auto-loaded) by npm, the AWS SDKs, git and bun, so those get a sibling name instead.
     static let catalog: [Decoy] = {
         let support = "Library/Application Support/"
         let chromiumProfile = support + "Vivaldi/Default/"
+        let brave = support + "BraveSoftware/Brave-Browser/"
+        // Firefox opens only the profiles profiles.ini lists, so an unlisted one is safe beside a
+        // real install; stealers take every folder under Profiles.
+        let firefoxProfile = support + "Firefox/Profiles/q7m2x9ka.default-release/"
         return [
             Decoy(path: support + "Exodus/exodus.wallet/seed.seco", app: support + "Exodus") { randomText(.base64, 1400) },
             Decoy(path: support + "atomic/Local Storage/leveldb/000003.log", app: support + "atomic") { randomText(.base64, 900) },
@@ -52,6 +59,18 @@ enum WatchDecoys {
             Decoy(path: chromiumProfile + "Cookies", app: support + "Vivaldi") { "SQLite format 3\n" + randomText(.base64, 2000) },
             Decoy(path: chromiumProfile + "Local Extension Settings/nkbihfbeogaeaoehlefnkodbefgpgknn/000003.log", app: support + "Vivaldi") {
                 #"{"vault":"{\"data\":\""# + randomText(.base64, 600) + #"\",\"iv\":\""# + randomText(.base64, 24) + #"\"}"}"#
+            },
+            Decoy(path: brave + "Default/Login Data", app: brave) { "SQLite format 3\n" + randomText(.base64, 2000) },
+            Decoy(path: brave + "Default/Local Extension Settings/bfnaelmomeimhlpmgjnjophhpkkoljpa/000003.log", app: brave) {
+                #"{"encryptedMnemonic":""# + randomText(.base64, 600) + #"","salt":""# + randomText(.base64, 24) + #""}"#
+            },
+            Decoy(path: firefoxProfile + "logins.json") {
+                #"{"nextId":3,"logins":[{"id":1,"hostname":"https://github.com","encryptedUsername":""#
+                    + randomText(.base64, 80) + #"","encryptedPassword":""# + randomText(.base64, 120) + #""}]}"#
+            },
+            Decoy(path: firefoxProfile + "key4.db") { "SQLite format 3\n" + randomText(.base64, 1500) },
+            Decoy(path: ".config/solana/id.json", app: ".config/solana") {
+                "[" + (0..<64).map { _ in String(Int.random(in: 0...255)) }.joined(separator: ",") + "]"
             },
             Decoy(path: ".aws/credentials.old") {
                 "[default]\naws_access_key_id = AKIA\(randomText(.upper, 16))\naws_secret_access_key = \(randomText(.alphanumeric, 40))\n"

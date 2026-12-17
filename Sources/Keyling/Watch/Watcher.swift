@@ -172,6 +172,7 @@ final class Watcher {
     func start() {
         queue.async { [self] in
             load()
+            plantMissingDecoys()
             checkAutostart(silent: !baseline.recorded)
             checkDevHooks(silent: baseline.devHooksRecorded != true)
             checkSwitches()
@@ -229,6 +230,16 @@ final class Watcher {
             running.cancel()
             decoyTimer = nil
         }
+    }
+
+    /// Decoys added to the catalog after they were turned on, and ones that went missing.
+    private func plantMissingDecoys() {
+        guard settings.isOn(.decoys) else { return }
+        let added = WatchDecoys.plant(home: home)
+        guard !added.isEmpty else { return }
+        decoys += added
+        decoysPlanted = Date()
+        WatchFiles.save(decoys, to: paths.decoys)
     }
 
     private func load() {

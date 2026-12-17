@@ -21,6 +21,22 @@ final class WatchDecoysTests: XCTestCase {
         ])
     }
 
+    /// A decoy at a path a real tool reads would hand npm, an AWS SDK, git or bun a fake secret
+    /// and trip on every normal run.
+    func testNoDecoySitsWhereARealToolReads() {
+        let read: Set = [".npmrc", ".aws/credentials", ".aws/config", ".git-credentials", ".netrc", ".env", ".docker/config.json",
+                         ".kube/config", ".ssh/id_ed25519", ".ssh/id_rsa", ".config/gh/hosts.yml", ".pypirc"]
+        for d in WatchDecoys.catalog {
+            XCTAssertFalse(read.contains(d.path), d.path)
+            XCTAssertFalse((d.path as NSString).lastPathComponent.hasPrefix(".env"), d.path)
+        }
+        let firefox = WatchDecoys.catalog.filter { $0.path.contains("/Firefox/Profiles/") }
+        XCTAssertFalse(firefox.isEmpty)
+        let installed: Set = ["Library/Application Support/Firefox", "Library/Application Support/Firefox/Profiles"]
+        XCTAssertEqual(WatchDecoys.plan(firefox, exists: installed.contains).count, firefox.count,
+                       "an unlisted profile is planted beside a real Firefox, which never opens it")
+    }
+
     func testATripNeedsARecentReadOfTheSameFile() {
         let p = planted(".npmrc.bak")
         XCTAssertFalse(WatchDecoys.isTripped(p, inode: 7, accessTime: WatchDecoys.armedAccessTime))
