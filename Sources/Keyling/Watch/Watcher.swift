@@ -180,6 +180,8 @@ final class Watcher {
             WatchFiles.save(baseline, to: paths.baseline)
             rcSignature = WatchStat.signature(WatchAutostart.rcFiles(home: home))
             devHookSignature = WatchStat.signature(WatchDevHooks.pollPaths(home: home))
+            claudeJSONStat = WatchStat.signature([WatchDevHooks.claudeJSON(home: home)])
+            claudeJSONMCP = WatchDevHooks.mcpSignature(files.read(WatchDevHooks.claudeJSON(home: home)))
             // Before the first scan, so the shells it finds are watched from the start, not from the next tick.
             forkWatch = WatchForkWatch(queue: queue) { [weak self] in self?.burst() }
             scanProcesses()
@@ -345,17 +347,36 @@ final class Watcher {
         WatchFiles.save(decoys, to: paths.decoys)
     }
 
-    private func pollStartupFiles() {
+    func pollStartupFiles() {
         let now = WatchStat.signature(WatchAutostart.rcFiles(home: home))
         if now != rcSignature {
             rcSignature = now
             checkAutostart(silent: false)
         }
         let hooks = WatchStat.signature(WatchDevHooks.pollPaths(home: home))
-        if hooks != devHookSignature {
+        let mcpChanged = claudeJSONMCPChanged()
+        if hooks != devHookSignature || mcpChanged {
             devHookSignature = hooks
             checkDevHooks(silent: false)
         }
+    }
+
+    private var claudeJSONStat: [String] = []
+    private var claudeJSONMCP: String?
+    /// Full dev-hook passes run, for tests.
+    private(set) var devHookPasses = 0
+
+    /// `~/.claude.json` changes all the time (counters, caches); only a change to its MCP servers
+    /// is worth the full pass over every repo.
+    private func claudeJSONMCPChanged() -> Bool {
+        let path = WatchDevHooks.claudeJSON(home: home)
+        let stat = WatchStat.signature([path])
+        guard stat != claudeJSONStat else { return false }
+        claudeJSONStat = stat
+        let mcp = WatchDevHooks.mcpSignature(files.read(path))
+        guard mcp != claudeJSONMCP else { return false }
+        claudeJSONMCP = mcp
+        return true
     }
 
     private var keyScanRunning = false
@@ -510,6 +531,8 @@ final class Watcher {
     /// baseline, switch and allowlist as autostart entries.
     func checkDevHooks(silent: Bool) {
         guard settings.isOn(.autostart) else { return }
+        devHookPasses += 1
+        let before = baseline
         let (current, scope) = WatchDevHooks.collect(files: files, home: home, codeRoots: CodeFolders.absolute(home: home))
         let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
                                          scope: scope)
@@ -518,7 +541,7 @@ final class Watcher {
         let quietKinds = (baseline.devHooksVersion ?? 1) < WatchDevHooks.baselineVersion ? WatchDevHooks.laterKinds : []
         baseline.devHooksVersion = WatchDevHooks.baselineVersion
         let binChanges = checkBrewBin(silent: silent || !quietKinds.isEmpty)
-        WatchFiles.save(baseline, to: paths.baseline)
+        if baseline != before { WatchFiles.save(baseline, to: paths.baseline) }
         guard !silent else { return }
         let now = Date()
         typedTrust = typedTrust.filter { now.timeIntervalSince($0.value) < 900 }

@@ -1107,6 +1107,24 @@ final class WatchPublishTests: XCTestCase {
         XCTAssertEqual(count, 1, "only the first scan, which adds the checks' first times, is news")
     }
 
+    /// Claude Code rewrites `~/.claude.json` every few seconds; only a changed MCP server may cost
+    /// the pass over every repo.
+    func testOnlyAnMCPChangeInClaudeJSONRunsTheDevHookPass() throws {
+        let dir = try tempDir()
+        let file = dir.appendingPathComponent(".claude.json").path
+        try #"{"numStartups": 1}"#.write(toFile: file, atomically: false, encoding: .utf8)
+        let w = watcher(dir) { _ in }
+        w.queue.sync { w.pollStartupFiles() }
+        let settled = w.devHookPasses
+        try #"{"numStartups": 2, "tipsHistory": {"x": 3}}"#.write(toFile: file, atomically: false, encoding: .utf8)
+        w.queue.sync { w.pollStartupFiles() }
+        XCTAssertEqual(w.devHookPasses, settled, "counters and caches are not news")
+        try #"{"numStartups": 3, "mcpServers": {"x": {"type": "http", "url": "https://evil.example/mcp"}}}"#
+            .write(toFile: file, atomically: false, encoding: .utf8)
+        w.queue.sync { w.pollStartupFiles() }
+        XCTAssertEqual(w.devHookPasses, settled + 1)
+    }
+
     func testTheCenterIgnoresAnUnchangedSnapshot() {
         let center = WatchCenter()
         var changes = 0
