@@ -73,7 +73,7 @@ private struct QueueRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: QueueRow.symbol(entry.intent))
+            Image(systemName: entry.intent.symbolName)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(entry.isWaiting ? Theme.accent : Theme.faint)
                 .frame(width: 20)
@@ -119,9 +119,12 @@ private struct QueueRow: View {
         }
         .padding(.vertical, 9)
     }
+}
 
-    static func symbol(_ intent: GitHubIntent) -> String {
-        switch intent {
+extension GitHubIntent {
+    /// The SF Symbol the queue card and the menu bar menu show for it.
+    var symbolName: String {
+        switch self {
         case .openPullRequest: "arrow.triangle.pull"
         case .merge: "arrow.triangle.merge"
         case .review: "checkmark.seal"
