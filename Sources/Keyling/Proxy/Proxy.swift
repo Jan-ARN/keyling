@@ -227,7 +227,9 @@ enum Proxy {
         if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts, needs: what) { throw refusal }
         let asked = Date()
         do {
-            try confirm(what, rule: "first-write", session: session, head: head)
+            // A parallel write to the same repo waits for this prompt's answer instead of asking again.
+            try confirm(what, rule: "first-write", session: session, head: head,
+                        satisfied: { repos.map { AgentServer.grants.hasWritten(key, $0) } ?? false })
         } catch let refusal as ProxyRefusal {
             if refusal.cause == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
             throw refusal
@@ -236,7 +238,8 @@ enum Proxy {
     }
 
     /// One Touch ID for this request alone, naming `what`.
-    private static func confirm(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead) throws {
+    private static func confirm(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead,
+                                satisfied: () -> Bool = { false }) throws {
         guard !session.noPrompt else {
             throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
         }
@@ -245,7 +248,7 @@ enum Proxy {
         let waiting = "step-up:\(UUID().uuidString)"
         AgentServer.alerts.begin(waiting, kind: .touchID, caller: session.caller, pid: session.pid)
         do {
-            try AgentServer.broker.run(waiting) { try TouchID.confirm(reason) }
+            try AgentServer.broker.run(waiting, satisfied: satisfied) { try TouchID.confirm(reason) }
             AgentServer.alerts.end(waiting, approved: true)
         } catch {
             AgentServer.alerts.end(waiting, approved: false)

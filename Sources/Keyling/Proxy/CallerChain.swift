@@ -159,5 +159,5 @@ enum Callers {
         return signed ? name : "\(PromptText.quoted(name, cap: 40)) (unverified)"
     }
 
-    static func isClaudeCode(pid: pid_t) -> Bool { CodeSigning.satisfies(pid: pid, claudeRequirement) }
+    static func isClaudeCode(pid: pid_t) -> Bool { pid == DebugSeams.claudeCodePid || CodeSigning.satisfies(pid: pid, claudeRequirement) }
 }
