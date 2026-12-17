@@ -4,12 +4,10 @@ import SwiftUI
 
 struct AccountRow: View {
     let account: Account
-    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
             ItemTile(icon: account.meta.icon, name: account.name, size: 32, environment: account.meta.environment)
-                .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.name).fontWeight(.medium).lineLimit(1)
                 Text(account.meta.email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -29,19 +27,16 @@ struct AccountRow: View {
             }
         }
         .padding(.vertical, 2)
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
     }
 }
 
 struct SecretRow: View {
     let secret: SecretOps.Info
-    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
             ItemTile(icon: secret.icon, name: secret.id, size: 32, environment: secret.environment,
                      unlocked: secret.unlocked, placeholder: "key.fill")
-                .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 1) {
                 Text(secret.id).fontWeight(.medium).lineLimit(1)
                 Text(secret.programName + " · " + secret.policy.envVar)
@@ -62,7 +57,6 @@ struct SecretRow: View {
             }
         }
         .padding(.vertical, 2)
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hovering = h } }
     }
 }
 
