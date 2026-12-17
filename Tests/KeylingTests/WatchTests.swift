@@ -914,7 +914,8 @@ final class RepoGitConfigTests: XCTestCase {
         ])
         XCTAssertEqual(WatchDevHooks.repoGitConfigLines(Data("[core]\n\tfsmonitor = /tmp/x\n".utf8)), ["core.fsmonitor = /tmp/x"])
         XCTAssertEqual(WatchDevHooks.repoGitConfigLines(Data("[branch \"x\"]\n\tremote = origin\n".utf8)), [], "push -u stays quiet")
-        XCTAssertTrue(WatchDevHooks.laterKinds.contains(.repoGitConfig), "existing repos are recorded without an alert")
+        let added = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["core.pager = less"], isText: true)
+        XCTAssertTrue(WatchDevHooks.isNew(added, since: 2), "existing repos are recorded without an alert")
     }
 
     private func tempDir() -> String {
@@ -1135,9 +1136,11 @@ final class ClaudeSkillTests: XCTestCase {
     }
 
     func testExistingSkillsRecordSilentlyOnUpgrade() {
-        XCTAssertTrue(WatchDevHooks.laterKinds.contains(WatchDevHooks.kind(of: skill)))
-        XCTAssertTrue(WatchDevHooks.laterKinds.contains(WatchDevHooks.kind(of: home + "/.claude/commands/x.md")))
-        XCTAssertGreaterThanOrEqual(WatchDevHooks.baselineVersion, 4, "an install recorded with v3 learns skills without alerts")
+        for path in [skill, home + "/.claude/commands/x.md"] {
+            let added = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["skill x"], isText: true)
+            XCTAssertTrue(WatchDevHooks.isNew(added, since: 3), "an install recorded with v3 learns skills without alerts")
+            XCTAssertFalse(WatchDevHooks.isNew(added, since: 4))
+        }
     }
 }
 

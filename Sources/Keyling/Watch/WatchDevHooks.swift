@@ -13,13 +13,26 @@ enum WatchDevHooks {
     enum Kind: Equatable { case claudeSettings, claudeSkill, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
                                 wormFile, brewEnv, brewTrust, brewTaps, workflow, claudePlugin, browserExtensions }
 
-    /// Kinds whose first look on an existing install records silently (they came later).
     static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
-    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill, .workflow, .claudePlugin,
-                                     .browserExtensions]
-    /// Bump it when a kind joins `laterKinds` or a kind's lines change format: an older baseline
-    /// then learns those kinds once, silently.
+    /// Bump it when a kind is added or a kind's lines change format, and say in `isNew` what the
+    /// new version records.
     static let baselineVersion = 7
+
+    /// A change a baseline recorded with `version` could not have seen, because its kind or line
+    /// format came later. It is learned silently once; everything else alerts as usual.
+    static func isNew(_ change: WatchAutostartChange, since version: Int) -> Bool {
+        let kind = kind(of: change.path)
+        switch kind {
+        case .extensions, .brewEnv, .brewTrust, .brewTaps: if version < 2 { return true }
+        // Recorded since 3, read through git since 5.
+        case .repoGitConfig: if version < 5 { return true }
+        case .claudeSkill: if version < 4 { return true }
+        case .workflow, .claudePlugin, .browserExtensions: if version < 7 { return true }
+        default: break
+        }
+        // Programs that hooks and MCP servers start are pinned since 6, core.hooksPath scripts since 7.
+        return onlyPinsChanged(change) && (version < 6 || version < 7 && [.gitConfig, .repoGitConfig].contains(kind))
+    }
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]

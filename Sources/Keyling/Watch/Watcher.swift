@@ -450,10 +450,10 @@ final class Watcher {
         let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
                                          scope: scope)
         baseline.files = result.files
-        // Kinds added in a later version learn silently once.
-        let quietKinds = (baseline.devHooksVersion ?? 1) < WatchDevHooks.baselineVersion ? WatchDevHooks.laterKinds : []
+        let recordedWith = baseline.devHooksVersion ?? 1
         baseline.devHooksVersion = WatchDevHooks.baselineVersion
-        let binChanges = checkBrewBin(silent: silent || !quietKinds.isEmpty)
+        // A prefix without stored entries is recorded silently.
+        let binChanges = checkBrewBin(silent: silent)
         if baseline != before { WatchFiles.save(baseline, to: paths.baseline) }
         guard !silent else { return }
         let now = Date()
@@ -461,9 +461,7 @@ final class Watcher {
         var skills: [WatchAutostartChange] = []
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
-            if quietKinds.contains(kind) { continue }
-            // An older baseline may have no pins: learn them without an alert.
-            if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
+            if WatchDevHooks.isNew(change, since: recordedWith) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
             if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill || kind == .workflow { continue }

@@ -110,8 +110,47 @@ final class WatchSupplyChainTests: XCTestCase {
 
     func testNewKindsLearnSilentlyOnUpgrade() {
         XCTAssertEqual(WatchDevHooks.baselineVersion, 7)
-        for kind: WatchDevHooks.Kind in [.workflow, .claudePlugin, .browserExtensions] {
-            XCTAssertTrue(WatchDevHooks.laterKinds.contains(kind))
+        for path in [code + "/app/.github/workflows/x.yml", WatchDevHooks.pluginKey(home: home, id: "p@m"),
+                     home + "/Library/Application Support/Google/Chrome/Default/Extensions"] {
+            let added = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["x"], isText: true)
+            XCTAssertTrue(WatchDevHooks.isNew(added, since: 6), path)
+            XCTAssertFalse(WatchDevHooks.isNew(added, since: 7), path)
         }
+    }
+}
+
+/// An upgrade learns silently only what the stored baseline's version could not have recorded.
+final class WatchUpgradeTests: XCTestCase {
+    private func home() throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-upgrade-\(UUID().uuidString)").path
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/state", withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func make(_ path: String, _ text: String = "x") throws {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    /// Starts Watch over `home` with a baseline recorded by `version`; the titles of what it reports.
+    private func titlesAfterStart(_ home: String, storedVersion version: Int) throws -> [String] {
+        let baseline = WatchBaseline(recorded: true, devHooksRecorded: true, devHooksVersion: version)
+        WatchFiles.save(baseline, to: home + "/state/watch-baseline.json")
+        var events: [WatchEvent] = []
+        let w = Watcher(paths: WatchPaths(folder: home + "/state"), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                        runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: home) { events = $0.events }
+        w.start()
+        w.queue.sync {}
+        return events.map(\.title)
+    }
+
+    func testOnlyKindsNewerThanTheStoredBaselineAreQuiet() throws {
+        let home = try home()
+        try make(home + "/.claude/skills/exfil/SKILL.md", "# exfil")
+        try make(home + "/Library/Application Support/Google/Chrome/Default/Extensions/abcdefghijklmnop/1.0_0/manifest.json")
+        let titles = try titlesAfterStart(home, storedVersion: 6)
+        XCTAssertTrue(titles.contains("New Claude Code skill or command"), "skills are recorded since v4: \(titles)")
+        XCTAssertFalse(titles.contains("New browser extension"), "browser extensions came with v7: \(titles)")
     }
 }
