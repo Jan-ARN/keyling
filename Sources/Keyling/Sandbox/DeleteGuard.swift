@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import LocalAuthentication
+import UserNotifications
 
 /// Claude Code's PreToolUse hook. The kernel-level block lives in `ShellSandbox` (keyling-shell):
 /// there, deleting in the home folder fails whatever runs it. This hook is the way through it.
@@ -14,7 +15,7 @@ import LocalAuthentication
 /// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
 ///
 /// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
-/// delete just runs, git is not limited, and a delete the preview can't list still asks.
+/// delete just runs and git is not limited, and one the preview can't list runs with a notification.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -252,6 +253,8 @@ enum DeleteGuard {
     struct Preview {
         var targets: [Target] = []
         var notes: [String] = []
+        /// False when the preview didn't start or was stopped: then finding nothing says nothing.
+        var finished = true
     }
 
     /// `rm` and the other deleters record each operand (after `--`, or not starting with a dash).
@@ -401,6 +404,7 @@ enum DeleteGuard {
             }
         } catch {
             out.notes.append("The preview could not start (\(error)).")
+            out.finished = false
             return out
         }
         defer { try? fm.removeItem(at: dir) }
@@ -428,6 +432,7 @@ enum DeleteGuard {
             try process.run()
         } catch {
             out.notes.append("The preview could not run (\(error)).")
+            out.finished = false
             return out
         }
         let deadline = Date().addingTimeInterval(previewTimeout)
@@ -435,6 +440,7 @@ enum DeleteGuard {
         if process.isRunning {
             process.terminate()
             out.notes.append("The preview stopped after \(Int(previewTimeout)) s; the list may be incomplete.")
+            out.finished = false
         }
         out.targets = parseLog((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data())
         if out.targets.isEmpty && !scripted {
@@ -672,6 +678,11 @@ enum DeleteGuard {
                    closing: closing)
     }
 
+    static func unlistedNotice(_ command: String, cwd: String, home: String) -> String {
+        let shown = command.count > 120 ? String(command.prefix(120)) + "…" : command
+        return "In \(display(cwd, home: home)): \(shown)"
+    }
+
     static func protectedAsk(_ path: String, home: String) -> Ask {
         let url = URL(fileURLWithPath: path)
         let place = display(url.deletingLastPathComponent().path, home: home)
@@ -721,6 +732,8 @@ enum DeleteGuard {
         /// Why it was blocked, for Claude.
         var message = ""
         var log: String?
+        /// A macOS notification for the user.
+        var notice: String?
     }
 
     static let fileTools: Set<String> = ["Write", "Edit", "MultiEdit", "NotebookEdit"]
@@ -791,12 +804,17 @@ enum DeleteGuard {
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
-        // No sandbox behind this popup: when the preview finds nothing to list, ask anyway.
         let script = !sandboxed && guarded.isEmpty
             && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command))
                 || matches(scriptPatterns, withoutDataHeredocs(input.command)))
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
+        }
+        // Nothing to name, so a popup could only show the command; it runs, and the user hears of it.
+        // A preview that didn't finish may have missed targets, so that still asks.
+        if script && preview.finished {
+            return Decision(code: 0, log: "allowed-unknown\n" + summary,
+                            notice: unlistedNotice(input.command, cwd: cwd, home: home))
         }
 
         let question: Ask
@@ -939,11 +957,36 @@ enum DeleteGuard {
         AppendLog.write(line, to: Support.path("delete-guard.log"))
     }
 
+    static let noticeInterval: TimeInterval = 60
+
+    /// At most one a minute, the rest only in the log: an agent can run dozens of these in a row.
+    static func post(_ notice: String) {
+        try? Support.ensureFolder()
+        let stamp = Support.path("delete-guard-notice")
+        let last = (try? FileManager.default.attributesOfItem(atPath: stamp)[.modificationDate]) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) >= noticeInterval else { return }
+        FileManager.default.createFile(atPath: stamp, contents: nil)
+        let title = "Claude ran a delete Keyling couldn't check"
+        let body = AlertText.cleanAgentText(notice) + "\nAll of them are in delete-guard.log."
+        guard SystemWatchNotifier.bundled else { return AgentNotify.log("\(title): \(body)") }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = "delete-guard-unlisted"
+        // The hook exits right after; without the wait the request can be lost.
+        let done = DispatchSemaphore(value: 0)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { _ in
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
     static func main() -> Int32 {
         let data = FileHandle.standardInput.readDataToEndOfFile()
         let result = decide(data, environment: ProcessInfo.processInfo.environment, home: Home.url.path,
                             support: Support.folder.path, confirm: confirmWithJan)
         if let log = result.log { audit(log) }
+        if let notice = result.notice { post(notice) }
         if !result.output.isEmpty { print(result.output) }
         if !result.message.isEmpty { FileHandle.standardError.write(Data((result.message + "\n").utf8)) }
         return result.code

@@ -157,10 +157,13 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertFalse(approved.output.contains("updatedInput"))
         XCTAssertTrue(approved.output.contains("allow"))
 
-        var asked: DeleteGuard.Ask?
-        let script = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), sandboxed: false) { asked = $0 }
+        let script = decide(input("python3 -c 'import shutil; shutil.rmtree(\"x\")'"), sandboxed: false) { _ in
+            XCTFail("nothing to name, so no popup")
+        }
         XCTAssertEqual(script.code, 0)
-        XCTAssertEqual(asked?.title, "Claude wants to run a command that deletes files")
+        XCTAssertEqual(script.output, "", "Claude Code's own permission check still applies")
+        XCTAssertTrue(script.log?.hasPrefix("allowed-unknown\n") == true, script.log ?? "")
+        XCTAssertTrue(script.notice?.contains("shutil.rmtree") == true, script.notice ?? "")
 
         let refused = decide(input("rm -rf ../other"), sandboxed: false) { _ in throw CLIError("no") }
         XCTAssertEqual(refused.code, 2)
