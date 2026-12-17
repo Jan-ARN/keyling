@@ -22,9 +22,9 @@ through, but the delete guard below still asks before one that loses work, as in
 Caches such as `~/Library/Caches` go without asking.
 
 When an agent runs `rm` (or `git clean`, `find -delete`, a discard), the delete guard previews it. If git can restore every file, or the
-agent made them in this session, the pass goes out silently. Otherwise it shows what would go,
-its size, and any work that exists only on this Mac: a repo root, a top-level folder, uncommitted
-or unpushed work, or more than 500 files. **Don't Delete** is the default and the answer after
+agent made them in this session, the pass goes out silently. Otherwise it shows which Claude Code
+session asks, what would go, its size, and any work that exists only on this Mac: a repo root, a
+top-level folder, uncommitted or unpushed work, or more than 500 files. **Don't Delete** is the default and the answer after
 110 s. Approving needs Touch ID and lets exactly that command delete exactly those paths, once.
 
 A tool that regenerates a folder of its own (`src/generated`): run `keyling sandbox allow
