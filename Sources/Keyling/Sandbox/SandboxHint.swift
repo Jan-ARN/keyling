@@ -7,7 +7,7 @@ enum SandboxHint {
 
     /// What the refusal was, judged from the command and its output; each case has one instruction.
     enum Case: CaseIterable {
-        case git, xcodebuild, swiftBuild, renameSave, deleteTheGuardCantSee, toolDeletesItsFolder, other
+        case git, xcodebuild, swiftBuild, renameSave, deleteTheGuardCantSee, toolDeletesItsFolder, processList, other
 
         var text: String {
             let lead = "Keyling's sandbox refused this. Don't repeat the same command; "
@@ -28,6 +28,8 @@ enum SandboxHint {
                     + "on its own the rm goes through or the user is asked."
             case .toolDeletesItsFolder:
                 "a tool deleted a folder it generates. Ask the user to run `keyling sandbox allow <folder name>` in their terminal."
+            case .processList:
+                "ps and top are setuid, which the sandbox can't start. Use `pgrep -fl <name>` instead."
             case .other:
                 "the sandbox refuses deletes and renames in the code folders, reads of secret files and some programs. Do it the "
                     + "allowed way, or tell the user what you need."
@@ -40,6 +42,7 @@ enum SandboxHint {
         let has = { (text: String, pattern: String) in
             text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
         }
+        if has(output, #"operation not permitted: (ps|top)\b"#) { return .processList }
         if has(output, "unable to unlink")
             || has(command, #"\bgit\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash)\b"#) { return .git }
         if has(command, #"\bxcodebuild\b"#) { return .xcodebuild }
@@ -64,10 +67,14 @@ enum SandboxHint {
             output += ["stdout", "stderr", "output"].compactMap { fields[$0] as? String }
         }
         let all = output.joined(separator: "\n")
-        guard all.range(of: #"operation not permitted|\bEPERM\b|unable to unlink|permission to save the file|does not contain an Xcode project"#,
+        // The way programs print the error ("rm: a: Operation not permitted"), not code or docs that mention it.
+        guard all.range(of: #"(: |\] )operation not permitted|unable to unlink|permission to save the file|does not contain an Xcode project"#,
                         options: [.regularExpression, .caseInsensitive]) != nil,
               !all.contains("keyling rules") else { return nil }
         let command = (object["tool_input"] as? [String: Any])?["command"] as? String ?? ""
+        // A reader that succeeded printed a file that mentions the error; a refused read fails.
+        if event == "PostToolUse", DeleteGuard.withoutLeadingCd(command)
+            .range(of: #"^\s*(cat|sed\s+-n|head|tail|grep|rg|less|nl|bat|git\s+(show|diff|log))\b"#, options: .regularExpression) != nil { return nil }
         return (event, classify(command: command, output: all).text)
     }
 

@@ -2,8 +2,9 @@ import XCTest
 @testable import Keyling
 
 final class SandboxHintTests: XCTestCase {
-    private func hook(_ response: Any, tool: String = "Bash", command: String = "rm a.ts") -> Data {
-        try! JSONSerialization.data(withJSONObject: ["tool_name": tool, "tool_input": ["command": command], "tool_response": response])
+    private func hook(_ response: Any, tool: String = "Bash", command: String = "rm a.ts", event: String = "PostToolUse") -> Data {
+        try! JSONSerialization.data(withJSONObject: ["tool_name": tool, "tool_input": ["command": command], "tool_response": response,
+                                                     "hook_event_name": event])
     }
 
     func testNamesKeylingOnlyForItsRefusals() {
@@ -14,6 +15,11 @@ final class SandboxHintTests: XCTestCase {
         XCTAssertNil(SandboxHint.context(for: hook("Operation not permitted", tool: "Read")))
         XCTAssertNotNil(SandboxHint.context(for: hook(["stdout": "Error: EPERM: operation not permitted, rmdir 'src'"])))
         XCTAssertNotNil(SandboxHint.context(for: hook("error: You don’t have permission to save the file “a.swift” in the folder “src”.")), "Foundation's atomic save")
+        XCTAssertNil(SandboxHint.context(for: hook(["stdout": "A bare `Operation not permitted` in a Bash call"], command: "cd x && sed -n 1,9p docs/sandbox.md")),
+                     "a doc that mentions it")
+        XCTAssertNil(SandboxHint.context(for: hook(["stdout": #"("rm: a: Operation not permitted", .git)"#], command: "cat Tests/x.swift")),
+                     "a successful read")
+        XCTAssertNil(SandboxHint.context(for: hook(["stdout": "if errno == EPERM"], command: "make")))
     }
 
     /// A Bash call that exits nonzero reaches PostToolUseFailure, with the output in `error`.
@@ -43,10 +49,12 @@ final class SandboxHintTests: XCTestCase {
             ("git checkout main", "error: unable to unlink old 'a.ts': " + eperm, .git),
             ("git stash", "fatal: Could not reset index file: " + eperm, .git),
             ("cat ~/.ssh/id_ed25519", "cat: " + eperm, .other),
+            ("ps -o pid= -p 1", "(eval):1: operation not permitted: ps", .processList),
+            ("top -l 1", "(eval):1: operation not permitted: top", .processList),
         ]
         for (command, output, expected) in cases {
             XCTAssertEqual(SandboxHint.classify(command: command, output: output), expected, command)
-            XCTAssertEqual(SandboxHint.context(for: hook(output, command: command))?.text, expected.text, command)
+            XCTAssertEqual(SandboxHint.context(for: hook(output, command: command, event: "PostToolUseFailure"))?.text, expected.text, command)
         }
     }
 
