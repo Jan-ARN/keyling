@@ -149,12 +149,17 @@ struct HomeView: View {
             return Text(open.count == 1 ? "Open until you lock it." : "Open until you lock them.")
         }
         let left = Text(timerInterval: remaining, countsDown: true)
-        return open.count == 1 ? Text("\(Self.callers(first)) · ends in \(left) at the latest.") : Text("\(first.id) locks first, in \(left).")
+        guard open.count == 1 else { return Text("\(first.id) locks first, in \(left).") }
+        return Text("\(Self.callers(first).map { "\($0) · ends" } ?? "Ends") in \(left) at the latest.")
     }
 
-    /// Who holds it: the one caller's name, or how many.
-    static func callers(_ secret: SecretOps.Info) -> String {
-        secret.grants.count == 1 ? secret.grants[0].label : "\(secret.grants.count) callers"
+    /// Who holds it: the one caller's name, how many, or nil when no grant is known.
+    static func callers(_ secret: SecretOps.Info) -> String? {
+        switch secret.grants.count {
+        case 0: nil
+        case 1: secret.grants[0].label
+        case let n: "\(n) callers"
+        }
     }
 
     /// "1 Dev, 1 Prod · agents may fill 1". With no logins, what they are for.
@@ -317,7 +322,7 @@ struct HomeSecretsCard: View {
 
     private func status(_ secret: SecretOps.Info) -> Text {
         guard secret.unlocked else { return Text(secret.policy.isProxy && secret.policy.tierValue == .c ? "Locked · no Touch ID needed" : "Locked") }
-        return Text("Open for \(HomeView.callers(secret))")
+        return Text(HomeView.callers(secret).map { "Open for \($0)" } ?? "Open")
     }
 
     @ViewBuilder
