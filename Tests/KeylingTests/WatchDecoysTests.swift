@@ -195,3 +195,24 @@ final class WatchDecoyAlertTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.detector == .decoys }.count, 2, "the next read is news again")
     }
 }
+
+/// A settings file that doesn't decode must not switch the decoys' check off while they lie around.
+final class WatchUnreadableSettingsTests: XCTestCase {
+    func testDecoysStayWatchedAndTheDamageIsReportedOnce() throws {
+        let home = NSTemporaryDirectory() + "settings-bad-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: home + "/state", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let paths = WatchPaths(folder: home + "/state")
+        WatchFiles.save(WatchDecoys.plant(home: home), to: paths.decoys)
+        try #"{"off": ["#.write(toFile: paths.settings, atomically: true, encoding: .utf8)
+        var events: [WatchEvent] = []
+        let w = Watcher(paths: paths, processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(), runner: WatchBurstTests.NoCommands(),
+                        notifier: WatchBurstTests.Collect(), home: home) { events = $0.events }
+        w.start()
+        XCTAssertTrue(w.queue.sync { w.decoyTimerRunning }, "planted decoys mean they were on")
+        try #"{"off": [1"#.write(toFile: paths.settings, atomically: true, encoding: .utf8)
+        w.queue.sync { w.scanProcesses() }
+        XCTAssertTrue(w.queue.sync { w.decoyTimerRunning })
+        XCTAssertEqual(events.filter { $0.file == paths.settings }.map(\.severity), [.alert])
+    }
+}

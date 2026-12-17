@@ -213,9 +213,15 @@ final class Watcher {
     private func load() {
         log = WatchFiles.load(WatchEventLog.self, from: paths.events) ?? WatchEventLog()
         baseline = WatchFiles.load(WatchBaseline.self, from: paths.baseline) ?? WatchBaseline()
-        settings = WatchFiles.load(WatchSettings.self, from: paths.settings) ?? WatchSettings()
-        settingsSignature = WatchStat.signature([paths.settings])
         decoys = WatchFiles.load([WatchDecoys.Planted].self, from: paths.decoys) ?? []
+        if let saved = WatchFiles.load(WatchSettings.self, from: paths.settings) {
+            settings = saved
+        } else if FileManager.default.fileExists(atPath: paths.settings) {
+            // Decoys are planted only while they are on. Every other setting stays at its default, which watches more.
+            settings.decoysOn = decoys.isEmpty ? nil : true
+            reportUnreadableSettings()
+        }
+        settingsSignature = WatchStat.signature([paths.settings])
         if let saved = WatchFiles.load([WatchRule].self, from: paths.allowlist) {
             rules = saved
         } else {
@@ -389,9 +395,30 @@ final class Watcher {
         guard now != settingsSignature else { return }
         let changed = !settingsSignature.isEmpty
         settingsSignature = now
-        guard changed, let saved = WatchFiles.load(WatchSettings.self, from: paths.settings), saved != settings else { return }
+        guard changed else { return }
+        guard let saved = WatchFiles.load(WatchSettings.self, from: paths.settings) else {
+            if FileManager.default.fileExists(atPath: paths.settings) {
+                reportUnreadableSettings()
+                push()
+            }
+            return
+        }
+        settingsUnreadable = false
+        guard saved != settings else { return }
         settings = saved
         push()
+    }
+
+    private var settingsUnreadable = false
+
+    /// Watch goes on with the settings it has; one alert until the file reads again.
+    private func reportUnreadableSettings() {
+        guard !settingsUnreadable else { return }
+        settingsUnreadable = true
+        record(WatchEvent(date: Date(), detector: .switches, severity: .alert, title: "Watch could not read its settings",
+                          detail: "watch-settings.json is damaged. Watch keeps checking with the settings it had, or with its defaults after a restart, until you change one. If you didn't edit the file, something else did.",
+                          file: paths.settings))
+        flushBanners()
     }
 
     // MARK: Snooze
@@ -622,7 +649,8 @@ final class Watcher {
         case .passwordPrompts: return "A program is asking for your password. It is probably fake: don't type it. Open Keyling to see which."
         case .keychain: return "A program reached into your keychain. If you didn't start it, open Keyling."
         case .autostart: return "Something new will start on its own. If you didn't set it up, open Keyling."
-        case .switches: return "A macOS safety switch changed. If you didn't change it, open Keyling."
+        case .switches: return e.file?.hasSuffix("/watch-settings.json") == true ? "Watch could not read its settings. Open Keyling to see why."
+            : "A macOS safety switch changed. If you didn't change it, open Keyling."
         case .scanners: return "A program is searching your files for tokens. If you didn't start it, open Keyling."
         case .cookies: return "A program reached for your browser's login cookies. If you didn't start it, open Keyling."
         case .unlockUse: return "A new program is using an unlocked secret. If you don't know it, lock it from the menu bar."
