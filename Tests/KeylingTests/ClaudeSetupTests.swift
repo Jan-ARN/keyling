@@ -144,6 +144,14 @@ final class ClaudeSetupTests: XCTestCase {
         XCTAssertThrowsError(try ClaudeSetup.plan(Data("[]".utf8), mode: .popup, home: "/u"))
     }
 
+    func testSetupWithoutATargetIsClaude() throws {
+        XCTAssertEqual(try ClaudeSetup.mode(CommandArgs()), .sandbox)
+        XCTAssertEqual(try ClaudeSetup.mode(CommandArgs(login: "setup", ["--mode", "popup"])), .popup)
+        XCTAssertEqual(try ClaudeSetup.mode(CommandArgs(login: "setup", ["claude"])), .sandbox)
+        XCTAssertThrowsError(try ClaudeSetup.mode(CommandArgs(login: "setup", ["cursor"])))
+        XCTAssertThrowsError(try ClaudeSetup.mode(CommandArgs(login: "setup", ["--mode", "loud"])))
+    }
+
     func testSandboxOnWorksTheFirstTime() throws {
         let out = try SandboxCLI.run(["on"], support: home, home: home, settings: settings, isUser: { true })
         XCTAssertTrue(out.contains("+ env CLAUDE_CODE_SHELL_PREFIX"), out)

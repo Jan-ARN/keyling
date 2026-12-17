@@ -283,18 +283,24 @@ enum ClaudeSetup {
     // MARK: Command
 
     static let usage = """
-          keyling setup claude [--mode sandbox|popup|off] [--yes]
+          keyling setup [claude] [--mode sandbox|popup|off] [--yes]
               Writes Keyling's entries into ~/.claude/settings.json and keeps the rest of the file as it is.
               sandbox (default): Bash runs in Keyling's sandbox, deletes in your code folders need a pass.
               popup: no sandbox; Keyling asks before deletes it can preview. off: removes Keyling's entries.
               Shows the changes and asks y/N. Only from the user's own terminal.
         """
 
-    static func main(_ args: CommandArgs) throws {
-        guard args.positional == ["claude"] else { throw CLIError("usage:\n" + usage, kind: .usage) }
+    /// Claude Code is the only target, so `keyling setup` alone means it.
+    static func mode(_ args: CommandArgs) throws -> Mode {
+        guard args.positional.isEmpty || args.positional == ["claude"] else { throw CLIError("usage:\n" + usage, kind: .usage) }
         guard let mode = Mode(rawValue: args.options["mode"] ?? Mode.sandbox.rawValue) else {
             throw CLIError("--mode is sandbox, popup or off", kind: .usage)
         }
+        return mode
+    }
+
+    static func main(_ args: CommandArgs) throws {
+        let mode = try mode(args)
         guard UsersTerminal.allows(yes: args.flags.contains("yes")) else {
             throw CLIError("keyling setup claude runs only from the user's own terminal, and --yes only where Keyling sees "
                 + "a terminal app; without --yes it asks y/N", kind: .needsUser)
