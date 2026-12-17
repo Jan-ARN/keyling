@@ -239,6 +239,14 @@ final class WatchProcessScanner {
 
     /// Decoys planted now, for commands that name one.
     var decoys: [WatchDecoys.Planted] = []
+    /// Decoy path → when a scan reported a command naming it.
+    private var decoysNamed: [String: Date] = [:]
+
+    /// The tripped decoys no scan reported in the last 10 s; each report covers one trip.
+    func notReportedByScan(_ tripped: [WatchDecoys.Planted], now: Date = Date()) -> [WatchDecoys.Planted] {
+        decoysNamed = decoysNamed.filter { now.timeIntervalSince($0.value) < 10 }
+        return tripped.filter { decoysNamed.removeValue(forKey: $0.path) == nil }
+    }
 
     /// Processes Watch should keep an eye on between scans (for the fork/exec burst).
     private(set) var runnerPids: Set<Int32> = []
@@ -437,6 +445,7 @@ final class WatchProcessScanner {
         }
         if enabled(.decoys), let decoy = WatchDecoys.match(k.arguments, planted: decoys),
            let finding = decoyFinding(k, decoy: decoy, how: "names", byPid: byPid) {
+            decoysNamed[decoy.path] = Date()
             out.append(finding)
         }
         if !firstScan, enabled(.installs) {

@@ -167,3 +167,31 @@ final class WatchDecoysLiveTests: XCTestCase {
         XCTAssertEqual(hit?.process.pid, pid)
     }
 }
+
+/// One read of a decoy makes one alert, whether the scan or the access-time check sees it first.
+final class WatchDecoyAlertTests: XCTestCase {
+    func testAReadTheScanReportedDoesNotAlertAgainWhenTheReaderIsGone() throws {
+        let home = NSTemporaryDirectory() + "decoys-once-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: home + "/state", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let paths = WatchPaths(folder: home + "/state")
+        WatchFiles.save(WatchSettings(decoysOn: true), to: paths.settings)
+        WatchFiles.save(WatchDecoys.plant(home: home), to: paths.decoys)
+        let procs = FakeProcesses()
+        var events: [WatchEvent] = []
+        let w = Watcher(paths: paths, processes: procs, windows: WatchBurstTests.NoWindows(), runner: WatchBurstTests.NoCommands(),
+                        notifier: WatchBurstTests.Collect(), home: home) { events = $0.events }
+        w.start()
+        w.queue.sync {}
+        procs.add(700, parent: 1, "/bin/cat", ["cat", home + "/.npmrc.bak"])
+        w.queue.sync { w.scanProcesses() }
+        XCTAssertEqual(events.filter { $0.detector == .decoys }.count, 1)
+        procs.procs.removeAll { $0.entry.pid == 700 }
+        _ = try String(contentsOfFile: home + "/.npmrc.bak", encoding: .utf8)
+        w.queue.sync { w.checkDecoys() }
+        XCTAssertEqual(events.filter { $0.detector == .decoys }.map(\.title), ["cat names a decoy: ~/.npmrc.bak"])
+        _ = try String(contentsOfFile: home + "/.npmrc.bak", encoding: .utf8)
+        w.queue.sync { w.checkDecoys() }
+        XCTAssertEqual(events.filter { $0.detector == .decoys }.count, 2, "the next read is news again")
+    }
+}

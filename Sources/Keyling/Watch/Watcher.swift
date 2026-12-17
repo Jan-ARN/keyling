@@ -310,7 +310,7 @@ final class Watcher {
     private var devHookSignature: [String] = []
 
     /// Every second while decoys are on: a read moved a decoy's access time.
-    private func checkDecoys() {
+    func checkDecoys() {
         guard settings.isOn(.decoys), !decoys.isEmpty else { return }
         let installed = WatchDecoys.takenOver(decoys, home: home)
         if !installed.isEmpty {
@@ -323,14 +323,15 @@ final class Watcher {
         guard !tripped.isEmpty else { return }
         defer { for d in tripped { WatchDecoys.arm(home + "/" + d.path) } }
         guard Date().timeIntervalSince(decoysPlanted) > WatchDecoys.settleSeconds else { return }
+        let unreported = processScanner.notReportedByScan(tripped)
         if let finding = processScanner.decoyReader(tripped) {
             record([finding])
-        } else {
-            let names = tripped.map { "~/" + $0.path }
+        } else if !unreported.isEmpty {
+            let names = unreported.map { "~/" + $0.path }
             record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
                               title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
                               detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could name it. Check what ran just now.",
-                              file: home + "/" + tripped[0].path, critical: true))
+                              file: home + "/" + unreported[0].path, critical: true))
         }
         flushBanners()
         push()
