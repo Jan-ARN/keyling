@@ -136,7 +136,11 @@ final class GitHubQueueTests: XCTestCase {
 
     private var path: String { folder.appendingPathComponent(QueueFile.fileName).path }
 
-    private func queue() -> GitHubQueue { GitHubQueue(path: path, now: { self.clock }) }
+    private var logged: [String] = []
+
+    private func queue() -> GitHubQueue {
+        GitHubQueue(path: path, now: { self.clock }, log: { entry, kind, status in self.logged.append("#\(entry.id) \(kind.rawValue) \(status)") })
+    }
 
     private func add(_ queue: GitHubQueue, _ intent: GitHubIntent, digest: String? = nil) -> Int? {
         queue.add(intent, secretId: "gh", digest: digest ?? record.digest, caller: .claudeCode, askedBy: "Claude Code session in ~/x")
@@ -192,8 +196,7 @@ final class GitHubQueueTests: XCTestCase {
                            send: { request, _ in
                                calls.sent.append("\(request.method) \(request.path)")
                                return (status, Data(#"{"html_url":"https://github.com/a/b/pull/3","message":"Validation Failed"}"#.utf8))
-                           },
-                           log: { _, _, _ in })
+                           })
     }
 
     func testApprovingABatchAsksOnceAndRunsEach() throws {
@@ -208,6 +211,7 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(done.map { $0.outcome?.kind }, [.done, .done])
         XCTAssertEqual(done.first?.outcome?.text, "done: https://github.com/a/b/pull/3")
         XCTAssertEqual(q.entries.filter(\.isWaiting).map(\.id), [3])
+        XCTAssertEqual(logged, ["#1 done 201", "#2 done 201"])
         XCTAssertThrowsError(try q.approve([1], runner: runner(calls)), "nothing waits under #1 any more")
     }
 
@@ -226,6 +230,7 @@ final class GitHubQueueTests: XCTestCase {
         q.reject([1])
         XCTAssertEqual(q.entries[0].outcome?.kind, .rejected)
         XCTAssertFalse(q.hasWaiting)
+        XCTAssertEqual(logged, ["#1 rejected 0"])
     }
 
     func testTargetsAreCheckedAgainWhenTheyRun() throws {

@@ -272,7 +272,7 @@ expect "…naming them" "$(tail -1 "$S/prompts.log")" '^approve 3 queued GitHub 
 expect "…the comment is sent" "$(grep '/repos/q/r/issues/3/comments' "$T/upstream.log" | tail -1)" 'hello'
 expect "…the merge goes out as REST with the head it was queued on" "$(grep '/repos/q/r/pulls/7/merge' "$T/upstream.log" | tail -1)" 'merge_method.*squash.*sha.*abc123'
 expect "…a closed pull request is skipped" "$out" 'skipped: the pull request is closed now'
-expect "…and logged" "$(grep -c 'queue-approved' "$S/proxy.log")" '^2$'
+expect "…and each outcome logged" "$(grep -c 'queue-' "$S/proxy.log")" '^3$'
 
 if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi

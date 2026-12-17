@@ -68,10 +68,20 @@ final class GitHubQueue {
     private let lock = NSLock()
     private let path: String
     private let now: () -> Date
+    private let log: (QueueEntry, QueueEntry.Outcome.Kind, _ status: Int) -> Void
 
-    init(path: String = QueueFile.path, now: @escaping () -> Date = Date.init) {
+    init(path: String = QueueFile.path, now: @escaping () -> Date = Date.init,
+         log: @escaping (QueueEntry, QueueEntry.Outcome.Kind, Int) -> Void = GitHubQueue.writeLog) {
         self.path = path
         self.now = now
+        self.log = log
+    }
+
+    /// One proxy.log line per outcome, with GitHub's status when it was sent (else 0).
+    static func writeLog(_ entry: QueueEntry, _ kind: QueueEntry.Outcome.Kind, _ status: Int) {
+        let request = entry.intent.request
+        ProxyLog.write(.init(pid: 0, caller: entry.caller.rawValue, method: request.method, path: request.path, status: status,
+                             rule: "queue-\(kind.rawValue)", profile: ProxyProfile.github.name, id: entry.secretId))
     }
 
     private func change<T>(_ body: (inout QueueFile) -> T) -> T {
@@ -102,18 +112,16 @@ final class GitHubQueue {
     }
 
     func reject(_ ids: Set<Int>) {
-        change { file in
-            for i in file.entries.indices where ids.contains(file.entries[i].id) && file.entries[i].isWaiting {
-                file.entries[i].outcome = .init(kind: .rejected, text: "rejected", at: now())
-            }
-        }
+        for id in ids { record(id, .rejected, "rejected") }
     }
 
-    func record(_ id: Int, _ kind: QueueEntry.Outcome.Kind, _ text: String) {
-        change { file in
-            guard let i = file.entries.firstIndex(where: { $0.id == id && $0.isWaiting }) else { return }
+    func record(_ id: Int, _ kind: QueueEntry.Outcome.Kind, _ text: String, status: Int = 0) {
+        let recorded: QueueEntry? = change { file in
+            guard let i = file.entries.firstIndex(where: { $0.id == id && $0.isWaiting }) else { return nil }
             file.entries[i].outcome = .init(kind: kind, text: text, at: now())
+            return file.entries[i]
         }
+        if let recorded { log(recorded, kind, status) }
     }
 
     /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. The prompt
@@ -134,8 +142,8 @@ final class GitHubQueue {
             guard !current.isEmpty else { continue }
             let authorization = try runner.unlock(record, Self.reason(current))
             for entry in current {
-                let (kind, text) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
-                self.record(entry.id, kind, text)
+                let (kind, text, status) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
+                self.record(entry.id, kind, text, status: status)
             }
         }
         return entries.filter { ids.contains($0.id) }
@@ -148,28 +156,28 @@ final class GitHubQueue {
 
     /// Checks again, then sends. The policy is the record's as it is now; a pull request that was
     /// closed or got new commits since is skipped, not acted on.
-    static func run(_ entry: QueueEntry, policy: SecretPolicy, authorization: String, runner: QueueRunner) -> (QueueEntry.Outcome.Kind, String) {
+    static func run(_ entry: QueueEntry, policy: SecretPolicy, authorization: String,
+                    runner: QueueRunner) -> (QueueEntry.Outcome.Kind, String, status: Int) {
         let request = entry.intent.request
         let extra = (policy.extraAllow ?? []).compactMap { try? RoutePattern.parseExtra($0) }
         if case .deny(let rule, _) = ProxyProfile.github.check(request, caller: entry.caller, extraAllow: extra, policy: policy) {
-            return (.skipped, "Keyling's policy now refuses it (\(rule))")
+            return (.skipped, "Keyling's policy now refuses it (\(rule))", 0)
         }
         if let pr = entry.intent.pullRequest {
             guard let now = runner.pullRequest(entry.intent.repo, pr.number, authorization) else {
-                return (.failed, "GitHub didn't say whether the pull request is still open")
+                return (.failed, "GitHub didn't say whether the pull request is still open", 0)
             }
-            guard now.state == "OPEN" else { return (.skipped, "the pull request is \(now.state.lowercased()) now") }
-            guard now.headSha == pr.headSha else { return (.skipped, "the pull request has new commits since it was queued") }
+            guard now.state == "OPEN" else { return (.skipped, "the pull request is \(now.state.lowercased()) now", 0) }
+            guard now.headSha == pr.headSha else { return (.skipped, "the pull request has new commits since it was queued", 0) }
         }
-        guard let (status, body) = runner.send(request, authorization) else { return (.failed, "GitHub did not answer") }
-        runner.log(entry, request, status)
+        guard let (status, body) = runner.send(request, authorization) else { return (.failed, "GitHub did not answer", 0) }
         let answer = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         guard (200..<300).contains(status) else {
             let message = (answer?["message"] as? String).map { ": " + PromptText.clean($0, cap: 120) } ?? ""
-            return (.failed, "GitHub answered \(status)\(message)")
+            return (.failed, "GitHub answered \(status)\(message)", status)
         }
-        if let url = answer?["html_url"] as? String { return (.done, "done: \(PromptText.clean(url, cap: 120))") }
-        return (.done, "done")
+        if let url = answer?["html_url"] as? String { return (.done, "done: \(PromptText.clean(url, cap: 120))", status) }
+        return (.done, "done", status)
     }
 }
 
@@ -180,7 +188,6 @@ struct QueueRunner {
     var unlock: (SecretRecord, String) throws -> String
     var pullRequest: (_ repo: String, _ number: Int, _ authorization: String) -> GitHubIntent.PullRequestState?
     var send: (ProxyRequest, _ authorization: String) -> (Int, Data)?
-    var log: (QueueEntry, ProxyRequest, Int) -> Void
 
     static let live = QueueRunner(
         load: { id in
@@ -200,10 +207,6 @@ struct QueueRunner {
         pullRequest: { GitHubLookup.pullRequest(repo: $0, number: $1, authorization: $2) },
         send: { request, authorization in
             GitHubLookup.send(request.method, request.path, body: Data(request.body), authorization: authorization, timeout: 30)
-        },
-        log: { entry, request, status in
-            ProxyLog.write(.init(pid: 0, caller: entry.caller.rawValue, method: request.method, path: request.path, status: status,
-                                 rule: "queue-approved", profile: ProxyProfile.github.name, id: entry.secretId))
         })
 }
 
