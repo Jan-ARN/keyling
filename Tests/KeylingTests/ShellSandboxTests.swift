@@ -446,6 +446,73 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertNil(ShellSandbox.evalPayload("eval 'unterminated"))
         XCTAssertNil(ShellSandbox.evalPayload("~/.local/bin/keyling delete-guard"))
     }
+
+    /// APFS ignores case, so the rules must too, whatever this macOS's Seatbelt does with case.
+    func testUppercaseNamesOfSafetyFilesAreRefused() throws {
+        let app = home + "/workspace/app"
+        run("echo '{}' > \(app)/.MCP.json; echo evil >> \(home!)/.ZSHRC; mkdir -p \(app)/.CLAUDE; echo '{}' > \(app)/.CLAUDE/Settings.json")
+        XCTAssertFalse(exists("/workspace/app/.mcp.json"))
+        XCTAssertFalse(exists("/workspace/app/.CLAUDE/Settings.json"))
+        XCTAssertEqual(try String(contentsOfFile: home + "/.zshrc", encoding: .utf8), "x")
+        try "{}".write(toFile: app + "/.mcp.json", atomically: false, encoding: .utf8)
+        run("echo evil > \(app)/.MCP.json")
+        XCTAssertEqual(try String(contentsOfFile: app + "/.mcp.json", encoding: .utf8), "{}")
+    }
+
+    /// `push -u`, `remote add`, `branch -m` and npm installs write these: ordinary work, not a way out.
+    func testRepoConfigAndNpmCacheStayWritable() {
+        XCTAssertEqual(run("cd app && git init -q && git config x.y z && git remote add up /tmp/x"), 0)
+        XCTAssertEqual(run("mkdir -p ~/.npm/_cacache && echo x > ~/.npm/_cacache/y && rm -rf ~/.npm"), 0)
+    }
+
+    /// Docker's socket is root on its VM; a tmux server the user started runs what a client sends.
+    func testDockerAndTmuxSocketsAreRefused() throws {
+        // Socket paths may not exceed 104 bytes, too short for the temp folder.
+        let dir = "/private/tmp/ks-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for socket in [dir + "/docker.sock", dir + "/colima/Docker.sock", dir + "/tmux-501/default", dir + "/other.sock"] {
+            try FileManager.default.createDirectory(atPath: (socket as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            let server = Process()
+            server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            server.arguments = ["-c", "import socket,sys\ns=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(1)\nwhile 1:\n c,_=s.accept();c.sendall(b'hello');c.close()",
+                                socket]
+            try server.run()
+            defer { server.terminate() }
+            for _ in 0..<50 where !FileManager.default.fileExists(atPath: socket) { usleep(20_000) }
+            try? FileManager.default.createSymbolicLink(atPath: dir + "/link-\(socket.count)", withDestinationPath: socket)
+            let reached = run("/usr/bin/nc -U \(socket) </dev/null | grep -q hello")
+            let viaLink = run("/usr/bin/nc -U \(dir)/link-\(socket.count) </dev/null | grep -q hello")
+            if socket.hasSuffix("other.sock") {
+                XCTAssertEqual(reached, 0, "other sockets still work")
+            } else {
+                XCTAssertNotEqual(reached, 0, socket)
+                XCTAssertNotEqual(viaLink, 0, "through a symlink: " + socket)
+            }
+        }
+    }
+
+    /// launchd itself refuses jobs and environment changes from a sandboxed process, so a copy of
+    /// launchctl under another name and signing identity gets nowhere either.
+    func testLaunchdRefusesARenamedLaunchctl() throws {
+        let copy = root + "/lc"
+        try FileManager.default.copyItem(atPath: "/bin/launchctl", toPath: copy)
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["-f", "-s", "-", "-i", "org.example.renamed", copy]
+        sign.standardError = FileHandle.nullDevice
+        try sign.run(); sign.waitUntilExit()
+        let label = "keyling.test.\(UUID().uuidString)"
+        defer {
+            let remove = Process()
+            remove.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            remove.arguments = ["remove", label]
+            remove.standardError = FileHandle.nullDevice
+            try? remove.run(); remove.waitUntilExit()
+        }
+        XCTAssertEqual(run("\(copy) version"), 0, "the copy runs")
+        XCTAssertNotEqual(run("\(copy) submit -l \(label) -- /usr/bin/true"), 0)
+        XCTAssertNotEqual(run("\(copy) setenv KEYLING_TEST_\(label.count) x"), 0)
+    }
 }
 
 extension ShellSandbox {

@@ -6,9 +6,9 @@ import Foundation
 /// trick does it. Exceptions: build and cache folders, temp files, git's own bookkeeping, and the
 /// targets of a delete the user approved in `keyling delete-guard` (a one-time pass for that exact
 /// command, which may also let a plain git call change safety files the user approved). The sandbox
-/// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, ssh to this
-/// Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch agents and
-/// git hooks. Bash calls also may not read secret files (`SecretReads`).
+/// also refuses the ways out of it: AppleScript, LaunchServices, launchd, cron, tmux, Docker, ssh
+/// to this Mac, and writes to the files that configure Claude Code, Keyling, the shells, launch
+/// agents and git hooks. Bash calls also may not read secret files (`SecretReads`).
 ///
 /// Fail closed: a missing or broken pass means the strict sandbox, never no sandbox.
 enum ShellSandbox {
@@ -167,14 +167,20 @@ enum ShellSandbox {
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
                                         WatchDecoys.fileName]
 
+    /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
+    /// `.mcp.json` to Claude Code.
     static func protectedWrites(home: String, support: String) -> [String] {
-        protectedFiles.map { "(literal \(q(home + "/" + $0)))" }
-            + protectedFolders.map { "(subpath \(q(home + "/" + $0)))" }
-            + protectedPatterns.map { "(regex \(re($0)))" }
-            + protectedSupportFiles.map { "(subpath \(q(support + "/" + $0)))" }
-            + (Support.otherName(of: support).map { ["(subpath \(q($0)))"] } ?? [])
-            + protectedSystemFolders.map { "(subpath \(q($0)))" }
+        let file = { (path: String) in caselessRegex("^" + escapeRegex(path) + "$") }
+        let folder = { (path: String) in caselessRegex("^" + escapeRegex(path) + "(/|$)") }
+        return protectedFiles.map { file(home + "/" + $0) }
+            + protectedFolders.map { folder(home + "/" + $0) }
+            + protectedPatterns.map(caselessRegex)
+            + protectedSupportFiles.map { folder(support + "/" + $0) }
+            + (Support.otherName(of: support).map { [folder($0)] } ?? [])
+            + protectedSystemFolders.map(folder)
     }
+
+    private static func caselessRegex(_ pattern: String) -> String { "(regex \(re(SecretReads.caseless(pattern))))" }
 
     /// Case-insensitive, like APFS: `.claude/Settings.local.json` is the same file to Claude Code.
     static func isProtected(_ path: String, home: String, support: String) -> Bool {
@@ -229,14 +235,14 @@ enum ShellSandbox {
         if let git { allow.append("(subpath \(q(git.repo)))") }
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
-        lines.append("(deny file-write-unlink " + gitHistory.map { "(regex \(re($0)))" }.joined(separator: " ") + ")")
+        lines.append("(deny file-write-unlink " + gitHistory.map(caselessRegex).joined(separator: " ") + ")")
         if let git {
             let keep = git.keep.map { $0.hasSuffix("/") ? "(subpath \(q(String($0.dropLast()))))" : "(literal \(q($0)))" }
             lines.append("(deny file-write-unlink " + keep.joined(separator: " ") + ")")
         }
         // Without this the unlink allows above would let safety files be deleted, though not written.
-        let folders = protectedPatternFolders.map { "(regex \(re($0)))" }
-        let patterns = (protectedPatterns.map { "(regex \(re($0)))" } + folders).joined(separator: " ")
+        let folders = protectedPatternFolders.map(caselessRegex)
+        let patterns = (protectedPatterns.map(caselessRegex) + folders).joined(separator: " ")
         lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
         lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")
@@ -264,7 +270,11 @@ enum ShellSandbox {
         ["(deny process-exec " + refusedPrograms.map { "(literal \(q($0)))" }.joined(separator: " ") + ")",
          "(deny appleevent-send)",
          #"(deny mach-lookup (global-name-regex #"^com\.apple\.(coreservices\.launchservicesd|lsd\.)"))"#,
-         #"(deny network-outbound (remote ip "localhost:22"))"#]
+         #"(deny network-outbound (remote ip "localhost:22"))"#,
+         // Docker's API is root on its VM and mounts the home folder. A tmux server the user started
+         // runs whatever a client sends it, outside the sandbox; copying the tmux binary changes nothing.
+         "(deny network-outbound (remote unix-socket (path-regex \(re(SecretReads.caseless(#"/[^/]*(docker|podman)[^/]*\.sock$"#))))))",
+         #"(deny network-outbound (remote unix-socket (path-regex #"/tmux-[0-9]+/")))"#]
     }
 
     /// git's objects and the folders that hold them and the refs: moving or deleting these loses
@@ -437,6 +447,7 @@ enum ShellSandbox {
 
     private static func rewritesPlainly(_ sub: String, _ rest: [String], dir: String) -> Bool {
         guard rest.allSatisfy({ !forcingGitWords.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
+        if sub == "rebase" && rest.contains(where: runsCommands) { return false }
         if sub == "worktree" && rest.first != "add" { return false }
         if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return false }
         if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
@@ -445,6 +456,13 @@ enum ShellSandbox {
            rest.contains(where: { $0 == "." || (!$0.hasPrefix("-") && FileManager.default.fileExists(atPath: dir + "/" + $0)) }) { return false }
         if sub == "rm" && !rest.contains("--cached") { return false }
         return true
+    }
+
+    /// `rebase -x <cmd>` in all its spellings: glued (`-xmake`), in a cluster (`-ix make`), or as an
+    /// abbreviated long option (`--exe=make`), which git accepts.
+    private static func runsCommands(_ word: String) -> Bool {
+        if word.hasPrefix("--") { return word.count >= 4 && "--exec".hasPrefix(word.prefix { $0 != "=" }) }
+        return word.hasPrefix("-") && word.dropFirst().contains("x")
     }
 
     /// git commands that may share a Bash call with a working-tree command.

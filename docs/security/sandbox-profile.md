@@ -26,10 +26,13 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
 The sandbox refuses writes to Claude Code settings and hooks, `~/.claude.json`, Keyling itself,
 shell startup files, `~/.gitconfig`, LaunchAgents, `~/.ssh`, git hooks (also in submodules and
 `.husky/`), repo MCP configs (`.mcp.json`, `.cursor/mcp.json`, `.gemini/settings.json`), the bin
-folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings,
-delete passes and update-build folder. It refuses `osascript`, `open`, Apple events, `launchctl`,
-`crontab`, `at`, `batch`, `shortcuts`, `automator`, `sudo`, `su`, `login`, `sfltool`, `screen`,
-`tmux` and ssh to this Mac. When a plain git checkout, switch, merge, rebase, cherry-pick or pull
+folders on `PATH`, `/opt/homebrew`, `/usr/local`, and Keyling's settings, delete passes and
+update-build folder. These rules ignore case, like APFS. It refuses `osascript`, `open`, Apple
+events, `launchctl`, `crontab`, `at`, `batch`, `shortcuts`, `automator`, `sudo`, `su`, `login`,
+`sfltool`, `screen`, `tmux`, ssh to this Mac, the Docker and Podman sockets (Docker Desktop,
+Colima, OrbStack) and the sockets of tmux servers, so a tmux started outside, or a copy of tmux,
+gets nothing. launchd itself refuses jobs and `setenv` from a sandboxed process, whatever the
+program is called. When a plain git checkout, switch, merge, rebase, cherry-pick or pull
 would change one of these files in its repo (diffed against the target commit as it is now), the
 delete guard asks you, and its one-time pass lets that command write exactly those files.
 These files and the folders holding them (`.claude`, `.husky`, `.git/hooks`, ...) can't be deleted
@@ -64,7 +67,14 @@ missing or broken list falls back to `~/workspace`.
   `permissions.deny` rules in Claude Code's settings.
 - MCP servers from `~/.claude.json` or an installed plugin run outside the sandbox: Firefox and
   the simulators cannot start inside one. A repo's `.mcp.json` servers stay inside.
-- `xcrun simctl spawn` runs outside the sandbox.
+- `xcrun simctl spawn`, and an app the agent built, installed and launched in a simulator, run
+  outside the sandbox. Refusing them would mean refusing CoreSimulator, and with it every
+  simulator destination of `xcodebuild`.
+- A repo's `.git/config` stays writable (`push -u`, `remote add` and `branch -m` write it), and a
+  config line there can make your own git run a program later. Watch alerts when one appears.
+- The package caches (npm, uv, pnpm, yarn, bun) and `~/.nvm` stay writable: `npx` and `uvx` run
+  packages from there, also for MCP servers outside the sandbox.
+- Other terminals' remote control (zellij, kitty, WezTerm, iTerm2) is not covered. Docker over TCP (`DOCKER_HOST=tcp://…`) is not either.
 - The keychain is not a file read: `security find-generic-password` still works where an item's
   access list allows it.
 - Secrets committed to git are readable through the object store.
