@@ -52,14 +52,16 @@ struct Observing<Model: ObservableObject, Content: View>: View {
     var body: some View { content(model) }
 }
 
-/// A pulsing accent dot: the tool is building or scanning.
+/// A pulsing accent dot: the tool is building or scanning. It holds still while MotionGate says no.
 struct BusyDot: View {
     var body: some View {
-        Circle()
-            .fill(Theme.accent)
-            .frame(width: 8, height: 8)
-            .phaseAnimator([1.0, 0.35]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.8) }
-            .help("Busy")
+        MotionGate { moving in
+            Circle()
+                .fill(Theme.accent)
+                .frame(width: 8, height: 8)
+                .phaseAnimator(moving ? [1.0, 0.35] : [1.0]) { content, o in content.opacity(o) } animation: { _ in Motion.pulse }
+        }
+        .help("Busy")
     }
 }
 

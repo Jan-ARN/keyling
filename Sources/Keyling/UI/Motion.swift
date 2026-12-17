@@ -17,6 +17,8 @@ enum Motion {
     static let progress = Animation.spring(duration: 0.9, bounce: 0)
     /// The refusal shake: two short swings that die out.
     static let shake = Animation.linear(duration: 0.32)
+    /// One half of a busy pulse, run back and forth. Only inside MotionGate.
+    static let pulse = Animation.easeInOut(duration: 0.8)
 }
 
 extension View {
