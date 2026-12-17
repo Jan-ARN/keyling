@@ -195,7 +195,7 @@ enum Agent {
     private static func launch() throws {
         let executable = ChildProcess.ownExecutable
         #if !DEBUG
-        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the unlock window needs the installed Keyling.app", kind: .needsUser) }
+        guard executable.contains(".app/Contents/MacOS/") else { throw CLIError("the Keyling agent needs the installed Keyling.app", kind: .needsUser) }
         #endif
         let env = ["PATH=/usr/bin:/bin", "HOME=\(Home.path)"] + DebugSeams.forwardedEnvironment
         let status = ChildProcess.spawnDetached([executable, command], env: env)

@@ -214,7 +214,7 @@ final class AlertCenter {
         }
         guard go else { return }
         let text = AlertText.stuck(due, mac: mac), send = send, tracker = tracker
-        // Discord may take a while to answer; the sweep that closes unlock windows must not wait for it.
+        // Discord may take a while to answer; the agent's sweep must not wait for it.
         background {
             do {
                 try send(text, settings)
