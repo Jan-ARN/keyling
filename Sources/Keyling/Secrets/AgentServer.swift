@@ -40,7 +40,7 @@ enum AgentServer {
             windows.sweep()
             sessions.drain()
             alerts.tick(unlocked: Set(windows.openWindows().keys))
-            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.tracker.isEmpty, webFills.isEmpty { stop() }
+            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, webFills.isEmpty { stop() }
         }
         sweep.resume()
 

@@ -65,6 +65,7 @@ final class AlertCenter {
     }
 
     let tracker: StuckTracker
+    let away: AwayLocks
     private var ledger: AlertLedger
     private let lock = NSLock()
     private let now: () -> Date
@@ -93,23 +94,35 @@ final class AlertCenter {
         self.mac = mac
         self.background = background
         tracker = StuckTracker(now: now)
+        away = AwayLocks(now: now, probe: probe)
     }
 
     static var macName: String { Host.current().localizedName ?? "this Mac" }
 
     /// Only agents: a dev server or the user's own terminal waiting on a locked secret is not news.
+    /// Nor a secret the user was already told about during this absence.
     func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
-        guard caller.callerClass != .human else { return }
+        guard caller.callerClass != .human, !(kind == .locked && secretId.map(away.isNotified) == true) else { return }
         let (who, repo) = Self.origin(caller: caller, pid: pid)
         tracker.begin(key, kind: kind, secretId: secretId, who: who, repo: repo)
     }
 
     func end(_ key: String, approved: Bool) { tracker.end(key, approved: approved, idleSeconds: probe.idleSeconds()) }
 
+    /// The unlock prompt for `secretId`, open since `asked`, failed. When nobody was at the Mac
+    /// this tells the user once on the Mac; the stuck event already open goes to Discord as usual.
+    func unlockPromptFailed(_ secretId: String, asked: Date) {
+        guard away.promptFailed(secretId, asked: asked) else { return }
+        local("\(AlertText.label(secretId, cap: 30)) is locked", AlertText.awayLocked(secretId))
+    }
+
+    var isIdle: Bool { tracker.isEmpty && away.isEmpty }
+
     /// Every few seconds: drops events whose secret is unlocked now, then posts the due ones in one
     /// message when the user is away and the limits allow. Events that wait for the limit go out together later.
     func tick(unlocked: Set<String>) {
         tracker.unlocked(unlocked)
+        away.unlocked(unlocked)
         let settings = settings()
         guard settings.isReady else { return }
         let due = tracker.due(minutes: settings.minutes)

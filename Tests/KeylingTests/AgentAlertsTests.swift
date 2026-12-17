@@ -263,6 +263,49 @@ final class AlertLogicTests: XCTestCase {
         XCTAssertNoThrow(try alerts.notify("hi", who: "w", repo: nil, caller: "claude-code:43|zsh/true"))
     }
 
+    func testAnUnansweredUnlockFailsAgentsFastAndNotifiesOncePerAbsence() {
+        let sink = Sink()
+        var idle: TimeInterval = 1000
+        let alerts = AlertCenter(now: { self.clock }, probe: AwayProbe(idleSeconds: { idle }, screenLocked: { false }),
+                                 settings: { DiscordAlertSettings() }, ledger: AlertLedger(), persist: { _ in }, send: { _, _ in },
+                                 local: { _, body in sink.local.append(body) }, mac: "Mac", background: { $0() })
+        let agent = CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code")
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "nothing failed yet: the first call may ask")
+
+        alerts.begin("locked:gh:a", kind: .locked, secretId: "gh", caller: agent, pid: getpid())
+        alerts.unlockPromptFailed("gh", asked: clock - 60)
+        XCTAssertEqual(sink.local.count, 1)
+        let refusal = try! XCTUnwrap(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts))
+        XCTAssertEqual(refusal.clientMessage, "blocked by Keyling: Needs the user: gh is locked and the user is away (nobody answered "
+            + "Touch ID). Do not poll or retry: continue other work, or stop and tell the user. Keyling has notified the user. (see: keyling rules)")
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .human, alerts: alerts), "the user at a terminal still gets Touch ID")
+        XCTAssertNotNil(Proxy.awayRefusal("gh", caller: .unknown, alerts: alerts))
+        XCTAssertNil(Proxy.awayRefusal("posthog", caller: .claudeCode, alerts: alerts))
+
+        alerts.begin("locked:gh:b", kind: .locked, secretId: "gh", caller: agent, pid: getpid())
+        XCTAssertEqual(alerts.tracker.all.map(\.key), ["locked:gh:a"], "no second stuck alert during the absence")
+        clock += AwayLocks.quiet
+        idle += AwayLocks.quiet
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "after the quiet time one call may ask again")
+        alerts.unlockPromptFailed("gh", asked: clock - 60)
+        XCTAssertNotNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts))
+        XCTAssertEqual(sink.local.count, 1, "one notification per absence")
+        XCTAssertFalse(alerts.isIdle, "the agent stays up to remember it")
+
+        idle = 5
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "the user is back")
+        XCTAssertTrue(alerts.away.isEmpty)
+        alerts.unlockPromptFailed("gh", asked: clock - 60)
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "they were there and said no")
+        XCTAssertEqual(sink.local.count, 1)
+
+        idle = 1000
+        alerts.unlockPromptFailed("gh", asked: clock - 60)
+        XCTAssertEqual(sink.local.count, 2, "a new absence")
+        alerts.tick(unlocked: ["gh"])
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "unlocked")
+    }
+
     func testStuckAlertNeedsTheSetting() {
         let sink = Sink()
         let alerts = center(away: { true }, ready: false, sink: sink)

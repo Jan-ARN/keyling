@@ -83,7 +83,8 @@ enum AgentRules {
                  blocked: "gh never holds the token. Writes outside everyday issue, PR, label, review and Actions rerun work are refused. "
                      + "When the unlock window is closed, gh is locked.",
                  allowed: "\"gh is locked\" or \"blocked by Keyling: Needs the user\": stop, tell the user GitHub is locked, and wait. Run "
-                     + "`keyling status` to see whether gh is unlocked again before trying once more. \"waiting for Touch ID\": "
+                     + "`keyling status` to see whether gh is unlocked again before trying once more. \"the user is away\": nobody answered "
+                     + "Touch ID and Keyling has told the user; do not poll, continue other work or stop. \"waiting for Touch ID\": "
                      + "wait, and start no parallel gh calls. Merging a PR and dispatching a workflow ask the user for Touch ID. Never run "
                      + "`keyling unlock`, `repin`, `secret` or `policy` yourself; tell the user the command.",
                  recognise: "\"blocked by Keyling: Needs the user | Refused by policy | Try again in N s: …\"; exit 69, 77 or 75."),

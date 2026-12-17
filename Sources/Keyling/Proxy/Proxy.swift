@@ -188,6 +188,8 @@ enum Proxy {
         }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked; only the user can unlock it "
             + "(`keyling unlock \(session.id)` or the Keyling app)")
+        let userAway = { awayRefusal(session.id, caller: session.caller.callerClass, alerts: AgentServer.alerts) }
+        if let refusal = userAway() { throw refusal }
         // The agent now waits for the user; Keyling tells them on Discord if that takes too long.
         AgentServer.alerts.begin("locked:\(session.id):\(session.caller.group)", kind: .locked, secretId: session.id,
                                  caller: session.caller, pid: session.pid)
@@ -195,20 +197,31 @@ enum Proxy {
         let reason = PromptText.touchID("use \(PromptText.subject(id: session.id, profile: session.policy.profile))",
                                         window: session.policy.windowSeconds, by: session.caller.who ?? session.caller.label,
                                         context: "\(head.method) \(head.path)")
+        let asked = Date()
         do {
-            try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) }) {
+            try AgentServer.broker.run(session.id, satisfied: { AgentServer.windows.isOpen(key) || userAway() != nil }) {
                 let value = try Secrets.open(session.record, reason: reason)
                 AgentServer.windows.open(key, value: value, idle: AgentServer.idleSeconds(session.policy), tier: session.policy.tierValue,
                                          opener: session.caller.group)
             }
         } catch {
-            throw ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))", cause: error)
+            // The broker's own refusals (cooldown, another prompt) say nothing about whether anyone is there.
+            if ExitKind.of(error) == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
+            throw userAway() ?? ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))", cause: error)
         }
-        guard let value = AgentServer.windows.use(key) else { throw locked }
+        guard let value = AgentServer.windows.use(key) else { throw userAway() ?? locked }
         // Another session's Touch ID may have opened it while this one waited.
         let caller = session.caller
         DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
         return value
+    }
+
+    /// An agent asking for `secretId` while the user is away and was told: refused at once, so it
+    /// neither raises another unanswered prompt nor keeps polling. The user at a terminal still gets the prompt.
+    static func awayRefusal(_ secretId: String, caller: CallerClass, alerts: AlertCenter) -> ProxyRefusal? {
+        guard caller != .human, alerts.away.isQuiet(secretId) else { return nil }
+        return ProxyRefusal(403, "locked:away", "blocked by Keyling: Needs the user: \(secretId) is locked and the user is away "
+            + "(nobody answered Touch ID). Do not poll or retry: continue other work, or stop and tell the user. Keyling has notified the user.")
     }
 
     /// Streams the response to gh, without Set-Cookie, and sets `status` (for the log) as soon
@@ -281,7 +294,7 @@ struct ProxyRefusal: Error {
         guard message.hasPrefix(prefix), (400..<500).contains(status) else { return message }
         let body = String(message.dropFirst(prefix.count))
         let kind: ExitKind
-        if rule == "locked" || rule == "cdhash" || rule.hasSuffix(":background") || rule.hasSuffix(":not-confirmed") {
+        if rule == "locked" || rule == "locked:away" || rule == "cdhash" || rule.hasSuffix(":background") || rule.hasSuffix(":not-confirmed") {
             if let cause, case .retryLater = cause { kind = cause } else { kind = .needsUser }
         } else {
             kind = .refused
