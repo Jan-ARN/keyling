@@ -176,6 +176,8 @@ enum AgentServer {
             case .discord: response.value = "ok: sent to the user's Discord"
             case .local(let why): response.value = "ok: shown as a notification on the Mac (\(why))"
             }
+        case "delete-notice":
+            AgentNotify.post(DeleteGuard.deleteNoticeTitle, body: String((request.note ?? "").prefix(500)))
         case "stuck-begin":
             // Only the delete guard's popup arrives this way; gh and Touch ID are noted in here.
             guard let key = request.id, key.count <= 64, request.note == StuckKind.deleteApproval.rawValue else { throw CLIError("bad stuck event") }

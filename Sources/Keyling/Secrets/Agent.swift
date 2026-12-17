@@ -111,6 +111,11 @@ enum Agent {
         return r.value ?? "ok"
     }
 
+    /// Shown by the app: the delete-guard hook has no bundle to post a banner from. False when the app didn't take it.
+    static func deleteNotice(_ body: String) -> Bool {
+        (try? send(Request(op: "delete-notice", note: body), startIfNeeded: false, timeout: 3))?.ok ?? false
+    }
+
     /// The delete guard's popup is up (or over). Keyling tells the user on Discord when it waits too long.
     static func stuckBegin(_ key: String, kind: StuckKind) {
         _ = try? send(Request(op: "stuck-begin", id: key, note: kind.rawValue), startIfNeeded: true, timeout: 5)
