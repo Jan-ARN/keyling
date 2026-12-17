@@ -257,8 +257,9 @@ enum ClaudeSetup {
     // MARK: Files
 
     /// Reads the settings under `home` and plans `mode`. Refuses a settings file that is a link or
-    /// reached through one, and, unless the mode is off, an install the entries would not reach:
-    /// a shell prefix that leads nowhere breaks every Bash call.
+    /// reached through one (`main` passes the file a link leads to, after showing it), and, unless
+    /// the mode is off, an install the entries would not reach: a shell prefix that leads nowhere
+    /// breaks every Bash call.
     static func prepare(settings: String, home: String, mode: Mode) throws -> Plan {
         let kind = Uninstall.kind(settings)
         let folder = (settings as NSString).deletingLastPathComponent
@@ -309,13 +310,18 @@ enum ClaudeSetup {
                 + "a terminal app; without --yes it asks y/N", kind: .needsUser)
         }
         let home = Doctor.resolvedPath(Home.path) ?? Home.path
-        let settings = home + "/.claude/settings.json"
+        let link = home + "/.claude/settings.json"
+        guard let settings = ClaudeSettings.editTarget(link) else {
+            throw CLIError("~/.claude/settings.json is a link that leads nowhere, or not a file; edit it by hand (docs/setup.md)",
+                           kind: .needsUser)
+        }
+        let shown = settings == link ? "~/.claude/settings.json" : Home.tilde(settings, home: home) + " (~/.claude/settings.json links to it)"
         let plan = try prepare(settings: settings, home: home, mode: mode)
         guard !plan.changes.isEmpty else {
-            print("Claude Code is already set up for \(mode.rawValue) mode in ~/.claude/settings.json.")
+            print("Claude Code is already set up for \(mode.rawValue) mode in \(shown).")
             return
         }
-        print("keyling setup claude --mode \(mode.rawValue) changes ~/.claude/settings.json:")
+        print("keyling setup claude --mode \(mode.rawValue) changes \(shown):")
         print(plan.changes.map { "  " + $0 }.joined(separator: "\n"))
         print("Everything else in the file stays as it is.")
         guard try UsersTerminal.confirm("Write these changes?", yes: args.flags.contains("yes")) else {

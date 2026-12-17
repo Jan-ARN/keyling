@@ -4,7 +4,8 @@ import ServiceManagement
 
 /// `keyling uninstall`: takes out what `./build.sh install` and the setup pages put in place. Stored
 /// logins, secrets, settings and logs stay unless `--purge` is passed: losing them is opt-in.
-/// Nothing is removed through a link that leads elsewhere, and only from a person at a terminal:
+/// Nothing is removed through a link that leads elsewhere (linked Claude Code settings are edited
+/// where the link leads, which the list names), and only from a person at a terminal:
 /// an agent must not take Keyling's hooks out from under itself.
 enum Uninstall {
     enum Step: Equatable {
@@ -21,7 +22,9 @@ enum Uninstall {
         func text(home: String) -> String {
             switch self {
             case .loginItem: "Keyling's login item (Start at Login)"
-            case .claudeSettings(let path): "Keyling's env and hook entries in \(Home.tilde(path, home: home)); the rest stays as it is"
+            case .claudeSettings(let path):
+                "Keyling's env and hook entries in \(Home.tilde(path, home: home))"
+                    + (path == home + "/.claude/settings.json" ? "" : " (~/.claude/settings.json links to it)") + "; the rest stays as it is"
             case .link(let path): Home.tilde(path, home: home) + " (link)"
             case .ghWrapper(let path): Home.tilde(path, home: home) + " (Keyling's gh wrapper; run `gh auth login` again afterwards)"
             case .folder(let path): Home.tilde(path, home: home)
@@ -37,18 +40,25 @@ enum Uninstall {
     // MARK: Plan (reads the file system, changes nothing)
 
     /// What to remove under `home` (a path with no links in it), in the order to remove it: the
-    /// settings that point at the binary go before the binary. Throws when Claude Code's settings
-    /// may name Keyling but can't be edited here: removing the binary would break every Bash call.
-    static func plan(home: String, purge: Bool, loginItemRegistered: Bool) throws -> [Step] {
+    /// settings that point at the binary go before the binary. Linked settings are edited where
+    /// the link leads, which the list names. Throws when Claude Code's settings may name Keyling
+    /// but can't be edited here: removing the binary would break every Bash call. `settings` is
+    /// for tests: Keyling's sandbox refuses writes to any `.claude/settings.json`.
+    static func plan(home: String, purge: Bool, loginItemRegistered: Bool, settings: String? = nil) throws -> [Step] {
         var steps: [Step] = loginItemRegistered ? [.loginItem] : []
-        let settings = home + "/.claude/settings.json"
+        let settings = settings ?? home + "/.claude/settings.json"
         if kind(settings) != .missing {
-            // Read through a link (only writing through one is refused).
-            switch FileManager.default.contents(atPath: settings).map { ClaudeSettings.removingKeyling($0) } {
-            case .some(.unchanged): break
-            case .some(.edited) where kind(settings) == .file && isDirect(settings): steps.append(.claudeSettings(settings))
+            let target = ClaudeSettings.editTarget(settings)
+            let data = target.flatMap { FileManager.default.contents(atPath: $0) }
+            let text = data.map { String(decoding: $0, as: UTF8.self).lowercased() }
+            let namesKeyling = text.map { text in ["keyling", "devlogin"].contains { text.contains($0) } }
+            switch (target, data.map { ClaudeSettings.removingKeyling($0) }) {
+            case (_, .unchanged??): break
+            case (let target?, .edited??): steps.append(.claudeSettings(target))
+            case (_, .some(nil)) where namesKeyling == false:
+                steps.append(.skip(settings, "not JSON and names nothing of Keyling's; left as it is"))
             default:
-                throw CLIError("~/.claude/settings.json is a link, reached through one, or not plain JSON, so uninstall does not edit it. "
+                throw CLIError("~/.claude/settings.json can't be read, or is not plain JSON and names Keyling, so uninstall does not edit it. "
                     + "Remove Keyling's env and hook entries from it by hand, outside Claude Code, then run keyling uninstall again.",
                     kind: .needsUser)
             }
@@ -270,6 +280,20 @@ enum ClaudeSettings {
         guard changed else { return .unchanged }
         let result = Data(bytes)
         return (try? JSONSerialization.jsonObject(with: result)) is [String: Any] ? .edited(result) : nil
+    }
+
+    /// The file an edit of `settings` lands in: itself, or, when it or its folder is a link
+    /// (dotfiles), the file the link leads to, so the link stays. nil when a link leads nowhere
+    /// or the path is not a file.
+    static func editTarget(_ settings: String) -> String? {
+        let folder = (settings as NSString).deletingLastPathComponent
+        let target: String? = switch Uninstall.kind(settings) {
+        case .missing where Uninstall.kind(folder) == .missing: settings
+        case .missing: Doctor.resolvedPath(folder).map { $0 + "/" + (settings as NSString).lastPathComponent }
+        case .file, .link: Doctor.resolvedPath(settings)
+        case .folder, .other: nil
+        }
+        return target.flatMap { [.file, .missing].contains(Uninstall.kind($0)) ? $0 : nil }
     }
 
     static func removeKeyling(at path: String) throws {

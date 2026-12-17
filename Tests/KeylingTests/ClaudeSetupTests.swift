@@ -150,6 +150,36 @@ final class ClaudeSetupTests: XCTestCase {
         XCTAssertEqual(try setup(.popup).count, 2, "popup needs only the keyling link")
     }
 
+    /// Dotfiles link settings.json, or the whole folder: setup edits the file the link leads to
+    /// and leaves the link in place. A link that leads nowhere is refused.
+    func testEditsTheFileALinkedSettingsLeadsTo() throws {
+        let real = home + "/dotfiles/claude/settings.json"
+        try fm.createDirectory(atPath: home + "/dotfiles/claude", withIntermediateDirectories: true)
+        try #"{"theme":"dark"}"#.write(toFile: real, atomically: false, encoding: .utf8)
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: settings, withDestinationPath: real)
+        let target = try XCTUnwrap(ClaudeSettings.editTarget(settings))
+        XCTAssertEqual(target, real)
+        try ClaudeSetup.write(ClaudeSetup.prepare(settings: target, home: home, mode: .popup), settings: target)
+        XCTAssertEqual(Uninstall.kind(settings), .link, "the link stays")
+        XCTAssertEqual(ClaudeSetup.currentMode(fm.contents(atPath: settings)), .popup)
+
+        try fm.removeItem(atPath: home + "/claude")
+        try fm.createSymbolicLink(atPath: home + "/claude", withDestinationPath: home + "/dotfiles/claude")
+        XCTAssertEqual(ClaudeSettings.editTarget(settings), real, "a linked folder")
+        try fm.removeItem(atPath: real)
+        XCTAssertEqual(ClaudeSettings.editTarget(settings), real, "a missing file in a linked folder is made there")
+
+        try fm.removeItem(atPath: home + "/claude")
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: settings, withDestinationPath: home + "/nowhere.json")
+        XCTAssertNil(ClaudeSettings.editTarget(settings))
+        try fm.removeItem(atPath: settings)
+        XCTAssertEqual(ClaudeSettings.editTarget(settings), settings)
+        try fm.removeItem(atPath: home + "/claude")
+        XCTAssertEqual(ClaudeSettings.editTarget(settings), settings, "no folder yet")
+    }
+
     func testInsertsIntoInlineAndEmptyContainers() throws {
         let plan = try ClaudeSetup.plan(Data(#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"mine"}]}]},"env":{}}"#.utf8), mode: .popup, home: "/u")
         let edited = String(decoding: plan.edited, as: UTF8.self)
