@@ -401,10 +401,20 @@ final class PromptTextTests: XCTestCase {
 
 extension PromptTextTests {
     func testAnUnlockThatApprovesAWriteSaysHowFarItReaches() {
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .claudeCode),
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .repos(["a/b"]), callerClass: .claudeCode),
                        "use GitHub and write to a/b (all Claude Code sessions, 12 h)")
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .human), "use GitHub and write to a/b")
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: nil, callerClass: .claudeCode), "use GitHub")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .repos(["a/b"]), callerClass: .human), "use GitHub and write to a/b")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: nil, callerClass: .claudeCode), "use GitHub")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: WriteTarget.none, callerClass: .claudeCode), "use GitHub")
+    }
+
+    /// A locked session's first write that Keyling can only place once unlocked is named in the
+    /// one unlock prompt, for this request alone: no second prompt right after it.
+    func testAnUnlockNamesAWriteItCanPlaceOnlyLater() {
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .nodes(["I_1"]), callerClass: .claudeCode),
+                       "use GitHub and make this one GraphQL write")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .unknown("create repository notes (private)"), callerClass: .claudeCode),
+                       "use GitHub and create repository notes (private)")
     }
 }
 

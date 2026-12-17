@@ -302,6 +302,16 @@ expect "…and each outcome logged" "$(grep -c 'queue-' "$S/proxy.log")" '^3$'
 # An unlock clears what an earlier absence left (the real Mac may be idle while this runs).
 fresh_unlock() { "$BIN" lock >/dev/null; "$BIN" unlock gh >/dev/null; }
 fresh_unlock
+"$BIN" lock >/dev/null
+p0=$(prompts)
+out=$("$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:lo/ck' -f 'input[body]=x' 2>&1)
+expect "locked: a first GraphQL write asks once" "$(( $(prompts) - p0 ))" '^1$'
+expect "…the unlock names the write" "$(tail -1 "$S/prompts.log")" '^use GitHub and make this one GraphQL write'
+expect "…and it is served" "$out" '"data"'
+"$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:lo/ck' -f 'input[body]=y' >/dev/null 2>&1
+expect "…a second write to that repo in the same grant asks nothing" "$(( $(prompts) - p0 ))" '^1$'
+
+fresh_unlock
 touch "$S/debug-away"
 p0=$(prompts)
 writers=()

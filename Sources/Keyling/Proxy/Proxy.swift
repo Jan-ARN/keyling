@@ -122,12 +122,26 @@ enum Proxy {
         // Before step-up: its prompt names the pull request, which needs the token to look up.
         let key = GrantStore.Key(id: session.id, digest: session.digest, grantee: session.grantee)
         let writes = profile.writeTarget(request)
-        let namedRepos: Set<String>? = if case .allow = decision, case .repos(let repos) = writes { repos } else { nil }
+        let allowedWrite: WriteTarget? = if case .allow = decision, writes != .none { writes } else { nil }
         let secret: String?
-        do { secret = injects ? try unlockedSecret(key, session: session, head: head, repos: namedRepos) : nil } catch let refusal as ProxyRefusal where refusal.rule == "locked:away" {
+        var unlockCoveredWrite = false
+        do {
+            if injects {
+                let unlocked = try unlockedSecret(key, session: session, head: head, write: allowedWrite)
+                (secret, unlockCoveredWrite) = (unlocked.value, unlocked.prompted && allowedWrite != nil)
+            } else {
+                secret = nil
+            }
+        } catch let refusal as ProxyRefusal where refusal.rule == "locked:away" {
             throw queueInstead(refusal, request, profile: profile, session: session, authorization: nil)
         }
         let authorization = secret.flatMap(profile.authorization)
+        // Nodes are placed only now, with the token. The user didn't see these repos named, so they
+        // count for this grant alone, never for other Claude Code sessions.
+        if unlockCoveredWrite, case .nodes(let nodes) = writes, let authorization {
+            let found = nodes.compactMap { GitHubLookup.repository(node: $0, authorization: authorization) }
+            if found.count == nodes.count { AgentServer.grants.noteWritten(key, Set(found), approved: false) }
+        }
         if case .stepUp(let rule, let detail) = decision {
             // Records with a fixed upstream (PostHog) name it, from the sealed policy: the
             // same path means something else on prod than on dev.
@@ -142,7 +156,7 @@ enum Proxy {
             try confirmOrQueue(what, rule: rule, session: session, head: head, request: request, profile: profile, authorization: authorization)
             if case .repos(let repos) = writes { AgentServer.grants.noteWritten(key, repos, approved: false) }
         }
-        if case .allow(let rule) = decision, rule != "follow-up-of-merge", secret != nil {
+        if case .allow(let rule) = decision, rule != "follow-up-of-merge", secret != nil, !unlockCoveredWrite {
             try confirmFirstWrite(writes, key: key, session: session, head: head, request: request, profile: profile, authorization: authorization)
         }
 
@@ -171,17 +185,17 @@ enum Proxy {
     }
 
     /// The secret if the caller's grant is open, or after the prompt that opens it. Background
-    /// sessions get an immediate `403 locked`. `repos`: the write this request makes, named in
-    /// that prompt so it doesn't ask again.
+    /// sessions get an immediate `403 locked`. `write`: the allowed write this request makes, named
+    /// in that prompt so it doesn't ask again. `prompted`: this request's own prompt opened the grant.
     private static func unlockedSecret(_ key: GrantStore.Key, session: SessionTable.Session, head: HTTPRequestHead,
-                                       repos: Set<String>?) throws -> String {
+                                       write: WriteTarget?) throws -> (value: String, prompted: Bool) {
         let caller = session.caller
-        if let value = AgentServer.grants.use(key) { return value }
+        if let value = AgentServer.grants.use(key) { return (value, false) }
         if session.policy.tierValue == .c {
             // No prompt by design: the Secure Enclave key of a tier C record has no fingerprint rule.
             let value = try Secrets.open(session.record, reason: "use \(session.id)")
             AgentServer.openGrant(key, value: value, caller: caller, policy: session.policy)
-            return value
+            return (value, false)
         }
         let locked = ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked for this caller and this call may not ask; "
             + "only the user can approve it, at a Touch ID prompt from a call that may ask")
@@ -189,15 +203,18 @@ enum Proxy {
         if let refusal = userAway() { throw refusal }
         guard waitForUser(AgentServer.lockedKey(key), secretId: session.id, caller: caller, pid: session.pid,
                           noPrompt: session.noPrompt, alerts: AgentServer.alerts) else { throw locked }
-        let action = unlockAction(PromptText.subject(id: session.id, profile: session.policy.profile), repos: repos,
+        let action = unlockAction(PromptText.subject(id: session.id, profile: session.policy.profile), writes: write,
                                   callerClass: caller.callerClass)
+        let repos: Set<String> = if case .repos(let named) = write { named } else { [] }
+        var prompted = false
         let (what, window) = session.grantee.approval(action, policy: session.policy, caller: caller)
         let reason = PromptText.touchID(what, window: window, by: caller.who ?? caller.label, context: "\(head.method) \(head.path)")
         let asked = Date()
         do {
             try AgentServer.broker.run("\(session.id)|\(session.grantee.key)", satisfied: { AgentServer.grants.isOpen(key) || userAway() != nil }) {
                 let value = try Secrets.open(session.record, reason: reason)
-                AgentServer.openGrant(key, value: value, caller: caller, policy: session.policy, repos: repos ?? [])
+                AgentServer.openGrant(key, value: value, caller: caller, policy: session.policy, repos: repos)
+                prompted = true
             }
         } catch {
             // The broker's own refusals (cooldown, another prompt) say nothing about whether anyone is there.
@@ -206,7 +223,7 @@ enum Proxy {
         }
         // Another request of the same grantee may have opened it while this one waited.
         guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
-        return value
+        return (value, prompted)
     }
 
     /// The agent now waits for the user, and Keyling tells them on Discord if that takes too long.
@@ -219,10 +236,15 @@ enum Proxy {
     }
 
     /// An unlock that also approves a write says so, and how far that write approval reaches.
-    static func unlockAction(_ subject: String, repos: Set<String>?, callerClass: CallerClass) -> String {
-        guard let repos else { return "use \(subject)" }
-        let reach = callerClass == .claudeCode ? " (all Claude Code sessions, 12 h)" : ""
-        return "use \(subject) and write to " + repos.sorted().joined(separator: ", ") + reach
+    static func unlockAction(_ subject: String, writes: WriteTarget?, callerClass: CallerClass) -> String {
+        switch writes {
+        case .repos(let repos):
+            let reach = callerClass == .claudeCode ? " (all Claude Code sessions, 12 h)" : ""
+            return "use \(subject) and write to " + repos.sorted().joined(separator: ", ") + reach
+        case .nodes: return "use \(subject) and make this one GraphQL write"
+        case .unknown(let what): return "use \(subject) and \(what)"
+        case .some(.none), nil: return "use \(subject)"
+        }
     }
 
     /// The first write to a repo in a grant asks once, naming the repo. A write Keyling can't place
