@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Posts Keyling's own alerts to the user's Discord webhook. Keyling opens the sealed record itself;
 /// nothing an agent runs ever holds the webhook URL.
@@ -36,14 +37,28 @@ enum DiscordAlertPoster {
         return pair
     }
 
-    static func post(_ text: String, settings: DiscordAlertSettings) throws {
+    /// The chosen webhook's `id/token`: the kept copy while the record is unchanged, else from the
+    /// sealed record, which is then kept for next time.
+    static func webhookPair(_ settings: DiscordAlertSettings, store: DiscordWebhookStore = .keychain,
+                            load: (String) throws -> SecretRecord = Secrets.load,
+                            open: (SecretRecord) throws -> String = { try Secrets.open($0, reason: "post a Keyling alert") }) throws -> String {
         guard let id = settings.secretId, let event = settings.event else { throw CLIError("no Discord webhook chosen") }
-        let record = try Secrets.load(id)
+        let record = try load(id)
         let policy = try record.decodedPolicy()
         guard policy.profile == ProxyProfile.discord.name, policy.tierValue == .c else {
             throw CLIError("\(id) is not a Discord webhook that opens without Touch ID")
         }
-        let pair = try pair(in: try Secrets.open(record, reason: "post a Keyling alert"), event: event)
+        let account = id + "/" + event
+        if let kept = store.read(account), kept.digest == record.digest { return kept.pair }
+        let pair = try pair(in: try open(record), event: event)
+        do { try store.write(account, pair, record.digest) } catch {
+            AgentNotify.log("Discord webhook not kept for alerts while the screen is locked: \(error)")
+        }
+        return pair
+    }
+
+    static func post(_ text: String, settings: DiscordAlertSettings) throws {
+        let pair = try webhookPair(settings)
         let body = body(text)
         let upstream = try Upstream(host: DiscordPolicy.host)
         try upstream.connect()
@@ -52,6 +67,49 @@ enum DiscordAlertPoster {
         while response.count < 16, let chunk = try upstream.receive(timeout: 20) { response += chunk }
         let status = Int(String(decoding: response.dropFirst(9).prefix(3), as: UTF8.self)) ?? 0
         guard (200..<300).contains(status) else { throw CLIError("Discord answered \(status == 0 ? "nothing" : String(status))") }
+    }
+}
+
+/// The alert webhook's `id/token`, kept in the login keychain where only Keyling reads it without a
+/// dialog. The sealed record's Secure Enclave key can't be used while the screen is locked, which
+/// is exactly when alerts are needed. A deliberate trade-off: the webhook only lets its holder post
+/// to that channel. Kept with the record's digest, so a changed record is opened again.
+struct DiscordWebhookStore {
+    var read: (_ account: String) -> (pair: String, digest: String)?
+    var write: (_ account: String, _ pair: String, _ digest: String) throws -> Void
+
+    static let service = "keyling-discord-alert"
+
+    static let keychain = DiscordWebhookStore(
+        read: { account in
+            guard !DebugSeams.harness, var q = try? LoginKeychain.pinned(query(account)) else { return nil }
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            q[kSecReturnData as String] = true
+            q[kSecReturnAttributes as String] = true
+            var result: CFTypeRef?
+            // Any process of the user's can add an item under this service; only this team's counts.
+            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, Keychain.isFromThisTeam(account, service: service),
+                  let item = result as? [String: Any], let data = item[kSecValueData as String] as? Data,
+                  let digest = item[kSecAttrGeneric as String] as? Data else { return nil }
+            return (String(decoding: data, as: UTF8.self), String(decoding: digest, as: UTF8.self))
+        },
+        write: { account, pair, digest in
+            guard !DebugSeams.harness else { return }
+            // One webhook carries alerts: a copy for another choice goes.
+            let removed = SecItemDelete(try LoginKeychain.pinned(query(nil)) as CFDictionary)
+            guard removed == errSecSuccess || removed == errSecItemNotFound else { throw KeychainError(removed) }
+            var q = try LoginKeychain.forAdding(query(account))
+            q[kSecAttrLabel as String] = "Keyling: Discord alert webhook"
+            q[kSecValueData as String] = Data(pair.utf8)
+            q[kSecAttrGeneric as String] = Data(digest.utf8)
+            let status = SecItemAdd(q as CFDictionary, nil)
+            guard status == errSecSuccess else { throw KeychainError(status) }
+        })
+
+    private static func query(_ account: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let account { q[kSecAttrAccount as String] = account }
+        return q
     }
 }
 

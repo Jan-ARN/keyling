@@ -119,6 +119,41 @@ final class AlertTextTests: XCTestCase {
         XCTAssertEqual(try DiscordAlertPoster.pair(in: #"{"a":"12345/abcdefghijklmnopqrstuvwxyz"}"#, event: "a"), "12345/abcdefghijklmnopqrstuvwxyz")
     }
 
+    func testTheWebhookIsReadWithoutTheSealedRecordOnceKept() throws {
+        var policy = SecretPolicy(id: "alerts", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "X", windowSeconds: 0)
+        policy.profile = ProxyProfile.discord.name
+        policy.tier = Tier.c.rawValue
+        var record = SecretRecord(version: 2, policy: try Secrets.canonicalJSON(policy), enclaveKey: Data([1]), ephemeralPublicKey: Data([2]), sealed: Data([3]))
+        var kept: [String: (pair: String, digest: String)] = [:]
+        let store = DiscordWebhookStore(read: { kept[$0] }, write: { kept[$0] = ($1, $2) })
+        var settings = DiscordAlertSettings()
+        settings.secretId = "alerts"
+        settings.event = "agentStuck"
+        var screenLocked = true
+        var opens = 0
+        let pair = { try DiscordAlertPoster.webhookPair(settings, store: store, load: { _ in record }, open: { _ in
+            opens += 1
+            // What the Secure Enclave answers while the screen is locked.
+            if screenLocked { throw CLIError("Touch ID was not confirmed (OSStatus error -25308.)", kind: .needsUser) }
+            return #"{"agentStuck":"12345/abcdefghijklmnopqrstuvwxyz"}"#
+        }) }
+
+        XCTAssertThrowsError(try pair(), "nothing kept yet")
+        XCTAssertTrue(kept.isEmpty)
+        screenLocked = false
+        XCTAssertEqual(try pair(), "12345/abcdefghijklmnopqrstuvwxyz")
+        XCTAssertEqual(kept["alerts/agentStuck"]?.digest, record.digest)
+        screenLocked = true
+        XCTAssertEqual(try pair(), "12345/abcdefghijklmnopqrstuvwxyz", "read while away, without the Secure Enclave")
+        XCTAssertEqual(opens, 2)
+
+        record.sealed = Data([4])
+        XCTAssertThrowsError(try pair(), "a changed record is opened again, never served from the old copy")
+        settings.event = "other"
+        screenLocked = false
+        XCTAssertThrowsError(try pair(), "the kept copy is for one event only")
+    }
+
     func testOnlyTierCDiscordSecretsCarryAlerts() {
         func info(_ id: String, profile: String, tier: Tier, events: [String]) -> SecretOps.Info {
             var p = SecretPolicy(id: id, requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "X", windowSeconds: 0)

@@ -30,7 +30,8 @@ characters, and it goes to Discord only while you are away. At most 3 an hour pe
    New Webhook, copy its URL.
 2. Keyling > Settings > Alerts > **Add a webhook...**, paste it, confirm with Touch ID.
 3. Switch on "Tell me on Discord when an agent is stuck", pick the wait, press
-   **Send test message**.
+   **Send test message**. That also keeps a copy of the webhook that Keyling can read while the
+   screen is locked ([why](security/secrets-and-proxy.md)).
 
 <p align="center">
   <img src="assets/screens/alerts.png" alt="Settings > Alerts: Discord alerts switched on after 2 minutes, with a webhook and a Send test message button" width="540">
