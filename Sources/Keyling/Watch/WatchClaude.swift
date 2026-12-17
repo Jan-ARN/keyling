@@ -247,11 +247,28 @@ final class ClaudeReviewModel: ObservableObject {
 struct ClaudeMark: View {
     var size: CGFloat = 14
     var spinning = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let color = Color(red: 0.85, green: 0.47, blue: 0.34)
+    /// Seconds for one turn while Claude reads.
+    private static let turn = 2.4
 
     var body: some View {
+        Group {
+            if spinning {
+                MotionGate { moving in
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
+                        rays.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.turn) / Self.turn * 360))
+                    }
+                }
+            } else {
+                rays
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var rays: some View {
         Canvas { context, canvas in
             let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
             let rays = 10
@@ -265,10 +282,6 @@ struct ClaudeMark: View {
                 context.stroke(path, with: .color(Self.color), style: StrokeStyle(lineWidth: canvas.width * 0.12, lineCap: .round))
             }
         }
-        .frame(width: size, height: size)
-        .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
-        .animation(spinning && !reduceMotion ? .linear(duration: 2.4).repeatForever(autoreverses: false) : .default, value: spinning)
-        .accessibilityHidden(true)
     }
 }
 

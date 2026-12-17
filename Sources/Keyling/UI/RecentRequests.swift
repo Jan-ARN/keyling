@@ -4,9 +4,11 @@ import SwiftUI
 /// the rule that decided. Repeats in a row fold into one line ("POST /graphql ×12").
 struct RecentRequests: View {
     let secret: SecretOps.Info
+    @State private var windowVisible = true
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 3)) { context in
+        // Reading the log every few seconds is for someone looking: it stops while the window is hidden.
+        TimelineView(.animation(minimumInterval: 3, paused: !windowVisible)) { context in
             let digest = ProxyLogDigest.runs(lines: ProxyLog.tail(600), secretID: secret.id, limit: 10)
             FormSection("Recent requests", symbol: "arrow.left.arrow.right",
                         footer: footer(untagged: digest.untagged, empty: digest.runs.isEmpty)) {
@@ -22,6 +24,7 @@ struct RecentRequests: View {
                 }
             }
         }
+        .background { WindowVisibility { windowVisible = $0 } }
     }
 
     private func footer(untagged: Int, empty: Bool) -> String {

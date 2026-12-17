@@ -36,7 +36,7 @@ struct MotionGate<Content: View>: View {
 
 /// Whether the window holding this view is visible at all: not minimized, not fully covered, not
 /// hidden with its app.
-private struct WindowVisibility: NSViewRepresentable {
+struct WindowVisibility: NSViewRepresentable {
     let changed: (Bool) -> Void
 
     func makeNSView(context: Context) -> Probe {
