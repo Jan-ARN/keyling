@@ -11,15 +11,17 @@ import Foundation
 /// like shell startup files: by hash, with added lines shown redacted.
 enum WatchDevHooks {
     enum Kind: Equatable { case claudeSettings, claudeSkill, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
-                                wormFile, brewEnv, brewTrust, brewTaps }
+                                wormFile, brewEnv, brewTrust, brewTaps, workflow, claudePlugin, browserExtensions }
 
     /// Kinds whose first look on an existing install records silently (they came later).
-    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill]
+    static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill, .workflow, .claudePlugin,
+                                     .browserExtensions]
     /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
     /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands, v5 reads the
     /// repos' git config through git (values unquoted, includes followed), v6 pins the programs
-    /// hooks and MCP servers start (`WatchProgramPins`).
-    static let baselineVersion = 6
+    /// hooks and MCP servers start (`WatchProgramPins`), v7 adds workflows, plugin contents, browser
+    /// extensions and the scripts in a `core.hooksPath` folder (`WatchSupplyChain`).
+    static let baselineVersion = 7
 
     static func claudeSettings(home: String) -> [String] {
         [home + "/.claude/settings.json", home + "/.claude/settings.local.json"]
@@ -70,6 +72,9 @@ enum WatchDevHooks {
     static let wormFiles = [".claude/setup.mjs", ".claude/router_runtime.js", ".vscode/setup.mjs", ".github/setup.js"]
 
     static func kind(of path: String) -> Kind {
+        if path.contains("/.github/workflows/") { return .workflow }
+        if path.contains("/.claude/plugins/installed/") { return .claudePlugin }
+        if path.contains("/Library/Application Support/"), path.hasSuffix("/Extensions") || path.hasSuffix("/extensions") { return .browserExtensions }
         if wormFiles.contains(where: { path.hasSuffix("/" + $0) }) { return .wormFile }
         if path.contains("/.claude/skills/") || path.contains("/.claude/commands/") { return .claudeSkill }
         if path.hasSuffix("/homebrew/brew.env") || path.hasSuffix("/.homebrew/brew.env") { return .brewEnv }
@@ -103,7 +108,8 @@ enum WatchDevHooks {
         case .sshConfig: sshLines(data)
         case .brewEnv: WatchAutostart.lines(data).filter { !$0.hasPrefix("#") }
         case .brewTrust: WatchBrew.trustLines(data)
-        case .extensions, .brewTaps: []
+        case .workflow: ["workflow \((path as NSString).lastPathComponent) \(WatchAutostart.sha(data).prefix(16))"]
+        case .extensions, .brewTaps, .claudePlugin, .browserExtensions: []
         }
     }
 
@@ -402,12 +408,13 @@ enum WatchDevHooks {
             for repo in files.list(codeRoot) ?? [] {
                 // A `git worktree add` checkout beside its repo carries the same skills and hooks.
                 let main = mainCheckout(of: repo, files: files)
-                paths += (repoFiles.map { repo + "/" + $0 } + skillPaths(repo, files: files))
+                paths += (repoFiles.map { repo + "/" + $0 } + skillPaths(repo, files: files) + workflowPaths(checkout: repo, files: files))
                     .map { path in (path, main.map { $0 + path.dropFirst(repo.count) }) }
                 // Claude Code keeps its worktrees inside the repo; each is a checkout of its own.
                 for worktree in files.list(repo + "/.claude/worktrees") ?? [] {
                     paths += repoFiles.map { (worktree + "/" + $0, repo + "/" + $0) }
-                    paths += skillPaths(worktree, files: files).map { ($0, repo + $0.dropFirst(worktree.count)) }
+                    paths += (skillPaths(worktree, files: files) + workflowPaths(checkout: worktree, files: files))
+                        .map { ($0, repo + $0.dropFirst(worktree.count)) }
                 }
             }
         }
@@ -418,10 +425,16 @@ enum WatchDevHooks {
             if let cached = linesOf[path] { return cached }
             // A skill folder is often a link to a checkout, so it is not told apart by its entry.
             let found = path.contains("/.claude/skills/") ? skillLines(folder: path, files: files)
-                : kind(of: path) == .repoGitConfig ? repoGitConfigLines(checkout: String(path.dropLast("/.git/config".count)), files: files, git: gitConfig)
+                : kind(of: path) == .repoGitConfig ? { () -> [String] in
+                    let checkout = String(path.dropLast("/.git/config".count))
+                    let lines = repoGitConfigLines(checkout: checkout, files: files, git: gitConfig)
+                    return lines + hooksPathPins(lines, checkout: checkout, home: home, files: files, pins: pins)
+                }()
                 : files.read(path).map { data in
                     let checkout = homeFiles.contains(path) ? nil : repoFiles.first { path.hasSuffix("/" + $0) }.map { String(path.dropLast($0.count + 1)) }
-                    return extract(data, path: path) + pinnedLines(data, path: path, checkout: checkout, home: home, pins: pins)
+                    let lines = extract(data, path: path)
+                    let hooks = kind(of: path) == .gitConfig ? hooksPathPins(lines, checkout: nil, home: home, files: files, pins: pins) : []
+                    return lines + hooks + pinnedLines(data, path: path, checkout: checkout, home: home, pins: pins)
                 } ?? []
             linesOf[path] = found
             return found
@@ -436,6 +449,14 @@ enum WatchDevHooks {
             let lines = extensionLines(entries)
             if !lines.isEmpty { current[dir] = Data(lines.joined(separator: "\n").utf8) }
         }
+        for plugin in files.read(installedPlugins(home: home)).map(pluginInstalls) ?? [] {
+            let lines = pluginLines(id: plugin.id, folder: plugin.path, version: plugin.version, files: files, pins: pins)
+            current[pluginKey(home: home, id: plugin.id)] = Data(lines.joined(separator: "\n").utf8)
+        }
+        for dir in browserExtensionDirs(home: home, files: files) {
+            let lines = browserExtensionLines(dir: dir, files: files, pins: pins)
+            if !lines.isEmpty { current[dir] = Data(lines.joined(separator: "\n").utf8) }
+        }
         for prefix in WatchBrew.prefixes(files: files) {
             let taps = WatchBrew.tapLines(prefix: prefix, files: files)
             if !taps.isEmpty { current[prefix + "/Library/Taps"] = Data(taps.joined(separator: "\n").utf8) }
@@ -444,6 +465,9 @@ enum WatchDevHooks {
                           + WatchBrew.prefixes(files: files).map { $0 + "/Library/Taps" })
         let scope: (String) -> Bool = { path in
             homeSet.contains(path)
+                || path.hasPrefix(home + "/.claude/plugins/installed/")
+                || kind(of: path) == .browserExtensions && path.hasPrefix(home + "/Library/Application Support/")
+                || kind(of: path) == .workflow && codeRoots.contains { path.hasPrefix($0 + "/") }
                 || kind(of: path) == .claudeSkill && (path.hasPrefix(home + "/.claude/") || codeRoots.contains { path.hasPrefix($0 + "/") })
                 || codeRoots.contains { root in path.hasPrefix(root + "/") && repoFiles.contains { path.hasSuffix("/" + $0) } }
         }
@@ -472,6 +496,27 @@ enum WatchDevHooks {
                 "In \(Home.tilde(String(first[..<end.lowerBound]))): \(shown). Claude Code runs their `!` lines in your shell when one loads, lets it use their allowed tools without asking, and runs their scripts when it calls them. The Mops Stealer spread as fake skills. If you didn't add them, delete them.")
     }
 
+    /// An update (new version) that changes only scripts is news but no alarm; new hooks or MCP
+    /// servers, or any change without a new version, are.
+    static func describePlugin(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
+        let parts = c.shows.map { $0.split(separator: " ") }.filter { $0.count >= 4 }
+        let id = parts.first.map { String($0[1]) } ?? "A plugin"
+        let version = parts.first { $0[2] == "version" }.map { String($0[3]) }
+        let hooks = parts.contains { $0[2] == "hooks" }
+        if c.kind == .added {
+            return (.info, "Claude Code plugin \(id) installed", "Its hooks, MCP servers and scripts are recorded; a later change to them shows here.")
+        }
+        if hooks {
+            return (.alert, "Claude Code plugin \(id) runs different hooks or MCP servers",
+                    (version.map { "Updated to \($0). " } ?? "No new version. ") + "Claude Code runs these on its own in every session. A taken-over plugin update looks like this. If you didn't expect it, read its hooks.json before your next session.")
+        }
+        if let version {
+            return (.info, "Claude Code plugin \(id) updated to \(version)", "Its scripts changed with the update; its hooks and MCP servers did not.")
+        }
+        return (.alert, "Claude Code plugin \(id) changed in place",
+                "Files it runs changed but its version did not. Updates change the version; an edit in place doesn't. If you didn't edit it, reinstall it.")
+    }
+
     static func describe(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
         let where_ = Home.tilde(c.path)
         let added = c.shows.prefix(5).joined(separator: " ⏎ ") + (c.shows.count > 5 ? " (+\(c.shows.count - 5) more)" : "")
@@ -483,9 +528,20 @@ enum WatchDevHooks {
             default: return (.info, "\(where_) no longer starts anything", "Hooks, servers or tasks there were removed.")
             }
         }
+        if onlyPinsChanged(c), [.gitConfig, .repoGitConfig].contains(kind(of: c.path)) {
+            return (.alert, "A git hook script changed",
+                    "In the hooks folder \(where_) names: \(added). git runs these on commits, checkouts and pushes, in every repo it covers. LawfulRAT hides in global git hooks. If you didn't edit it, read the file.")
+        }
         if onlyPinsChanged(c) {
             return (.alert, "A program a hook or MCP server runs changed",
                     "In \(where_): \(added). The command is the same, the file it starts is not. An update does this (brew upgrade, npm install -g), and so does someone replacing it. If you didn't update it, look at that file before the next Claude Code session.")
+        }
+        if isBrowserExtensionUpdate(c) {
+            return (.info, "Browser extension updated",
+                    "In \(where_): \(added). Browsers update extensions on their own, so this makes no banner. An update can still turn a trusted extension malicious; if you didn't expect it, look the extension up.")
+        }
+        if kind(of: c.path) == .claudePlugin {
+            return describePlugin(c)
         }
         if isOnlyUpdate(c) {
             return (.info, "Editor extension updated", "In \(where_): \(added). Updates of extensions you have are not announced.")
@@ -526,6 +582,16 @@ enum WatchDevHooks {
         case .wormFile:
             return (.alert, "A worm's loader file appeared",
                     "\(where_) is a file name the 2026 npm worms drop next to a Claude Code hook or editor task. Don't open the folder in an editor or Claude Code. If it is a worm: remove unknown LaunchAgents before you revoke any GitHub token, since some wipe the home folder when the token stops working.")
+        case .workflow:
+            return c.kind == .added
+                ? (.alert, "New GitHub Actions workflow",
+                   "\(where_) is new and not on the remote yet. Shai-Hulud adds a workflow that sends a repo's secrets out the next time it runs on GitHub. If you didn't add it, delete it before you push.")
+                : (.info, "A GitHub Actions workflow changed", "\(where_) changed and is not on the remote yet.")
+        case .browserExtensions:
+            return (.alert, "New browser extension",
+                    "In \(where_): \(added). An extension sees every page you open; 19 malicious Firefox add-ons were found in December 2026. If you didn't add it, remove it.")
+        case .claudePlugin:
+            return describePlugin(c)
         case .sshConfig:
             return (.alert, "Your ssh config runs a command",
                     "\(where_) added: \(added). ProxyCommand and LocalCommand run on every ssh connection, including git push.")

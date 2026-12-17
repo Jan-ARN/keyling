@@ -23,6 +23,10 @@ struct WatchBaseline: Codable, Equatable {
     var brewBin: [String: [String: String]]? = nil
     /// Homebrew hardening issues already reported (ids), so they are said once.
     var brewHardening: [String]? = nil
+    /// `~/.npmrc` held a token at the last look, so the note is made once, not daily.
+    var npmToken: Bool? = nil
+    /// MCP servers already noted for running an unpinned package.
+    var unpinnedMCP: [String]? = nil
     var files: [String: FileState] = [:]
     var switches: [String: WatchSwitchState] = [:]
 }

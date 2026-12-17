@@ -1,8 +1,7 @@
 # Watch
 
 Keyling sits in the menu bar and looks for what infostealers and worms do. When it sees one, the
-icon turns red and you get a notification. Watch warns; it never blocks, except for
-[decoy secrets](#decoy-secrets), which pause what reads them.
+icon turns red and you get a notification. Watch warns; it never blocks or pauses anything.
 
 <p align="center">
   <img src="assets/diagrams/watch-simple.svg" alt="Watch looks at running programs, on-screen windows, autostart entries, dev-tool hooks, Homebrew and the Mac's safety switches. When something acts like an infostealer or a worm, the menu bar icon turns red and a notification says what kind of thing happened. Watch never blocks anything." width="100%">
@@ -15,7 +14,8 @@ icon turns red and you get a notification. Watch warns; it never blocks, except 
 ## What it catches
 
 Fake password prompts, keychain grabs, browser cookie and password theft, new autostart entries,
-hooks and Claude Code skills planted in dev tools (where recent worms hide), suspicious installers and Homebrew
+hooks and Claude Code skills planted in dev tools (where recent worms hide), what npm install
+worms start, new GitHub workflows, changed Claude Code plugins and browser extensions, suspicious installers and Homebrew
 tampering, and safety switches like SIP or Gatekeeper turned off. It also looks for secret
 scanners. All checks are on by default, and each can be switched off. Keys saved in plain text
 are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-in-plain-text)). How each check works:
@@ -26,21 +26,23 @@ are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-i
 Off by default. Turn on **Decoy secrets** under Watch > Checks and Keyling plants fakes where only
 stealers and worms look:
 
-- wallet folders for Exodus, Atomic and Electrum
-- a Vivaldi profile with saved logins, cookies and a MetaMask vault
+- wallet folders for Exodus, Atomic, Electrum and the Solana CLI
+- Vivaldi and Brave profiles with saved logins, cookies and MetaMask or Phantom wallet data
+- a Firefox profile with saved logins; Firefox opens only the profiles it lists, so this one is
+  planted even when Firefox is installed
 - `~/.aws/credentials.old`, `~/.npmrc.bak`, `~/.config/gh/hosts.yml.bak`, `~/.kube/config.old`
 - `~/.ssh/id_ed25519.old` and `~/.passwords.txt`
 
 Each is skipped when the file exists or the app is installed, and the contents are random per Mac.
-When a program reads or copies one, Keyling pauses it within about a second and alerts you. Then:
-
-- **Stop it** ends the program.
-- **Resume** lets it go on, if you know it.
-- **That was me** stops alerting for the same command.
+Worms read `~/.npmrc` and `~/.aws/credentials` by name, but npm and the AWS SDKs read those too,
+so a decoy there would break them; they get a sibling name, which only a sweep of the whole folder
+reads. Repos get no `.env` decoy: bun and dotenv load it, `git status` shows it, and it could be
+committed.
+When a program reads or copies one, Keyling alerts within about a second and names the program
+when it is still running. **Stop it** ends it; **That was me** stops alerting for the same command.
 
 Turning it off deletes the decoys that are still exactly as planted. So does installing the real
-app the decoy pretends to belong to. Keyling never pauses Claude Code, a terminal, or a command you
-typed; it alerts instead.
+app the decoy pretends to belong to.
 
 ## When you get an alert
 

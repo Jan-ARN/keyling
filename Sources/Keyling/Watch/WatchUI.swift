@@ -603,7 +603,7 @@ struct WatchingList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            FormSection("Checks", footer: "Keyling only looks, except that Decoy secrets pauses what reads a decoy. Turning a check off shows in the menu bar.") {
+            FormSection("Checks", footer: "Keyling only looks; it never blocks or pauses anything. Turning a check off shows in the menu bar.") {
                 ForEach(Array(WatchDetector.allCases.enumerated()), id: \.element) { index, d in
                     if index > 0 { RowDivider() }
                     let on = snapshot.settings.isOn(d)

@@ -218,8 +218,6 @@ final class WatchProcessScanner {
         var subject: WatchSubject
         var suggested: WatchRule?
         var critical = false
-        /// Pause this program now (a decoy reader), before anyone looks.
-        var freeze: WatchProcess? = nil
     }
 
     private let source: WatchProcessSource
@@ -382,7 +380,9 @@ final class WatchProcessScanner {
             }
         }
 
-        if enabled(.scanners) {
+        let worms = !firstScan && enabled(.worms) ? wormFindings(k, me: me, byPid: byPid) : []
+        out += worms
+        if enabled(.scanners), !worms.contains(where: { $0.subject.verb == WatchWorms.Marker.scanner.rawValue }) {
             // The daily scan's own trufflehog, and the copy of itself it starts (its updater
             // wrapper runs the real scan as a child, even with --no-update).
             if let scanner = WatchRules.scannerName(me), !WatchRules.asksOnlyForHelp(me),
@@ -440,6 +440,56 @@ final class WatchProcessScanner {
         return out
     }
 
+    // MARK: Install worms
+
+    private func wormFindings(_ k: Known, me: WatchProc, byPid: [Int32: WatchProcEntry]) -> [Finding] {
+        let scanner = WatchRules.scannerName(me).flatMap { WatchRules.asksOnlyForHelp(me) ? nil : $0 }
+        let agentFlag = WatchWorms.uncheckedAgentFlag(me)
+        let runner = WatchWorms.isActionsRunner(me)
+        // Cheap checks first: most processes are none of these, and the chain costs signature checks.
+        guard scanner != nil || agentFlag != nil || runner || WatchWorms.runsBunLoader(me) || WatchWorms.namesBunDownload(me) else { return [] }
+        let chain = self.chain(of: k.entry, byPid: byPid)
+        guard !chain.contains(where: \.isKeyling), !KeyScan.isOwnScan(k.entry.pid), !KeyScan.isOwnScan(k.entry.ppid) else { return [] }
+        let typed = WatchRules.isInteractive(chain, home: home)
+        let install = WatchWorms.isInstallTree(chain)
+        let proc = record(k, chain: chain)
+        let starter = chain.first.map { $0.isClaudeCode ? "Claude Code" : $0.name } ?? "a background program"
+        func finding(_ marker: WatchWorms.Marker, _ severity: WatchSeverity, _ title: String, _ detail: String,
+                     critical: Bool, rule: String?) -> Finding {
+            Finding(detector: .worms, severity: severity, title: title, detail: detail, process: proc,
+                    subject: WatchSubject(detector: .worms, program: k.path, arguments: proc.arguments, verb: marker.rawValue),
+                    suggested: rule.map { WatchRule(detector: .worms, program: WatchRules.versionWildcard(k.path),
+                                                    argumentsContain: [Self.argumentText(proc.arguments)], note: $0) },
+                    critical: critical)
+        }
+        if WatchWorms.fetchesBun(me, chain: chain) {
+            return [finding(.bunDownload, .alert, "An install script is fetching Bun",
+                            "\(starter) started it inside a package install. Shai-Hulud 2.0 does this to run its token stealer outside Node. Stop the install and find the package whose script ran it.",
+                            critical: true, rule: nil)]
+        }
+        if let scanner, !typed {
+            let temporary = WatchRules.isTemporaryPlace(k.path, home: home)
+            return [finding(.scanner, .alert, "\(scanner) is searching for secrets, started by \(starter)",
+                            (temporary ? "It runs from a temporary folder. " : "") + (install ? "A package install started it. " : "")
+                                + "No terminal started it. Worms like Shai-Hulud download TruffleHog and scan your home folder for tokens to steal.",
+                            critical: install || temporary, rule: "scanner I run myself")]
+        }
+        if runner {
+            let worm = me.arguments.contains { $0.uppercased().contains("SHA1HULUD") }
+            return [finding(.actionsRunner, typed && !worm ? .info : .alert, "A GitHub Actions runner is starting on this Mac",
+                            (worm ? "It is named like Shai-Hulud's runner. " : "")
+                                + "Shai-Hulud 2.0 registers infected Macs as self-hosted runners so it can run commands on them later. If you didn't set one up, stop it and delete its actions-runner folder.",
+                            critical: !typed || worm, rule: typed ? nil : "runner I set up")]
+        }
+        if let agentFlag, !typed {
+            return [finding(.uncheckedAgent, .alert, "\(WatchWorms.programName(me)) started with \(agentFlag) by \(starter)",
+                            "An AI coding agent was started with its permission checks off, not from a terminal"
+                                + (install ? ", by a package install. s1ngularity's install script did exactly this to hunt for keys." : ". s1ngularity's install script did this to hunt for keys; if it is your own script, mark it."),
+                            critical: install, rule: "agent run I expected")]
+        }
+        return []
+    }
+
     private func learn(_ e: WatchProcEntry) -> Known {
         Known(entry: e, path: source.path(e.pid) ?? e.comm, arguments: source.arguments(e.pid) ?? [e.comm])
     }
@@ -471,20 +521,16 @@ final class WatchProcessScanner {
         me.isClaudeCode = !me.isKeyling && isClaudeCode(k.entry, path: k.path)
         guard !me.isKeyling, !chain.contains(where: \.isKeyling) else { return nil }
         let typed = WatchRules.isInteractive(chain, home: home)
-        let target = WatchDecoys.freezeTarget(reader: me, readerSigner: source.signer(k.entry.pid),
-                                              chain: chain.map { ($0, source.signer($0.pid)) }, home: home)
-        let freeze = target.flatMap { t in byPid[t.pid].map { record(known[$0.key] ?? learn($0), chain: []) } }
         let proc = record(k, chain: chain)
         let agent = (me.isClaudeCode || chain.contains(where: \.isClaudeCode)) ? " Claude Code started it: check what it was asked to do." : ""
         return Finding(detector: .decoys, severity: typed ? .info : .alert,
                        title: "\(me.name) \(how) a decoy: ~/\(decoy.path)",
-                       detail: "Keyling planted this fake for stealers; nothing normal touches it."
-                           + (freeze.map { " Keyling paused \($0.name) (pid \($0.pid)). Stop it, or resume it if you know it." } ?? "") + agent,
+                       detail: "Keyling planted this fake for stealers; nothing normal touches it. If you don't know the program, stop it and check what else it read." + agent,
                        process: proc,
                        subject: WatchSubject(detector: .decoys, program: k.path, arguments: proc.arguments),
                        suggested: WatchRule(detector: .decoys, program: WatchRules.versionWildcard(k.path),
                                             argumentsContain: [Self.argumentText(proc.arguments)], note: "decoy read I expected"),
-                       critical: !typed, freeze: freeze)
+                       critical: !typed)
     }
 
     /// Ancestors, nearest first, named and checked for Keyling and Claude Code.

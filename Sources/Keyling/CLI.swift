@@ -278,6 +278,7 @@ func runCLI(_ raw: [String]) -> Int32 {
     do {
         let command = raw[0]
         if command == "scan" {
+            if raw.dropFirst().allSatisfy({ !$0.hasPrefix("-") || $0 == "--redact" }), let note = WatchNpmrc.scanNote() { print(note + "\n") }
             try KeyScan.main(Array(raw.dropFirst()))
             return 0
         }

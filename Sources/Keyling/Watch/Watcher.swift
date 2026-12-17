@@ -172,6 +172,7 @@ final class Watcher {
     func start() {
         queue.async { [self] in
             load()
+            plantMissingDecoys()
             checkAutostart(silent: !baseline.recorded)
             checkDevHooks(silent: baseline.devHooksRecorded != true)
             checkSwitches()
@@ -231,6 +232,16 @@ final class Watcher {
         }
     }
 
+    /// Decoys added to the catalog after they were turned on, and ones that went missing.
+    private func plantMissingDecoys() {
+        guard settings.isOn(.decoys) else { return }
+        let added = WatchDecoys.plant(home: home)
+        guard !added.isEmpty else { return }
+        decoys += added
+        decoysPlanted = Date()
+        WatchFiles.save(decoys, to: paths.decoys)
+    }
+
     private func load() {
         log = WatchFiles.load(WatchEventLog.self, from: paths.events) ?? WatchEventLog()
         baseline = WatchFiles.load(WatchBaseline.self, from: paths.baseline) ?? WatchBaseline()
@@ -247,7 +258,7 @@ final class Watcher {
 
     // MARK: Scans
 
-    static let processDetectors: [WatchDetector] = [.keychain, .scanners, .cookies, .installs, .decoys]
+    static let processDetectors: [WatchDetector] = [.keychain, .scanners, .cookies, .installs, .decoys, .worms]
 
     /// Process table and windows, every 2 s (and in short bursts after a watched script forks).
     func scanProcesses() {
@@ -323,9 +334,8 @@ final class Watcher {
                 for name in f.subject.arguments.dropFirst(2) { typedTrust[name.lowercased()] = now }
             }
             guard !WatchAllowlist.allows(rules, f.subject) else { continue }
-            let frozen = f.freeze.flatMap { kill($0.pid, SIGSTOP) == 0 ? $0 : nil }
             record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                              process: f.process, suggestedRule: f.suggested, frozen: frozen, critical: f.critical ? true : nil))
+                              process: f.process, suggestedRule: f.suggested, critical: f.critical ? true : nil))
         }
     }
 
@@ -351,7 +361,7 @@ final class Watcher {
             let names = tripped.map { "~/" + $0.path }
             record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
                               title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
-                              detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could pause it. Check what ran just now.",
+                              detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could name it. Check what ran just now.",
                               file: home + "/" + tripped[0].path, critical: true))
         }
         flushBanners()
@@ -482,7 +492,7 @@ final class Watcher {
             if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
-            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill { continue }
+            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill || kind == .workflow { continue }
             let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
             if WatchAllowlist.allows(rules, subject) { continue }
             if kind == .claudeSkill {
@@ -490,6 +500,7 @@ final class Watcher {
                 skills.append(change)
                 continue
             }
+            if kind == .workflow, skillCameFromRemote(change.path) { continue }
             var d = WatchDevHooks.describe(change)
             let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
             // `brew trust x` typed in a terminal a moment ago: The user knows.
@@ -498,7 +509,7 @@ final class Watcher {
                 d.severity = .info
             }
             record(WatchEvent(date: now, detector: isBrew ? .installs : .autostart, severity: d.severity, title: d.title, detail: d.detail,
-                              file: kind == .brewTaps ? nil : change.path,
+                              file: kind == .brewTaps || kind == .claudePlugin ? nil : change.path,
                               suggestedRule: change.kind == .removed || d.severity == .info ? nil
                                   : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made"),
                               critical: kind == .wormFile ? true : nil))
@@ -510,6 +521,7 @@ final class Watcher {
                               suggestedRule: group.count == 1
                                   ? WatchRule(detector: .autostart, program: group[0].path, fileHash: group[0].hash, note: "change I made") : nil))
         }
+        noteUnpinnedServers(current, now: now)
         for (prefix, change) in binChanges {
             let event = WatchBrew.event(for: change, prefix: prefix, now: now)
             let subject = WatchSubject(detector: .installs, program: prefix + "/bin/" + change.name, arguments: [change.now])
@@ -518,6 +530,24 @@ final class Watcher {
         }
         flushBanners()
         if !result.changes.isEmpty || !binChanges.isEmpty { push() }
+    }
+
+    /// MCP servers `npx` or `uvx` fetch without an exact version run whatever was published last.
+    /// Not an attack, so one info event per newly unpinned server, never a banner.
+    private func noteUnpinnedServers(_ current: [String: Data], now: Date) {
+        let lines = current.filter { WatchDevHooks.kind(of: $0.key) == .mcp }
+            .flatMap { String(decoding: $0.value, as: UTF8.self).split(separator: "\n").map(String.init) }
+        let unpinned = Set(WatchDevHooks.unpinnedServers(lines))
+        let fresh = unpinned.subtracting(baseline.unpinnedMCP ?? []).sorted()
+        if baseline.unpinnedMCP != unpinned.sorted() {
+            baseline.unpinnedMCP = unpinned.sorted()
+            WatchFiles.save(baseline, to: paths.baseline)
+        }
+        guard !fresh.isEmpty else { return }
+        record(WatchEvent(date: now, detector: .autostart, severity: .info,
+                          title: fresh.count == 1 ? "MCP server \(fresh[0]) runs an unpinned package" : "\(fresh.count) MCP servers run unpinned packages",
+                          detail: "\(fresh.prefix(8).joined(separator: ", ")): npx or uvx fetch the newest release on each start, so a hijacked release runs at once. Pin an exact version (name@1.2.3).",
+                          file: nil))
     }
 
     /// /opt/homebrew/bin (and /usr/local/bin under an Intel Homebrew): a link that leaves the
@@ -545,6 +575,7 @@ final class Watcher {
         }
         for (s, state) in now where state != .unknown { baseline.switches[s.rawValue] = state }
         checkBrewHardening()
+        checkNpmToken()
         flushBanners()
         switches = now
         WatchFiles.save(baseline, to: paths.baseline)
@@ -563,6 +594,16 @@ final class Watcher {
         let issues = WatchBrew.hardeningIssues(env, home: home)
         if let event = WatchBrew.hardeningEvent(issues: issues, previous: baseline.brewHardening) { record(event) }
         baseline.brewHardening = issues.map(\.id)
+    }
+
+    func checkNpmToken() {
+        guard settings.isOn(.worms) else { return }
+        let lines = files.read(WatchNpmrc.path(home: home)).map(WatchNpmrc.tokenLines) ?? []
+        if !lines.isEmpty, baseline.npmToken != true {
+            record(WatchEvent(date: Date(), detector: .worms, severity: .info, title: "~/.npmrc holds an npm token",
+                              detail: WatchNpmrc.describe(lines: lines), file: WatchNpmrc.path(home: home)))
+        }
+        baseline.npmToken = !lines.isEmpty
     }
 
     // MARK: Events
@@ -614,6 +655,7 @@ final class Watcher {
         case .installs: return "Something was installed. If it wasn't you, open Keyling."
         case .decoys: return e.frozen == nil ? "A program read one of Keyling's decoy secrets. Open Keyling to see which."
             : "Keyling paused a program that read a decoy secret. Open Keyling to stop or resume it."
+        case .worms: return "A program did what npm worms do. If you didn't start it, open Keyling."
         }
     }
 
