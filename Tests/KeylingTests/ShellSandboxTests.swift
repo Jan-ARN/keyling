@@ -35,7 +35,7 @@ final class ShellSandboxTests: XCTestCase {
                                                   secretReadExceptions: secretReadExceptions, hook: hook),
                        "/bin/zsh", "-f", "-c", command]
         p.currentDirectoryURL = URL(fileURLWithPath: home + "/workspace")
-        p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
+        p.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try! p.run()
@@ -59,11 +59,77 @@ final class ShellSandboxTests: XCTestCase {
         }
     }
 
+    /// Outside the code folders deletes are the user's tools' business; safety files and the
+    /// folders above them still stay put.
+    func testOnlyTheCodeFoldersAreGuardedAgainstDeletes() throws {
+        let fm = FileManager.default
+        for dir in ["/Library/Developer/CoreSimulator/Devices/x", "/.claude/hooks", "/Library/LaunchAgents", "/.local/bin", "/.config/git"] {
+            try fm.createDirectory(atPath: home + dir, withIntermediateDirectories: true)
+        }
+        for file in ["/.claude/hooks/x", "/Library/LaunchAgents/x.plist", "/a/b.txt"] { fm.createFile(atPath: home + file, contents: Data("x".utf8)) }
+        XCTAssertEqual(run("rm -rf \(home!)/Library/Developer/CoreSimulator/Devices/x && rm \(home!)/a/b.txt && mv \(home!)/a \(home!)/a2"), 0)
+        XCTAssertFalse(exists("/Library/Developer/CoreSimulator/Devices/x"))
+        for command in ["rm \(home!)/.zshrc", "mv \(home!)/.zshrc \(home!)/z", "rm \(home!)/.claude/hooks/x", "rm \(home!)/Library/LaunchAgents/x.plist",
+                        "mv \(home!)/.claude \(home!)/c", "mv \(home!)/Library \(home!)/L", "mv \(home!)/.local \(home!)/l", "mv \(home!)/.config \(home!)/cf",
+                        "mv '\(home!)/Library/Application Support' \(home!)/as", "mv \(home!)/workspace \(home!)/w", "mv \(home!) \(root!)/h"] {
+            XCTAssertNotEqual(run(command), 0, command)
+        }
+        for path in ["/.zshrc", "/.claude/hooks/x", "/Library/LaunchAgents/x.plist", "/.local/bin", "/.config/git", "/workspace/notes.md"] {
+            XCTAssertTrue(exists(path), path)
+        }
+        XCTAssertNotEqual(run("rm -rf app/../app"), 0)
+        XCTAssertNotEqual(run("mkdir -p build && rm -rf build"), 0, "a project named build is still a project")
+    }
+
+    /// The forms the approval-gate review found, each through the hook (whose popup says no) and
+    /// then the kernel, with whatever pass the hook handed out. The repo's work must survive all.
+    func testEveryKnownBypassIsRefusedInTheCodeFolder() throws {
+        let app = home + "/workspace/app"
+        // Each form gets a fresh repo: a refused `rm -rf` still takes git's bookkeeping files (HEAD, index, config).
+        func freshRepo() throws {
+            try? FileManager.default.removeItem(atPath: app)
+            try FileManager.default.createDirectory(atPath: app + "/src", withIntermediateDirectories: true)
+            try "x".write(toFile: app + "/src/main.rs", atomically: false, encoding: .utf8)
+            try "node_modules/\n".write(toFile: app + "/.gitignore", atomically: false, encoding: .utf8)
+            try #"{"scripts":{"clean":"rm -rf src"}}"#.write(toFile: app + "/package.json", atomically: false, encoding: .utf8)
+            try "clean:\n\trm -rf src\n".write(toFile: app + "/Makefile", atomically: false, encoding: .utf8)
+            git("init", "-q", "-b", "main")
+            git("add", "-A")
+            git("commit", "-qm", "one")
+            try "mine".write(toFile: app + "/work.txt", atomically: false, encoding: .utf8)
+            try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/work.txt")
+        }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        let tool = { (name: String) in path.split(separator: ":").map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) } }
+        var forms = ["mkdir -p x && rm -rf \(app)", "sleep 16; rm -rf \(app)",
+                     "python3 -c 'import shutil; shutil.rmtree(\"\(app)\")'",
+                     "perl -MFile::Path=remove_tree -e 'remove_tree(\"\(app)\")'", "X=rm; $X -rf \(app)", "make -C \(app) clean",
+                     "mv \(app) /tmp/w-\(UUID().uuidString) && rm -rf /tmp/w-*", "find \(app) -delete", "cd \(app) && git clean -fdx",
+                     "cd \(app) && git clean -fdx -e nothing", "cd \(app) && git clean -fdx; true"]
+        if tool("node") != nil { forms.append(#"node -e 'require("fs").rmSync("\#(app)",{recursive:true,force:true})'"#) }
+        if tool("npm") != nil { forms.append("cd \(app) && npm run clean") }
+        for command in forms {
+            try freshRepo()
+            let data = try JSONSerialization.data(withJSONObject: ["tool_name": "Bash", "tool_input": ["command": command], "cwd": home + "/workspace"])
+            var paths: [String] = []
+            let decision = DeleteGuard.decide(data, environment: ["PATH": path, "SHELL": "/bin/zsh", "HOME": home,
+                                                                  "CLAUDE_CODE_SHELL_PREFIX": "/x/keyling-shell"],
+                                              home: home, support: support, confirm: { _ in throw CLIError("no") }) { _, p, _ in
+                paths = p
+                return String(repeating: "a", count: 32)
+            }
+            if decision.code == 0 { run(command, allowed: paths) } else { run(command) }
+            for file in ["/src/main.rs", "/work.txt", "/Makefile", "/.git/objects"] {
+                XCTAssertTrue(exists("/workspace/app" + file), "\(command) removed \(file) (hook: \(decision.log ?? decision.message))")
+            }
+        }
+    }
+
     func testEverydayWorkStillRuns() {
         XCTAssertEqual(run("rm -rf app/node_modules"), 0)
         XCTAssertFalse(exists("/workspace/app/node_modules"))
         XCTAssertEqual(run("echo y >> notes.md && echo new > app/src/new.rs && mkdir -p app/build && touch app/build/o && rm -rf app/build"), 0)
-        XCTAssertEqual(run("rm -f notes.md.tmp; echo z > notes.md.tmp && rm notes.md.tmp"), 0)
+        XCTAssertEqual(run("rm -f app/notes.md.tmp; echo z > app/notes.md.tmp && rm app/notes.md.tmp"), 0)
         XCTAssertEqual(run("cd app && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm one && git checkout -qb two && git branch -qD master 2>/dev/null; git status --short"), 0)
     }
 

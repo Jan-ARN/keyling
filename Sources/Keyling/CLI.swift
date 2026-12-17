@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall"]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -53,12 +53,12 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 """
 
 /// Every command's usage, for `keyling help` and `--help`.
-var fullUsage: String { usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage }
+var fullUsage: String { usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
 
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
     /// Commands whose second word picks a subcommand.
-    static let groups: Set = ["secret", "config", "policy"]
+    static let groups: Set = ["secret", "config", "policy", "sandbox"]
 
     /// The words to look up, or nil when `args` doesn't ask for help.
     static func request(_ args: [String]) -> [String]? {
@@ -300,7 +300,8 @@ func runCLI(_ raw: [String]) -> Int32 {
         case AgentRules.command: print(args.flags.contains("json") ? try AgentRules.json() : AgentRules.text(), terminator: "")
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         case "uninstall": try Uninstall.main(args)
-        default: print(usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage)
+        case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")
+        default: print(fullUsage)
         }
         return 0
     } catch {

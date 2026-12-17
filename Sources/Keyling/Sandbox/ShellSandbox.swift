@@ -164,7 +164,7 @@ enum ShellSandbox {
     static let protectedPatternFolders = [#"/\.git/hooks$"#, #"/\.git/modules/.*/hooks$"#, #"/\.(claude|husky|cursor|gemini)$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
     static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
-                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName,
+                                        SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName, SandboxCLI.allowedFileName,
                                         WatchDecoys.fileName]
 
     /// Regexes, not `literal` and `subpath`, so they can ignore case like APFS does: `.MCP.json` is
@@ -195,15 +195,50 @@ enum ShellSandbox {
         return protectedPatterns.contains { path.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
-    /// Deletes here go without asking: outside home, or in a folder tools rebuild.
-    static func isFreeToDelete(_ path: String, home: String) -> Bool {
-        let roots = [home, "/Applications", "/Volumes"]
-        if path == "/" || roots.contains(where: { $0.hasPrefix(path + "/") }) { return false }
-        guard roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { return true }
-        guard path.hasPrefix(home + "/") else { return false }
-        let relative = String(path.dropFirst(home.count + 1))
-        if rebuildableHomePaths.contains(where: { relative == $0 || relative.hasPrefix($0 + "/") }) { return true }
-        return relative.split(separator: "/").dropFirst().contains { rebuildableNames.contains(String($0)) }
+    /// Where the kernel refuses deletes and renames: the code folders (nil: all of home, for the
+    /// popup-only hook), `/Applications` and `/Volumes`.
+    static func guardedRoots(home: String, codeFolders: [String]?) -> [String] {
+        (codeFolders?.map { DeleteGuard.canonical(home + "/" + $0) } ?? [home]) + ["/Applications", "/Volumes"]
+    }
+
+    /// Build output inside a root: a rebuildable or allowed folder name below the root's direct
+    /// children, which are whole projects whatever their name (a repo called `build`).
+    static func rebuildableRegex(roots: [String], names: [String]) -> String {
+        "^(" + roots.map(escapeRegex).joined(separator: "|") + ")/[^/]+/(.*/)?("
+            + (rebuildableNames + names).map(escapeRegex).joined(separator: "|") + ")(/|$)"
+    }
+
+    /// Deletes here go without asking: outside the guarded roots, or in a folder tools rebuild.
+    /// With code folders, the home folder itself and its top-level folders still ask: the kernel
+    /// doesn't guard them, so the popup is all there is.
+    static func isFreeToDelete(_ path: String, home: String, codeFolders: [String]? = nil, allowedNames: [String] = []) -> Bool {
+        let roots = guardedRoots(home: home, codeFolders: codeFolders)
+        if path == "/" || path == home || (roots + [home]).contains(where: { $0.hasPrefix(path + "/") }) { return false }
+        if path.hasPrefix(home + "/") {
+            let relative = String(path.dropFirst(home.count + 1))
+            if rebuildableHomePaths.contains(where: { relative == $0 || relative.hasPrefix($0 + "/") }) { return true }
+        }
+        guard roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else {
+            return !(path.hasPrefix(home + "/") && !path.dropFirst(home.count + 1).contains("/"))
+        }
+        return path.range(of: rebuildableRegex(roots: roots, names: allowedNames), options: .regularExpression) != nil
+    }
+
+    /// Renaming a folder above a protected one or a code folder moves it without touching its path.
+    static func protectedAncestors(home: String, support: String, codeFolders: [String]) -> [String] {
+        let below = protectedFiles + protectedFolders + codeFolders
+            + [support, Support.otherName(of: support)].compactMap { path in
+                path.flatMap { $0.hasPrefix(home + "/") ? String($0.dropFirst(home.count + 1)) : nil }
+            }
+        var folders: Set = [home]
+        for path in below {
+            var parts = path.split(separator: "/").dropLast()
+            while !parts.isEmpty {
+                folders.insert(home + "/" + parts.joined(separator: "/"))
+                parts = parts.dropLast()
+            }
+        }
+        return folders.sorted()
     }
 
     static let refusedPrograms = ["/usr/bin/osascript", "/usr/bin/open", "/bin/launchctl", "/usr/bin/crontab", "/usr/bin/at",
@@ -214,18 +249,17 @@ enum ShellSandbox {
     /// `secretReadExceptions` nil: no secret-file rules. `hook`: a hook, not a Bash call.
     static func profile(home: String, support: String, allowed: [String] = [], writes: [String] = [], git: GitAllowance? = nil,
                         secretReadExceptions: [String]? = nil, codeFolders: [String] = CodeFolders.defaultFolders,
-                        hook: Bool = false) -> String {
+                        allowedNames: [String] = [], hook: Bool = false) -> String {
         let h = home
+        let roots = guardedRoots(home: h, codeFolders: codeFolders)
         var lines = [
             "(version 1)",
             "(allow default)",
-            "(deny file-write-unlink (subpath \(q(h))) (subpath \"/Applications\") (subpath \"/Volumes\"))",
+            "(deny file-write-unlink " + roots.map { "(subpath \(q($0)))" }.joined(separator: " ") + ")",
         ]
         var allow: [String] = []
-        let names = rebuildableNames.map(escapeRegex).joined(separator: "|")
-        let rebuildable = "(regex \(re("^" + escapeRegex(h) + "/.*/(" + names + ")(/|$)")))"
+        let rebuildable = "(regex \(re(rebuildableRegex(roots: roots, names: allowedNames))))"
         allow.append(rebuildable)
-        allow += rebuildableHomePaths.map { "(subpath \(q(h + "/" + $0)))" }
         allow.append("(regex \(re(#"/[^/]*(\.tmp|\.temp|\.swp|\.swx|\.orig|\.rej|~|~[0-9]+)$"#)))")
         allow.append("(regex \(re(#"/\.[^/]*\.sw[a-p]$|/\.#[^/]*$|/sed[A-Za-z0-9]+$|/\.![0-9]+![^/]*$|/\.tmp[^/]*$|/tmp$|/tmp[-_.][^/]*$"#)))")
         allow += regeneratedPatterns.map { "(regex \(re($0)))" }
@@ -234,6 +268,9 @@ enum ShellSandbox {
         allow.append("(subpath \(q(support)))")
         if let git { allow.append("(subpath \(q(git.repo)))") }
         lines.append("(allow file-write-unlink " + allow.joined(separator: " ") + ")")
+        // A code folder's direct children are projects, whatever the temp-file rules above say of their names.
+        let projects = codeFolders.map { "(regex \(re("^" + escapeRegex(DeleteGuard.canonical(h + "/" + $0)) + "/[^/]+$")))" }
+        lines.append("(deny file-write-unlink " + projects.joined(separator: " ") + ")")
         // git history and hooks stay put even inside the exceptions above.
         lines.append("(deny file-write-unlink " + gitHistory.map(caselessRegex).joined(separator: " ") + ")")
         if let git {
@@ -243,7 +280,8 @@ enum ShellSandbox {
         // Without this the unlink allows above would let safety files be deleted, though not written.
         let folders = protectedPatternFolders.map(caselessRegex)
         let patterns = (protectedPatterns.map(caselessRegex) + folders).joined(separator: " ")
-        lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders).joined(separator: " ") + ")")
+        let ancestors = protectedAncestors(home: h, support: support, codeFolders: codeFolders).map { "(literal \(q($0)))" }
+        lines.append("(deny file-write-unlink " + (protectedWrites(home: h, support: support) + folders + ancestors).joined(separator: " ") + ")")
         // Repo config only counts at a project root; packages in node_modules ship `.husky/` and `.mcp.json`.
         lines.append("(allow file-write-unlink (require-all \(rebuildable) (require-any \(patterns))))")
         if !allowed.isEmpty {
@@ -680,6 +718,7 @@ enum ShellSandbox {
                                home: DeleteGuard.canonical(home))
         let profile = profile(home: home, support: support, allowed: allowed, writes: redeemed.pass?.writes ?? [], git: git,
                               secretReadExceptions: SecretReads.load().map(\.path), codeFolders: CodeFolders.load(),
+                              allowedNames: SandboxCLI.loadAllowed(),
                               hook: payload == nil)
         // Build tools that would start their own sandbox check this (it would fail nested).
         setenv("KEYLING_SANDBOX", "1", 1)
