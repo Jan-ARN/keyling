@@ -15,6 +15,10 @@ Mac notification, and for 30 minutes agents asking for gh are refused at once (t
 away, not to retry) instead of raising another prompt. Your own terminal still gets Touch ID. It
 ends when you unlock gh or use the Mac again.
 
+GitHub actions that can wait go into a queue instead ([Secrets and gh](secrets-and-gh.md#while-you-are-away)).
+The first one of an absence shows a Mac notification at once, and Discord gets one message for the
+whole absence, however many are queued.
+
 ## keyling notify
 
 ```sh
