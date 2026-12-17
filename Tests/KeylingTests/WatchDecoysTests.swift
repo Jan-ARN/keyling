@@ -21,6 +21,35 @@ final class WatchDecoysTests: XCTestCase {
         ])
     }
 
+    /// A decoy at a path a real tool reads would hand npm, an AWS SDK, git or bun a fake secret
+    /// and trip on every normal run.
+    func testNoDecoySitsWhereARealToolReads() {
+        let read: Set = [".npmrc", ".aws/credentials", ".aws/config", ".git-credentials", ".netrc", ".env", ".docker/config.json",
+                         ".kube/config", ".ssh/id_ed25519", ".ssh/id_rsa", ".config/gh/hosts.yml", ".pypirc"]
+        for d in WatchDecoys.catalog {
+            XCTAssertFalse(read.contains(d.path), d.path)
+            XCTAssertFalse((d.path as NSString).lastPathComponent.hasPrefix(".env"), d.path)
+        }
+        let firefox = WatchDecoys.catalog.filter { $0.path.contains("/Firefox/Profiles/") }
+        XCTAssertFalse(firefox.isEmpty)
+        let installed: Set = ["Library/Application Support/Firefox", "Library/Application Support/Firefox/Profiles"]
+        XCTAssertEqual(WatchDecoys.plan(firefox, exists: installed.contains).count, firefox.count,
+                       "an unlisted profile is planted beside a real Firefox, which never opens it")
+    }
+
+    /// Each decoy's own folders must not read as "the real app arrived", or it removes itself.
+    func testTheWholeCatalogPlantsAndStays() throws {
+        let home = NSTemporaryDirectory() + "decoys-all-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let planted = WatchDecoys.plant(home: home)
+        XCTAssertEqual(planted.count, WatchDecoys.catalog.count)
+        XCTAssertEqual(WatchDecoys.takenOver(planted, home: home), [])
+        for d in WatchDecoys.catalog { XCTAssertFalse(d.app?.hasSuffix("/") ?? false, d.path) }
+        WatchDecoys.remove(planted, home: home)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home), [])
+    }
+
     func testATripNeedsARecentReadOfTheSameFile() {
         let p = planted(".npmrc.bak")
         XCTAssertFalse(WatchDecoys.isTripped(p, inode: 7, accessTime: WatchDecoys.armedAccessTime))
@@ -43,36 +72,6 @@ final class WatchDecoysTests: XCTestCase {
         p.isClaudeCode = claude
         p.isKeyling = keyling
         return p
-    }
-
-    func testFreezesTheProgramBehindAppleTools() {
-        let cp = proc("cp", "/bin/cp"), osa = proc("osascript", "/usr/bin/osascript"), stealer = proc("update", "/tmp/.x/update")
-        let target = WatchDecoys.freezeTarget(reader: cp, readerSigner: .apple,
-                                              chain: [(osa, .apple), (stealer, .adhoc), (proc("launchd", "/sbin/launchd"), .apple)])
-        XCTAssertEqual(target?.name, "update")
-    }
-
-    func testFreezesAnAppleReaderWhenNothingElseIsThere() {
-        let python = proc("python3", "/usr/bin/python3")
-        XCTAssertEqual(WatchDecoys.freezeTarget(reader: python, readerSigner: .apple, chain: [])?.name, "python3")
-    }
-
-    func testNeverFreezesWhatAPersonTypedKeylingOrClaudeCode() {
-        let cat = proc("cat", "/bin/cat")
-        let typed: [(proc: WatchProc, signer: WatchSigner)] = [(proc("zsh", "/bin/zsh"), .apple), (proc("ghostty", "/Applications/Ghostty.app/Contents/MacOS/ghostty"), .developerID)]
-        XCTAssertNil(WatchDecoys.freezeTarget(reader: cat, readerSigner: .apple, chain: typed))
-        XCTAssertNil(WatchDecoys.freezeTarget(reader: cat, readerSigner: .apple,
-                                              chain: [(proc("keyling", "/x/Keyling.app/Contents/MacOS/keyling", keyling: true), .development)]))
-        var zsh = proc("zsh", "/bin/zsh")
-        zsh.arguments = ["zsh", "-c", "cat ~/.npmrc.bak"]
-        let agent = [(proc: zsh, signer: WatchSigner.apple), (proc("claude", "/Users/me/.local/share/claude/versions/2.1", claude: true), .developerID)]
-        XCTAssertEqual(WatchDecoys.freezeTarget(reader: cat, readerSigner: .apple, chain: agent)?.name, "cat", "only the command, never Claude Code")
-        XCTAssertNil(WatchDecoys.freezeTarget(reader: proc("claude", "/x/claude", claude: true), readerSigner: .developerID, chain: []))
-    }
-
-    func testAnAppIsNotFrozenForItsOwnHelper() {
-        let helper = proc("Helper", "/Applications/Backup.app/Contents/MacOS/Helper")
-        XCTAssertEqual(WatchDecoys.freezeTarget(reader: proc("cat", "/bin/cat"), readerSigner: .apple, chain: [(helper, .developerID)])?.name, "cat")
     }
 
     func testPlantTripArmAndRemoveOnDisk() throws {
@@ -104,7 +103,8 @@ final class WatchDecoysTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: home + "/Library"), "created folders go once empty")
     }
 
-    func testTheScannerFindsAndPausesTheReaderThatHasADecoyOpen() {
+    /// Watch only alerts: a paused Apple tool or a wrong guess at the stealer did more harm than good.
+    func testTheScannerNamesTheReaderThatHasADecoyOpenAndPausesNothing() {
         let f = FakeProcesses()
         f.add(200, parent: 1, "/private/tmp/.hidden/update", ["update"])
         f.add(201, parent: 200, "/usr/bin/osascript", ["osascript", "-e", "do shell script \"cat x\""])
@@ -114,7 +114,8 @@ final class WatchDecoysTests: XCTestCase {
         let scanner = WatchProcessScanner(source: f, home: home)
         let hit = scanner.decoyReader([planted(".npmrc.bak")])
         XCTAssertEqual(hit?.process.name, "cat")
-        XCTAssertEqual(hit?.freeze?.pid, 200)
+        XCTAssertEqual(hit?.process.chain.first, "osascript")
+        XCTAssertFalse(hit?.detail.contains("paused") ?? true)
         XCTAssertEqual(hit?.severity, .alert)
         XCTAssertTrue(hit?.critical == true)
     }
@@ -129,13 +130,13 @@ final class WatchDecoysTests: XCTestCase {
         f.add(301, parent: 300, "/usr/bin/ditto", ["ditto", "/Users/me/Library/Application Support/Exodus", "/tmp/w"])
         let findings = scanner.scan { $0 == .decoys }
         XCTAssertEqual(findings.map(\.detector), [.decoys])
-        XCTAssertEqual(findings.first?.freeze?.pid, 300)
+        XCTAssertFalse(findings.first?.detail.contains("paused") ?? true)
     }
 }
 
-/// The real kernel: a process that reads a decoy and keeps it open is found, paused and resumed.
+/// The real kernel: a process that reads a decoy and keeps it open is found.
 final class WatchDecoysLiveTests: XCTestCase {
-    func testARealReaderIsFoundPausedAndResumed() throws {
+    func testARealReaderIsFound() throws {
         let home = NSTemporaryDirectory() + "decoys-live-" + UUID().uuidString
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: home) }
@@ -150,7 +151,7 @@ final class WatchDecoysLiveTests: XCTestCase {
         shell.waitUntilExit()
         let pid = try XCTUnwrap(Int32(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
-        defer { kill(pid, SIGCONT); kill(pid, SIGKILL) }
+        defer { kill(pid, SIGKILL) }
 
         let deadline = Date().addingTimeInterval(5)
         var tripped: [WatchDecoys.Planted] = []
@@ -164,22 +165,5 @@ final class WatchDecoysLiveTests: XCTestCase {
         let hit = WatchProcessScanner(source: SystemProcessSource(), home: canonicalHome).decoyReader(
             tripped)
         XCTAssertEqual(hit?.process.pid, pid)
-
-        XCTAssertEqual(kill(pid, SIGSTOP), 0)
-        XCTAssertEqual(Self.state(pid), "T")
-        XCTAssertEqual(kill(pid, SIGCONT), 0)
-        XCTAssertNotEqual(Self.state(pid), "T")
-    }
-
-    private static func state(_ pid: Int32) -> String {
-        usleep(100_000)
-        let ps = Process()
-        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-o", "state=", "-p", "\(pid)"]
-        let out = Pipe()
-        ps.standardOutput = out
-        try? ps.run()
-        ps.waitUntilExit()
-        return String(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
     }
 }

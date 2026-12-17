@@ -7,6 +7,8 @@ import Foundation
 /// `.git`, changed or ignored files, a missing path, a folder over `maxEntries`, or a git that is slow.
 enum RestorableDeletes {
     static let maxEntries = 5000
+    /// Sandboxed, a bigger delete asks even when git could restore it.
+    static let maxSilentEntries = 500
     static let maxTargets = 200
     static let recentWindow: TimeInterval = 24 * 3600
 
@@ -16,7 +18,7 @@ enum RestorableDeletes {
         max(claudeStart() ?? .distantPast, now.addingTimeInterval(-recentWindow))
     }
 
-    static func find(_ paths: [String], since: Date, deadline: Date) -> Set<String> {
+    static func find(_ paths: [String], since: Date, deadline: Date, maxEntries: Int = maxEntries) -> Set<String> {
         guard paths.count <= maxTargets else { return [] }
         var found = Set<String>()
         var byRepo: [String: [(path: String, files: [String])]] = [:]
@@ -28,7 +30,7 @@ enum RestorableDeletes {
             if tops[dir] == nil { tops[dir] = git(dir, ["rev-parse", "--show-toplevel"], deadline: deadline)
                 .map { DeleteGuard.canonical($0.trimmingCharacters(in: .newlines)) } }
             guard let top = tops[dir] ?? nil, path.hasPrefix(top + "/") else { continue }
-            guard let files = kind == S_IFDIR ? walk(path, deadline: deadline) : [path] else { continue }
+            guard let files = kind == S_IFDIR ? walk(path, deadline: deadline, maxEntries: maxEntries) : [path] else { continue }
             byRepo[top, default: []].append((path, files))
         }
         for (top, targets) in byRepo {
@@ -61,7 +63,7 @@ enum RestorableDeletes {
     }
 
     /// Every non-folder entry, or nil when it holds a `.git`, is too big, or the walk runs out of time.
-    private static func walk(_ dir: String, deadline: Date) -> [String]? {
+    private static func walk(_ dir: String, deadline: Date, maxEntries: Int) -> [String]? {
         guard let walker = FileManager.default.enumerator(atPath: dir) else { return nil }
         var files: [String] = []
         var entries = 0

@@ -19,48 +19,6 @@ private func proc(_ name: String, _ args: [String] = [], claude: Bool = false, p
 
 private let terminal = [proc("zsh", ["-zsh"]), proc("login"), proc("ghostty")]
 
-/// A.1: who may use an open unlock without a banner.
-final class WatchUnlockNoiseTests: XCTestCase {
-    private func link(_ name: String, _ verified: Bool = true) -> Callers.Link { Callers.Link(name: name, verified: verified) }
-
-    func testClaudeCodeAndTerminalsThroughShellsAreRoutine() {
-        XCTAssertTrue(Callers.isRoutine([link("zsh"), .claudeCode, link("zsh"), link("login"), link("ghostty")]))
-        XCTAssertTrue(Callers.isRoutine([.claudeCode, link("bun")]), "Claude Code itself; who started it doesn't matter")
-        XCTAssertTrue(Callers.isRoutine([link("zsh"), link("login"), link("ghostty")]), "typed in a terminal")
-        XCTAssertTrue(Callers.isRoutine([link("zsh"), link("Code Helper")]), "an editor's terminal")
-    }
-
-    func testScriptsUnverifiedProgramsAndUnknownAreNot() {
-        // The npm worm: gh ← sh ← node (npm) ← zsh ← Claude Code.
-        XCTAssertFalse(Callers.isRoutine([link("sh"), link("node"), link("zsh"), .claudeCode]))
-        XCTAssertTrue(Callers.isRoutine([link("timeout"), link("zsh"), .claudeCode]), "an exec wrapper runs no code")
-        XCTAssertFalse(Callers.isRoutine([link("timeout"), link("node"), .claudeCode]))
-        XCTAssertFalse(Callers.isRoutine([link("timeout", false), link("zsh"), .claudeCode]), "Homebrew's gtimeout renamed")
-        XCTAssertFalse(Callers.isRoutine([link("zsh", false), .claudeCode]), "an unverified shell")
-        XCTAssertFalse(Callers.isRoutine([link("ghostty", false)]), "a binary merely named like a terminal")
-        XCTAssertFalse(Callers.isRoutine([link("zsh"), link("Code Helper (Plugin)")]), "an extension host")
-        XCTAssertFalse(Callers.isRoutine([]))
-    }
-
-    func testTheGroupCarriesTheMarkAndTheProgramMustBeAClient() {
-        let routine = Callers.group(chain: [link("zsh"), .claudeCode], claudePid: 42, outermost: nil)
-        XCTAssertTrue(routine.hasSuffix(Callers.routineMark))
-        XCTAssertFalse(Callers.group(chain: [link("node"), .claudeCode], claudePid: 42, outermost: nil).hasSuffix(Callers.routineMark))
-        // A program named to end in the mark is shown quoted and followed by its verified flag.
-        XCTAssertFalse(Callers.group(chain: [link("x|routine", false)], claudePid: nil, outermost: (7, "x")).hasSuffix(Callers.routineMark))
-        XCTAssertTrue(UnlockNotice.isRoutine(group: routine, program: "gh"))
-        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: "node"), "keyling exec node x.js")
-        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: "python3.12"))
-        XCTAssertFalse(UnlockNotice.isRoutine(group: routine, program: nil))
-        XCTAssertFalse(UnlockNotice.isRoutine(group: "claude-code:42|zsh/true", program: "gh"))
-    }
-
-    func testOldInboxLinesStillParse() {
-        let line = #"{"date":"2026-11-13T10:00:00Z","id":"gh","usedBy":"zsh"}"#
-        XCTAssertNil(UnlockNotice.parse(Data(line.utf8)).first?.routine)
-    }
-}
-
 /// A.2: worktrees and editor extensions.
 final class WatchDevHookNoiseTests: XCTestCase {
     private let home = "/Users/me"

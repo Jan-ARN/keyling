@@ -4,7 +4,17 @@ import Foundation
 
 /// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys
+    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys, worms
+
+    /// Checks that no longer run. Their cases stay so saved settings and old events still decode:
+    /// unlock notices were all noise, and the plain-text key scan is `keyling scan` on demand.
+    static let retired: Set<WatchDetector> = [.unlockUse, .plaintextKeys]
+
+    /// The checks that run, for every list of switches.
+    static var allCases: [WatchDetector] {
+        [.passwordPrompts, .keychain, .autostart, .worms, .switches, .scanners, .cookies, .unlockUse, .plaintextKeys, .installs, .decoys]
+            .filter { !retired.contains($0) }
+    }
 
     var id: String { rawValue }
 
@@ -20,6 +30,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .plaintextKeys: "Keys saved in plain text"
         case .installs: "Installers and Homebrew"
         case .decoys: "Decoy secrets"
+        case .worms: "npm and AI-agent worms"
         }
     }
 
@@ -44,7 +55,9 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .installs:
             "Installer commands piped from the internet into a shell, new Homebrew taps and trusted entries, tools in Homebrew's bin folder replaced by something outside Homebrew, and Homebrew's safety settings."
         case .decoys:
-            "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one is paused until you resume or stop it. Off until you turn it on: it adds files to your home folder."
+            "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one makes an alert. Off until you turn it on: it adds files to your home folder."
+        case .worms:
+            "What npm install worms start: a Bun download from an install script, a secret scanner no terminal started, a GitHub Actions runner being registered, an AI coding agent started with its permission checks off. Also a one-time note when ~/.npmrc holds a token."
         }
     }
 }
@@ -81,7 +94,7 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     var seen: Bool = false
     /// What "That was me" would allow. Nil when there is nothing precise to allow.
     var suggestedRule: WatchRule? = nil
-    /// The program Keyling paused (SIGSTOP) for this event, until the user resumes or stops it.
+    /// The program an older Keyling paused (SIGSTOP) for this event, so it can still be resumed.
     var frozen: WatchProcess? = nil
     /// Set by checks whose finding is a stealer's or worm's own move (a loader file, a dead-man
     /// switch, a Homebrew tool swapped for something else, a lookalike brew site). See `rank`.
@@ -308,7 +321,10 @@ struct WatchSettings: Codable, Equatable {
     /// Decoys add files to the home folder, so they are off until the user turns them on.
     var decoysOn: Bool? = nil
 
-    func isOn(_ d: WatchDetector) -> Bool { d == .decoys ? decoysOn == true : !off.contains(d) }
+    func isOn(_ d: WatchDetector) -> Bool {
+        if WatchDetector.retired.contains(d) { return false }
+        return d == .decoys ? decoysOn == true : !off.contains(d)
+    }
 
     func isSnoozed(at now: Date = Date()) -> Bool { snoozedUntil.map { $0 > now } ?? false }
 

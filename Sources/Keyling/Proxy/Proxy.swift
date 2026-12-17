@@ -170,10 +170,7 @@ enum Proxy {
     private static func unlockedSecret(_ key: GrantStore.Key, session: SessionTable.Session, head: HTTPRequestHead,
                                        repos: Set<String>?) throws -> String {
         let caller = session.caller
-        if let value = AgentServer.grants.use(key) {
-            DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
-            return value
-        }
+        if let value = AgentServer.grants.use(key) { return value }
         if session.policy.tierValue == .c {
             // No prompt by design: the Secure Enclave key of a tier C record has no fingerprint rule.
             let value = try Secrets.open(session.record, reason: "use \(session.id)")
@@ -202,9 +199,8 @@ enum Proxy {
             if ExitKind.of(error) == .needsUser { AgentServer.alerts.unlockPromptFailed(session.id, asked: asked) }
             throw userAway() ?? ProxyRefusal(403, "locked", "blocked by Keyling: \(session.id) is locked (\(error))", cause: error)
         }
-        guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
         // Another request of the same grantee may have opened it while this one waited.
-        DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: session.pid) }
+        guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
         return value
     }
 

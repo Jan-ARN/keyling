@@ -124,9 +124,6 @@ enum AgentServer {
                 guard let grantee = Grantee.of(caller, pid: peer.pid) else { break }
                 let key = GrantStore.Key(id: id, digest: record.digest, grantee: grantee)
                 response.value = grants.use(key)
-                if response.value != nil {
-                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: peer.pid) }
-                }
             }
         case "put":
             let (id, record, policy) = try record(request)
@@ -235,7 +232,7 @@ enum AgentServer {
     /// any absence noted for the secret (someone answered).
     static func openGrant(_ key: GrantStore.Key, value: String, caller: CallerInfo, policy: SecretPolicy, repos: Set<String> = []) {
         grants.open(key, value: value, label: key.grantee.label(caller), presenceIdle: key.grantee.presenceIdle(policy),
-                    opener: caller.group, repos: repos)
+                    repos: repos)
         alerts.granted(key.id, stuckKey: lockedKey(key))
     }
 

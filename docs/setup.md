@@ -16,6 +16,17 @@ so keychain grants survive updates.
    `~/Applications` and links `keyling` into `~/.local/bin`, which must be on your `PATH`. When
    macOS asks to use the key, choose **Always Allow**.
 
+### Changing the signing identity
+
+Keychain items Keyling saved, the Accessibility permission and the login item are bound to the
+signature. After a build with another certificate (for example a Developer ID instead of Apple
+Development), and more so with another team: reading a stored login or secret asks for the keychain
+password, Keyling can't change or remove secrets the old build saved, Accessibility must be removed
+and added again, and the login item turned off and on. Notifications carry over. So, before you
+switch: check every login and secret value is in your password manager, and turn off Launch at
+Login. After: re-add the secrets (delete the old `dev-login-secret` items in Keychain Access),
+open each login once, allow Keyling in Accessibility again and turn Launch at Login back on.
+
 ## Claude Code
 
 Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `PATH`):
@@ -29,6 +40,10 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
         "hooks": [{ "type": "command", "command": "~/.local/bin/keyling delete-guard" }] }
     ],
     "PostToolUse": [
+      { "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
+    ],
+    "PostToolUseFailure": [
       { "matcher": "Bash",
         "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
     ],
@@ -46,7 +61,7 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
 
 Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
 
-**Popup only.** Leave out the `env` line and `keyling-shell` is off: no sandbox, git works as
+**Popup only.** Run `keyling sandbox off` (or leave out the `env` line) and `keyling-shell` is off: no sandbox, git works as
 usual, and `delete-guard` still asks before a delete whose files its preview can list (`rm`,
 `find -delete`, `git clean`, `reset --hard`). It doesn't ask when git can restore every file
 (tracked and unchanged), when the files are new and untracked (made in the last 24 hours, while

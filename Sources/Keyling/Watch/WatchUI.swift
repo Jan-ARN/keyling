@@ -515,11 +515,11 @@ extension WatchEvent {
     }
 
     /// What Keyling does with an event like this. Not recorded per event: it follows from the rank
-    /// and the check, as `Watcher.record`, `banner(for:snoozed:)` and `readUnlockNotices` do.
+    /// and the check, as `Watcher.record` and `banner(for:snoozed:)` do.
     var response: String {
         let repeats = count > 1 ? " Repeats only add to the count." : ""
         if detector == .unlockUse {
-            return "Logged it. A fresh one makes a banner with Lock and Lock & Stop App, unless banners are paused or it came from your terminal or Claude Code." + repeats
+            return "Logged it. Keyling no longer records these." + repeats
         }
         if let frozen {
             return "Paused \(frozen.name) and made a banner, even while banners are paused. It stays paused until you resume or stop it." + repeats
@@ -603,7 +603,7 @@ struct WatchingList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            FormSection("Checks", footer: "Keyling only looks, except that Decoy secrets pauses what reads a decoy. Turning a check off shows in the menu bar.") {
+            FormSection("Checks", footer: "Keyling only looks; it never blocks or pauses anything. Turning a check off shows in the menu bar.") {
                 ForEach(Array(WatchDetector.allCases.enumerated()), id: \.element) { index, d in
                     if index > 0 { RowDivider() }
                     let on = snapshot.settings.isOn(d)

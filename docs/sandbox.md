@@ -14,21 +14,28 @@ your keys, or loosen its own rules. Every Bash command Claude Code runs goes thr
 
 ## Deletes ask you first
 
-Nothing in your home folder, `/Applications` or `/Volumes` is deleted or renamed without you.
-Rebuildable folders (`node_modules`, `build`, caches) and temp files are the exception.
+Nothing in your code folders (`~/workspace` unless you pick others), `/Applications` or `/Volumes`
+is deleted or renamed without a pass from Keyling. Rebuildable folders (`node_modules`, `build`,
+caches) and temp files are the exception. Elsewhere in your home folder deletes work as usual,
+except for the safety files below.
 
-When an agent runs `rm`, the delete guard shows what would go, its size, and any work that exists
-only on this Mac. **Don't Delete** is the default and the answer after 110 s. Approving needs
-Touch ID and lets exactly that command delete exactly those paths, once. If more is chained to
-the delete (`rm -rf x; …`), Claude Code's own permission prompt still asks about the whole
-command.
+When an agent runs `rm`, the delete guard previews it. If git can restore every file, or the
+agent made them in this session, the pass goes out silently. Otherwise it shows what would go,
+its size, and any work that exists only on this Mac: a repo root, a top-level folder, uncommitted
+or unpushed work, or more than 500 files. **Don't Delete** is the default and the answer after
+110 s. Approving needs Touch ID and lets exactly that command delete exactly those paths, once.
+
+A tool that regenerates a folder of its own (`src/generated`): run `keyling sandbox allow
+src/generated` in your terminal, and deletes in folders of that name go free. `keyling sandbox
+off` switches back to popup-only; `keyling sandbox on` back again.
 
 <p align="center">
   <img src="assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="420">
 </p>
 
 A script whose deletes can't be previewed gets no popup: it runs, and the sandbox refuses the
-delete. Plain `rm` with real paths is the way to ask.
+delete. The `sandbox-hint` hook tells the agent to run a plain `rm` with real paths in its own call
+instead, or to ask you.
 
 Plain git commands (`checkout`, `pull`, `rebase`, `stash`, ...) may change tracked files in their
 repo. Discards (`git restore`, `reset --hard`) ask you first. So does a checkout, switch, merge,

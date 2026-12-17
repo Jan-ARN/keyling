@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Fake wallets, browser logins and credentials in places only stealers and worms look. Reading
-/// one moves its access time; Keyling polls that, finds the reader and pauses it.
+/// one moves its access time; Keyling polls that, names the reader if it can and alerts. It
+/// never pauses anything: by the time a poll sees the read, the file is already gone.
 ///
 /// APFS updates the access time like Linux's relatime: only when it is older than the modification
 /// time. So every decoy is armed with an access time in 2001 and armed again after each trip.
@@ -38,9 +39,16 @@ enum WatchDecoys {
     /// Spotlight and backup tools may read a new file once; trips this soon after planting only re-arm.
     static let settleSeconds: TimeInterval = 120
 
+    /// What AMOS-family stealers and the npm worms read in 2025-26, but never a file a real tool
+    /// reads: `~/.npmrc`, `~/.aws/credentials`, `~/.git-credentials` and a repo's `.env` are read
+    /// (or auto-loaded) by npm, the AWS SDKs, git and bun, so those get a sibling name instead.
     static let catalog: [Decoy] = {
         let support = "Library/Application Support/"
         let chromiumProfile = support + "Vivaldi/Default/"
+        let brave = support + "BraveSoftware/Brave-Browser"
+        // Firefox opens only the profiles profiles.ini lists, so an unlisted one is safe beside a
+        // real install; stealers take every folder under Profiles.
+        let firefoxProfile = support + "Firefox/Profiles/q7m2x9ka.default-release/"
         return [
             Decoy(path: support + "Exodus/exodus.wallet/seed.seco", app: support + "Exodus") { randomText(.base64, 1400) },
             Decoy(path: support + "atomic/Local Storage/leveldb/000003.log", app: support + "atomic") { randomText(.base64, 900) },
@@ -51,6 +59,18 @@ enum WatchDecoys {
             Decoy(path: chromiumProfile + "Cookies", app: support + "Vivaldi") { "SQLite format 3\n" + randomText(.base64, 2000) },
             Decoy(path: chromiumProfile + "Local Extension Settings/nkbihfbeogaeaoehlefnkodbefgpgknn/000003.log", app: support + "Vivaldi") {
                 #"{"vault":"{\"data\":\""# + randomText(.base64, 600) + #"\",\"iv\":\""# + randomText(.base64, 24) + #"\"}"}"#
+            },
+            Decoy(path: brave + "/Default/Login Data", app: brave) { "SQLite format 3\n" + randomText(.base64, 2000) },
+            Decoy(path: brave + "/Default/Local Extension Settings/bfnaelmomeimhlpmgjnjophhpkkoljpa/000003.log", app: brave) {
+                #"{"encryptedMnemonic":""# + randomText(.base64, 600) + #"","salt":""# + randomText(.base64, 24) + #""}"#
+            },
+            Decoy(path: firefoxProfile + "logins.json") {
+                #"{"nextId":3,"logins":[{"id":1,"hostname":"https://github.com","encryptedUsername":""#
+                    + randomText(.base64, 80) + #"","encryptedPassword":""# + randomText(.base64, 120) + #""}]}"#
+            },
+            Decoy(path: firefoxProfile + "key4.db") { "SQLite format 3\n" + randomText(.base64, 1500) },
+            Decoy(path: ".config/solana/id.json", app: ".config/solana") {
+                "[" + (0..<64).map { _ in String(Int.random(in: 0...255)) }.joined(separator: ",") + "]"
             },
             Decoy(path: ".aws/credentials.old") {
                 "[default]\naws_access_key_id = AKIA\(randomText(.upper, 16))\naws_secret_access_key = \(randomText(.alphanumeric, 40))\n"
@@ -94,22 +114,6 @@ enum WatchDecoys {
     static func match(_ arguments: [String], planted: [Planted]) -> Planted? {
         let text = arguments.dropFirst().joined(separator: " ").replacingOccurrences(of: "\\ ", with: " ")
         return planted.first { text.contains("/" + $0.lure) }
-    }
-
-    /// Whom to pause for a read: the nearest program in the chain that Apple didn't sign (the
-    /// stealer behind `osascript` or `cp`), else the reader itself. Nothing when Keyling did it, or
-    /// when a person typed it in a terminal; and never Claude Code, a terminal or an app's own
-    /// process, which the alert names instead.
-    static func freezeTarget(reader: WatchProc, readerSigner: WatchSigner, chain: [(proc: WatchProc, signer: WatchSigner)],
-                             home: String = Home.path) -> WatchProc? {
-        if reader.isKeyling || chain.contains(where: { $0.proc.isKeyling }) { return nil }
-        if WatchRules.isInteractive(chain.map(\.proc), home: home) { return nil }
-        for (p, signer) in [(reader, readerSigner)] + chain {
-            if p.isClaudeCode || WatchRules.isTerminal(p) || p.inAppBundle && signer != .unsigned && signer != .adhoc { break }
-            if signer != .apple { return p }
-        }
-        if reader.isClaudeCode || WatchRules.isTerminal(reader) || WatchRules.shells.contains(reader.name) { return nil }
-        return reader
     }
 
     // MARK: Files

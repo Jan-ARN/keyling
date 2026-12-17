@@ -205,6 +205,20 @@ enum Doctor {
         return Check(.ok, name, "Claude Code asks before deletes (\(Home.tilde(path, home: home)) \(DeleteGuard.command))")
     }
 
+    /// With the sandbox on, the agent needs `sandbox-hint` after both a finished and a failed Bash
+    /// call, or a refused delete reads as a broken disk.
+    static func sandboxHintCheck(_ settings: [String: Any]?) -> Check {
+        let name = "Sandbox hint"
+        let missing = ["PostToolUse", "PostToolUseFailure"].filter { event in
+            !hookEntries(settings ?? [:], event: event).contains { keylingHook($0.command) == SandboxHint.command && matches($0.matcher, tool: "Bash") }
+        }
+        guard missing.isEmpty else {
+            return Check(.fix, name, "the user adds `~/.local/bin/keyling \(SandboxHint.command)` (matcher Bash) under "
+                + missing.joined(separator: " and ") + " in ~/.claude/settings.json, so agents learn what to do when the sandbox refuses")
+        }
+        return Check(.ok, name, "agents are told what to do when the sandbox refuses something")
+    }
+
     /// Claude Code's matcher: empty or "*" is every tool, else a regular expression over the tool name.
     static func matches(_ matcher: String?, tool: String) -> Bool {
         guard let matcher, !matcher.isEmpty, matcher != "*" else { return true }
@@ -293,6 +307,7 @@ enum Doctor {
                                        home: home, installed: installed, resolve: resolvedPath,
                                        isSigned: { CodeHash.ofFile($0) != nil }))
         checks.append(deleteHookCheck(settingsObject, home: home, installed: installed, resolve: resolvedPath))
+        if (settingsObject?["env"] as? [String: Any])?[shellPrefixKey] != nil { checks.append(sandboxHintCheck(settingsObject)) }
         checks.append(toolCheck("trufflehog", path: KeyScan.trufflehog(), missing: "not installed; `keyling scan` and Watch's daily scan need it"))
         checks.append(toolCheck("adb", path: FillTools.adbCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
                                 missing: "not found; Android fill needs it"))

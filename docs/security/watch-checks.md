@@ -36,6 +36,26 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   skill stays quiet when every file in it is as committed in HEAD and the commit that last changed
   it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
   loader files and token-monitor LaunchAgents get a specific warning.
+- **Supply-chain places.** A new GitHub Actions workflow in a repo alerts and an edited one is
+  info, unless it came with a clone or pull (same test as skills). Each installed Claude Code
+  plugin (`~/.claude/plugins/installed_plugins.json`) is recorded by version, a hash of its hook
+  and MCP declarations and a hash of its scripts and skills: an update that changes only scripts is
+  info, new hooks or MCP servers alert, and a change without a new version alerts as an edit in
+  place. Browser extensions in Chrome, Brave, Vivaldi, Arc, Edge and Firefox profiles: a new
+  extension alerts, an update is info (browsers update extensions on their own every week). The scripts in a `core.hooksPath` folder (global or per
+  repo) are pinned by hash, so an edited hook alerts. MCP servers that `npx`, `uvx`, `bunx` or
+  `pnpx` start without an exact version get one info note each. Installs from before these checks
+  learn them silently.
+- **npm and AI-agent worms.** What install-script worms start, by their arguments in the same
+  process scan: Shai-Hulud 2.0's Bun loader (`setup_bun.js`, `bun_environment.js`) or a Bun
+  download from inside a package install; a secret scanner (trufflehog, gitleaks, ...) that no
+  terminal started; a GitHub Actions runner starting or registering (`Runner.Listener`,
+  `config.sh --url --token`); and an AI coding agent (claude, gemini, q, codex, ...) started with
+  its permission checks off (`--dangerously-skip-permissions`, `--yolo`, `--trust-all-tools`, ...)
+  by something other than a terminal, as s1ngularity's postinstall did. Inside a package install
+  these break through paused banners. Keyling's own Ask Claude is skipped. An npm auth token
+  written out in `~/.npmrc` (not `${VAR}`) is noted once as info, and `keyling scan` lists its
+  line; the token itself is never shown.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.
@@ -43,11 +63,12 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   in 2001. APFS updates the access time on a read when it is older than the modification time, so
   a poll of `lstat` every second sees any read; Keyling never opens a decoy itself. The reader is
   the process that still has the file open, or one whose arguments name the decoy or its app
-  folder. Keyling pauses (`SIGSTOP`) the nearest program in its chain that Apple didn't sign, or
-  the reader itself. Its own key scan excludes the decoys, and reads in the first two minutes after
-  planting only re-arm them.
-- **Also:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
-  using an open unlock. Every check except decoys is on by default and can be switched off.
+  folder. Keyling alerts and pauses nothing: most readers are gone within milliseconds, and a
+  wrong guess would stop an innocent tool. Its own key scan excludes the decoys, and reads in the
+  first two minutes after planting only re-arm them.
+- **Also:** secret scanners (trufflehog, gitleaks, ...). Every check except decoys is on by
+  default and can be switched off. Keys saved in plain text are no longer scanned daily: run
+  `keyling scan` when you want to know.
 
 ## Privacy
 

@@ -94,8 +94,6 @@ final class GrantStore {
         var opened: Date
         var label: String
         var presenceIdle: TimeInterval?
-        /// Caller groups (CallerInfo.group) that used it, the opener first.
-        var callers: Set<String>
         /// Repos written under it, "owner/repo" in lower case.
         var repos: Set<String>
     }
@@ -151,11 +149,11 @@ final class GrantStore {
 
     /// Replaces the grantee's grant for this id (an older record's included). `repos`: writes the
     /// approval already named.
-    func open(_ key: Key, value: String, label: String, presenceIdle: TimeInterval?, opener: String? = nil, repos: Set<String> = []) {
+    func open(_ key: Key, value: String, label: String, presenceIdle: TimeInterval?, repos: Set<String> = []) {
         lock.withLock {
             grants = grants.filter { $0.key.id != key.id || $0.key.grantee != key.grantee }
             grants[key] = Grant(value: value, opened: now(), label: label, presenceIdle: presenceIdle,
-                                callers: opener.map { [$0] } ?? [], repos: repos)
+                                repos: repos)
             approve(key, repos)
         }
     }
@@ -175,17 +173,6 @@ final class GrantStore {
     func use(_ key: Key) -> String? { lock.withLock { live(key)?.value } }
 
     func isOpen(_ key: Key) -> Bool { use(key) != nil }
-
-    /// Records that `caller` used the grant. True only the first time, so each new program in the
-    /// grantee's tree is reported once per grant; false when the grant is closed.
-    func noteCaller(_ key: Key, _ caller: String) -> Bool {
-        lock.withLock {
-            guard var g = live(key), !g.callers.contains(caller) else { return false }
-            g.callers.insert(caller)
-            grants[key] = g
-            return true
-        }
-    }
 
     func hasWritten(_ key: Key, _ repos: Set<String>) -> Bool {
         lock.withLock {
