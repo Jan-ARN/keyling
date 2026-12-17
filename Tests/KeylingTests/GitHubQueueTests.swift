@@ -1,4 +1,6 @@
+import AppKit
 @testable import Keyling
+import SwiftUI
 import XCTest
 
 final class GitHubIntentTests: XCTestCase {
@@ -254,6 +256,8 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("#1  open a pull request in a/b from fix into main\n    asked by Claude Code session in ~/x · "), text)
         XCTAssertTrue(text.contains(" · waiting\n    \"Fix it\"\n"), text)
         XCTAssertEqual(QueueText.list([]), "Nothing queued.\n")
+        XCTAssertEqual(MenuBarLock.summary([], waiting: 2).title, "2 queued")
+        XCTAssertEqual(MenuBarLock.summary([], waiting: 1).spoken, "Keyling: locked, 1 GitHub action waiting for you")
     }
 }
 
@@ -289,5 +293,40 @@ final class QueuedAlertTests: XCTestCase {
         alerts.tick()
         alerts.queued(caller: agent, pid: getpid())
         XCTAssertEqual(local.count, 2, "back and away again: a new absence")
+    }
+}
+
+/// PNGs of the queue card, waiting and after a run, for a look by eye. Skipped unless
+/// KEYLING_RENDER=1 and KEYLING_RENDER_DIR are set.
+@MainActor
+final class QueueCardRenderTests: XCTestCase {
+    func testQueueCard() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }
+        let dir = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let asked = Date().addingTimeInterval(-40 * 60)
+        func entry(_ id: Int, _ intent: GitHubIntent, _ outcome: QueueEntry.Outcome? = nil) -> QueueEntry {
+            QueueEntry(id: id, intent: intent, secretId: "gh", digest: "d", caller: .claudeCode,
+                       askedBy: "Claude Code session in ~/workspace/keyling", asked: asked, outcome: outcome)
+        }
+        let waiting = [
+            entry(1, .openPullRequest(repo: "jan-arn/keyling", head: "s6/queue", base: "main", title: "Queue instead of blocks", body: "", draft: false)),
+            entry(2, .merge(repo: "jan-arn/keyling", number: 42, method: "squash", headSha: "abc")),
+            entry(3, .dispatch(repo: "jan-arn/keyling", workflow: "release.yml", ref: "main", inputs: ["dry_run": "true"])),
+        ]
+        var done = waiting
+        done[0].outcome = .init(kind: .done, text: "done: https://github.com/jan-arn/keyling/pull/43", at: Date())
+        done[1].outcome = .init(kind: .skipped, text: "the pull request has new commits since it was queued", at: Date())
+        done[2].outcome = .init(kind: .rejected, text: "rejected", at: Date())
+        let store = Store(preview: [], secrets: [])
+        for (name, entries) in [("waiting", waiting), ("done", done)] {
+            for dark in [true, false] {
+                let view = AnyView(QueueCard(entries: entries).padding(20).frame(width: 820).background(Theme.background))
+                try WindowRenderer.render(view, store: store, size: CGSize(width: 860, height: 600), dark: dark,
+                                          to: dir.appendingPathComponent("queue-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
     }
 }
