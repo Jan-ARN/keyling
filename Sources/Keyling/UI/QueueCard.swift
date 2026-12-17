@@ -7,41 +7,52 @@ struct QueueCard: View {
     let entries: [QueueEntry]
     @State private var running: Set<Int> = []
     @State private var problem: String?
+    @State private var outcome = LivingField.Mood.locked
 
     private var waiting: [QueueEntry] { entries.filter(\.isWaiting) }
 
+    /// Calm while actions wait, gathering while they run, a green bloom when they went through.
+    private var mood: LivingField.Mood { running.isEmpty ? outcome : .working }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Eyebrow(text: waiting.isEmpty ? "GitHub queue" : "Waiting for you")
-                Spacer(minLength: 8)
-                if waiting.count > 1 {
-                    Button { run(approve: true, waiting.map(\.id)) } label: { Label("Approve all \(waiting.count)", systemImage: "checkmark") }
-                        .buttonStyle(.soft(Theme.accent))
-                        .disabled(!running.isEmpty)
-                        .help("One Touch ID for every action listed here")
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Eyebrow(text: waiting.isEmpty ? "GitHub queue" : "Waiting for you")
+                    Spacer(minLength: 8)
+                    if waiting.count > 1 {
+                        Button { run(approve: true, waiting.map(\.id)) } label: { Label("Approve all \(waiting.count)", systemImage: "checkmark") }
+                            .buttonStyle(.soft(Theme.accent))
+                            .disabled(!running.isEmpty)
+                            .help("One Touch ID for every action listed here")
+                    }
                 }
-            }
-            Text(waiting.isEmpty ? "Nothing waits. What ran or was rejected stays here for a day."
-                : "Agents asked for these while you were away. Nothing has happened yet; approving runs them with one Touch ID.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 0) {
-                ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
-                    if index > 0 { RowDivider() }
-                    QueueRow(entry: entry, isRunning: running.contains(entry.id), isIdle: running.isEmpty,
-                             onApprove: { run(approve: true, [entry.id]) }, onReject: { run(approve: false, [entry.id]) })
-                }
-            }
-            if let problem {
-                Text(problem)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.warning)
+                Text(waiting.isEmpty ? "Nothing waits. What ran or was rejected stays here for a day."
+                    : "Agents asked for these while you were away. Nothing has happened yet; approving runs them with one Touch ID.")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { LivingField(mood: mood, lens: UnitPoint(x: 0.6, y: 0.5), lensHeight: 40, progress: 0.5) }
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 0) {
+                    ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { RowDivider() }
+                        QueueRow(entry: entry, isRunning: running.contains(entry.id), isIdle: running.isEmpty,
+                                 onApprove: { run(approve: true, [entry.id]) }, onReject: { run(approve: false, [entry.id]) })
+                    }
+                }
+                if let problem {
+                    Text(problem)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding([.horizontal, .bottom], 16)
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
     }
@@ -51,14 +62,21 @@ struct QueueCard: View {
         problem = nil
         DispatchQueue.global(qos: .userInitiated).async {
             var failure: String?
+            var allDone = false
             do {
-                if approve { _ = try Agent.approveQueued(ids) } else { try Agent.rejectQueued(ids) }
+                if approve {
+                    let ran = try Agent.approveQueued(ids)
+                    allDone = !ran.isEmpty && ran.allSatisfy { $0.outcome?.kind == .done }
+                } else {
+                    try Agent.rejectQueued(ids)
+                }
             } catch {
                 failure = ExitKind.message(for: error)
             }
             DispatchQueue.main.async {
                 running = []
                 problem = failure
+                outcome = failure != nil ? .failure : !approve ? .locked : allDone ? .success : .failure
             }
         }
     }
