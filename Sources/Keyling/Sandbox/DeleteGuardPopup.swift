@@ -130,6 +130,8 @@ final class DeleteGuardSession {
         let relay = PressRelay()
         host = NSHostingView(rootView: DeleteGuardPanelView(ask: ask, model: model, sensor: nil, press: relay.press))
         panel = DeleteGuardPanel(content: host)
+        // Sized once: measuring the whole panel again on every change cost a core while anything moved.
+        host.sizingOptions = []
         relay.target = self
         panel.onKey = { [weak self] in self?.handleKey($0) }
     }
@@ -322,6 +324,8 @@ struct DeleteGuardPanelView: View {
     var sensor: LAContext?
     let press: (DeleteGuardSession.Choice) -> Void
 
+    @Environment(\.self) private var environment
+
     private var isRisky: Bool { ask.items.contains { !$0.risks.isEmpty } }
     private var isDimmed: Bool { model.phase != .asking }
 
@@ -365,19 +369,10 @@ struct DeleteGuardPanelView: View {
         }
     }
 
+    /// In a hosting view of its own: its ticks then lay out only the line, not the panel and the field.
     private var timer: some View {
-        TimelineView(.periodic(from: model.countdownStart, by: 0.1)) { context in
-            let elapsed = context.date.timeIntervalSince(model.countdownStart) * model.countdownSpeed
-            let left = max(0, DeleteGuard.popupTimeout - elapsed)
-            HStack(spacing: 8) {
-                CountdownRing(fraction: left / DeleteGuard.popupTimeout)
-                Text("Closes by itself in \(Text("\(Int(left.rounded(.up))) s").fontWeight(.semibold).foregroundStyle(FieldPopupStyle.soft)). Nothing happens unless you approve.")
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(FieldPopupStyle.muted)
-                    .cssLineHeight(11.5, 1.45)
-            }
-        }
+        SeparateHosting(environment: environment, content: Countdown(start: model.countdownStart, speed: model.countdownSpeed))
+            .frame(height: 18)
     }
 
     private var actions: some View {
@@ -399,11 +394,35 @@ struct DeleteGuardPanelView: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(minHeight: 35)
     }
 
     private func status(_ text: String, color: Color) -> some View {
         Text(text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(color).lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Closes by itself in 110 s": the ring drains 0.46 pt a second, so four steps a second look
+/// continuous, and nothing animates between them. A plain timer: a periodic TimelineView kept a
+/// whole core busy on macOS 27 even with nothing else in the window.
+private struct Countdown: View {
+    let start: Date
+    let speed: Double
+    @State private var now = Date()
+
+    var body: some View {
+        let left = max(0, DeleteGuard.popupTimeout - now.timeIntervalSince(start) * speed)
+        HStack(spacing: 8) {
+            CountdownRing(fraction: left / DeleteGuard.popupTimeout)
+            Text("Closes by itself in \(Text("\(Int(left.rounded(.up))) s").fontWeight(.semibold).foregroundStyle(FieldPopupStyle.soft)). Nothing happens unless you approve.")
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(FieldPopupStyle.muted)
+                .cssLineHeight(11.5, 1.45)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onReceive(Timer.publish(every: 0.25 / speed, on: .main, in: .common).autoconnect()) { now = $0 }
     }
 }
 
@@ -578,6 +597,7 @@ private struct DeleteGuardCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(item.path)
                 .font(.system(size: 12, design: .monospaced))
+                .tracking(FieldPopupStyle.monoTracking(12))
                 .foregroundStyle(FieldPopupStyle.muted)
                 .cssLineHeight(12, mono: true, 1.4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -629,6 +649,7 @@ private struct DeleteGuardRow: View {
             }
             Text(item.path)
                 .font(.system(size: 11.5, design: .monospaced))
+                .tracking(FieldPopupStyle.monoTracking(11.5))
                 .foregroundStyle(FieldPopupStyle.muted)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -646,7 +667,7 @@ struct ChainedCommand: View {
 
     static let fontSize: CGFloat = 12
     static let lineHeight: CGFloat = fontSize * 1.55
-    static let ch = ("0" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)]).width
+    static let ch = 0.602 * fontSize
     /// The box's inner width: 420 − 2 × 18 padding − 2 × 1 border − 2 × 10 padding.
     static let innerWidth: CGFloat = DeleteGuardPopup.width - 36 - 2 - 20
 
@@ -667,12 +688,12 @@ struct ChainedCommand: View {
             .background(Color(red: 8 / 255, green: 9 / 255, blue: 11 / 255).opacity(0.82), in: RoundedRectangle(cornerRadius: 10))
             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(FieldPopupStyle.line, lineWidth: 1) }
         }
-        .padding(.bottom, 2)
     }
 
     private func row(_ line: Line) -> some View {
         line.text
             .font(.system(size: Self.fontSize, design: .monospaced))
+            .tracking(FieldPopupStyle.monoTracking(Self.fontSize))
             .lineLimit(1)
             .fixedSize()
             .frame(height: Self.lineHeight)

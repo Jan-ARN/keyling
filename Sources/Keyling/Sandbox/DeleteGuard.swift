@@ -1254,7 +1254,13 @@ enum DeleteGuard {
 
     /// The panel without showing it. Its keys and the first-press rule are the safety; the rest is looks.
     @MainActor static func popup(_ ask: Ask, touchIDReason: String? = nil) -> DeleteGuardSession {
-        DeleteGuardSession(ask: ask, touchIDReason: touchIDReason)
+        // The approved design's type is drawn without stem darkening (CSS -webkit-font-smoothing:
+        // antialiased). The hook's process shows only this panel, so it may switch it off for itself;
+        // it has to happen before AppKit draws any text.
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleFontSmoothing"] = 0
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        return DeleteGuardSession(ask: ask, touchIDReason: touchIDReason)
     }
 
     static func touchID(_ reason: String, cancel: String) throws {

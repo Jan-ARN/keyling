@@ -25,6 +25,13 @@ enum FieldPopupStyle {
     /// bigger on each side and clear there.
     static let margin: CGFloat = 120
 
+    /// The mockup's monospace advance is 0.602 em (SF Mono and Menlo in a browser); the system's
+    /// monospaced font is 0.618 em, so a chained command would wrap two characters early.
+    static func monoTracking(_ size: CGFloat, weight: NSFont.Weight = .regular) -> CGFloat {
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        return 0.602 * size - ("0" as NSString).size(withAttributes: [.font: font]).width
+    }
+
     /// SF and SF Mono at a CSS line height: the extra leading SwiftUI's Text needs on top of the font's own.
     static func leading(_ size: CGFloat, weight: NSFont.Weight = .regular, mono: Bool = false, lineHeight: CGFloat) -> CGFloat {
         let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
@@ -180,7 +187,7 @@ struct FieldPopupEyebrow: View {
     var body: some View {
         Text(text.uppercased())
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .tracking(11 * 0.14)
+            .tracking(11 * 0.14 + FieldPopupStyle.monoTracking(11, weight: .semibold))
             .foregroundStyle(color)
             .cssLineHeight(11, weight: .semibold, mono: true, 1.2)
     }
@@ -320,7 +327,6 @@ struct CountdownRing: View {
                 .trim(from: 0, to: max(0, min(1, fraction)))
                 .stroke(FieldPopupStyle.muted, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.25), value: fraction)
         }
         .padding(0.9 + 0.9)
         .frame(width: 18, height: 18)

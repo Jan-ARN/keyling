@@ -146,8 +146,11 @@ private final class TouchIDPanelSession {
         let view = TouchIDPanelView(parts: PromptParts(reason), model: model, sensor: context) { [weak self] in
             self?.refuse(.refused("Denied"), error: CLIError("Touch ID was denied", kind: .needsUser))
         }
-        let panel = TouchIDPanel(content: NSHostingView(rootView: view.preferredColorScheme(
-            (UserDefaults.standard.string(forKey: AppearanceChoice.key).flatMap(AppearanceChoice.init) ?? .dark).colorScheme)))
+        let host = NSHostingView(rootView: view.preferredColorScheme(
+            (UserDefaults.standard.string(forKey: AppearanceChoice.key).flatMap(AppearanceChoice.init) ?? .dark).colorScheme))
+        let panel = TouchIDPanel(content: host)
+        // Sized once, as the delete panel: measuring it again on every frame cost a core.
+        host.sizingOptions = []
         self.panel = panel
         panel.center()
         NSApp.activate()
@@ -268,6 +271,7 @@ struct TouchIDPanelView: View {
                 if let context = parts.context {
                     Text(context)
                         .font(.system(size: 12, design: .monospaced))
+                        .tracking(FieldPopupStyle.monoTracking(12))
                         .foregroundStyle(FieldPopupStyle.muted)
                         .lineLimit(2)
                         .truncationMode(.middle)
@@ -304,5 +308,6 @@ struct TouchIDPanelView: View {
         case .timedOut: ("Nobody confirmed in time", FieldPopupStyle.rose)
         }
         return Text(text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(color).lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
