@@ -67,7 +67,8 @@ enum GitHubIntent: Codable, Equatable {
             }
         case .dispatch(let repo, let workflow, let ref, let inputs):
             "run workflow \(workflow) in \(repo) on \(PromptText.clean(ref, cap: 60))"
-                + (inputs.isEmpty ? "" : " with " + inputs.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
+                + (inputs.isEmpty ? "" : " with " + PromptText.clean(inputs.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+                    .joined(separator: ", "), cap: 120))
         case .comment(let repo, let number, _):
             "comment on \(repo)#\(number)"
         }
