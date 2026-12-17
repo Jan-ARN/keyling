@@ -51,6 +51,41 @@ final class DeleteDecisionTests: XCTestCase {
     }
 
     /// The preview refuses every write, so `touch m && rm …` never reaches its rm there.
+    /// A folder holding only .git, its tracked files missing (a clone stopped before checkout),
+    /// has no unsaved work: it once read "0 files · 1 project · 1 with unsaved changes".
+    func testARepoWithItsFilesMissingHasNoUnsavedWork() throws {
+        XCTAssertFalse(DeleteGuard.hasUnsavedWork(porcelain: ""))
+        XCTAssertFalse(DeleteGuard.hasUnsavedWork(porcelain: " D README.md\n D src/main.swift"))
+        XCTAssertFalse(DeleteGuard.hasUnsavedWork(porcelain: "D  README.md\nD  src/main.swift"))
+        XCTAssertTrue(DeleteGuard.hasUnsavedWork(porcelain: " D README.md\n M src/main.swift"))
+        XCTAssertTrue(DeleteGuard.hasUnsavedWork(porcelain: "?? notes.txt"))
+        XCTAssertTrue(DeleteGuard.hasUnsavedWork(porcelain: "AD staged-then-removed.txt"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keyling-empty-clone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func git(_ args: String...) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir.path, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"] + args
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+        }
+        try git("init", "-q")
+        try "hello\n".write(to: dir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try git("add", "README.md")
+        try git("commit", "-q", "-m", "first")
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("README.md"))
+        // As a clone that stopped before checkout leaves it: a commit, no index, no files.
+        try FileManager.default.removeItem(at: dir.appendingPathComponent(".git/index"))
+        let facts = DeleteGuard.facts(for: dir.path, home: "/nonexistent", cwd: "/", deadline: Date().addingTimeInterval(5))
+        XCTAssertEqual(facts.files, 0)
+        XCTAssertEqual(facts.repos, 1)
+        XCTAssertEqual(facts.dirtyRepos, 0)
+    }
+
     func testAFailedStepBeforeTheDeleteStillShowsWhatItDeletes() {
         let notReached = DeleteGuard.Preview()
         for sandboxed in [true, false] {

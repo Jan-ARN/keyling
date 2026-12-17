@@ -650,7 +650,9 @@ enum DeleteGuard {
             return f
         }
         var repoRoots: [String] = []
-        if fm.fileExists(atPath: path + "/.git") { repoRoots.append(path) }
+        // Compared resolved: the walker hands back /private/var/... for a /var/... path, and the
+        // same repo was counted twice.
+        if fm.fileExists(atPath: path + "/.git") { repoRoots.append(URL(fileURLWithPath: path).resolvingSymlinksInPath().path) }
         if let walker = fm.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: keys, options: []) {
             for case let url as URL in walker {
                 if Date() > deadline {
@@ -659,7 +661,7 @@ enum DeleteGuard {
                 }
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 if url.lastPathComponent == ".git" {
-                    let root = url.deletingLastPathComponent().path
+                    let root = url.deletingLastPathComponent().resolvingSymlinksInPath().path
                     if !repoRoots.contains(root) { repoRoots.append(root) }
                     walker.skipDescendants()
                     continue
@@ -671,7 +673,7 @@ enum DeleteGuard {
         }
         f.repos = repoRoots.count
         for root in repoRoots.prefix(40) where Date() < deadline.addingTimeInterval(factsBudget) {
-            if !(SafeGit.output(root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
+            if hasUnsavedWork(porcelain: SafeGit.output(root, ["--no-optional-locks", "status", "--porcelain"]) ?? "") {
                 f.dirtyRepos += 1
             }
             if !(SafeGit.output(root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
@@ -679,6 +681,14 @@ enum DeleteGuard {
             }
         }
         return f
+    }
+
+    /// Whether `git status --porcelain` shows work a delete would lose. A committed file that is
+    /// only gone ("D " when a clone stopped before checkout left no index, " D" when the files were
+    /// removed) is still in the commits, so it is no unsaved work: such a repo once read as
+    /// "1 with unsaved changes" in a folder of zero files.
+    static func hasUnsavedWork(porcelain: String) -> Bool {
+        porcelain.split(separator: "\n").contains { !$0.hasPrefix(" D ") && !$0.hasPrefix("D  ") }
     }
 
     // MARK: Popup text
