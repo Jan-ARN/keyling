@@ -397,6 +397,11 @@ final class WriteTargetTests: XCTestCase {
         XCTAssertEqual(graphql(two, ["a": ["subjectId": "I_1"], "b": ["subjectId": "I_2"]]), .nodes(["I_1", "I_2"]))
     }
 
+    func testEveryAllowedMutationNamesItsTarget() {
+        let allowed = GitHubPolicy.graphqlAllow.union(GitHubPolicy.graphqlStepUp).subtracting(["__typename"])
+        XCTAssertEqual(allowed.subtracting(GitHubPolicy.mutationTarget.keys), [], "an unmapped mutation would ask on every call")
+    }
+
     func testMutationsKeylingCantPlaceAskEveryTime() {
         let unplaced = [
             graphql(#"mutation { addComment(input: {subjectId: "I_1", body: "x"}) { clientMutationId } }"#),

@@ -101,10 +101,10 @@ final class AlertTextTests: XCTestCase {
     func testStuckMessage() {
         let event = StuckEvent(key: "k", kind: .locked, secretId: "gh", who: "Claude Code, Ghostty", repo: "my-app", started: Date())
         XCTAssertEqual(AlertText.stuck([event], mac: "Alex's MacBook"),
-                       "Keyling on Alex's MacBook: an agent in my-app (Claude Code, Ghostty) is waiting: gh is locked. Unlock it on the Mac.")
+                       "Keyling on Alex's MacBook: an agent in my-app (Claude Code, Ghostty) is waiting: gh is locked for it. Approve Touch ID on the Mac when it asks again.")
         var other = event
         other.kind = .deleteApproval
-        XCTAssertTrue(AlertText.stuck([event, other, other], mac: "m").hasSuffix("Unlock it on the Mac. And 2 more agents are waiting."))
+        XCTAssertTrue(AlertText.stuck([event, other, other], mac: "m").hasSuffix("Approve Touch ID on the Mac when it asks again. And 2 more agents are waiting."))
         XCTAssertEqual(AlertText.whereFrom(who: "x<@1>", repo: "../../etc passwd"), "an agent in ....etc passwd (x1)")
         XCTAssertEqual(AlertText.agentMessage("hi", who: "Claude Code", repo: nil, mac: "m"), "Keyling on m: an agent (Claude Code) says: hi")
     }
@@ -267,7 +267,7 @@ final class AlertLogicTests: XCTestCase {
         away = true
         alerts.tracker.begin("b", kind: .deleteApproval, who: "Claude Code", repo: "y")
         alerts.tick()
-        XCTAssertEqual(sink.discord, ["Keyling on Mac: an agent in x (Claude Code) is waiting: gh is locked. Unlock it on the Mac."])
+        XCTAssertEqual(sink.discord, ["Keyling on Mac: an agent in x (Claude Code) is waiting: gh is locked for it. Approve Touch ID on the Mac when it asks again."])
         alerts.tick()
         XCTAssertEqual(sink.discord.count, 1, "deduped")
         clock += 121

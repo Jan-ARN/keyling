@@ -69,7 +69,7 @@ struct StuckEvent: Equatable {
 
     var waitingFor: String {
         switch kind {
-        case .locked: "\(AlertText.label(secretId ?? "a secret", cap: 30)) is locked. Unlock it on the Mac"
+        case .locked: "\(AlertText.label(secretId ?? "a secret", cap: 30)) is locked for it. Approve Touch ID on the Mac when it asks again"
         case .touchID: "a Touch ID request went unanswered. Open Keyling on the Mac"
         case .deleteApproval: "a delete needs your approval and nobody answered. Check the agent on the Mac"
         }
