@@ -37,7 +37,10 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
   loader files and token-monitor LaunchAgents get a specific warning.
 - **Supply-chain places.** A new GitHub Actions workflow in a repo alerts and an edited one is
-  info, unless it came with a clone or pull (same test as skills). Each installed Claude Code
+  info, unless it came with a clone or pull (same test as skills). A new worktree or clone brings
+  its workflows, skills, MCP configs and editor tasks from git: one the remote's default branch
+  has counts as known, an edit of it shows only what the committed one lacks, and an edited
+  workflow is info. Claude Code settings and worm loader files alert in a clone too. Each installed Claude Code
   plugin (`~/.claude/plugins/installed_plugins.json`) is recorded by version, a hash of its hook
   and MCP declarations and a hash of its scripts and skills: an update that changes only scripts is
   info, new hooks or MCP servers alert, and a change without a new version alerts as an edit in

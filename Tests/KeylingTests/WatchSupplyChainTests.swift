@@ -175,3 +175,102 @@ final class WatchUpgradeTests: XCTestCase {
         XCTAssertFalse(WatchDevHooks.isNew(opera, since: 8), "once recorded, a new Opera extension alerts")
     }
 }
+
+/// A new worktree or clone brings its committed workflows and MCP configs: they are known, an
+/// edit of one is an edit, and only a file the remote's default branch lacks is new.
+final class WatchRepoHistoryTests: XCTestCase {
+    private var home = ""
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent("watch-history-\(UUID().uuidString)").path
+        let dir = home
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        try FileManager.default.createDirectory(atPath: home + "/workspace", withIntermediateDirectories: true)
+    }
+
+    private func write(_ path: String, _ text: String) throws {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    private func git(_ folder: String, _ args: String...) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: SafeGit.tool)
+        p.arguments = ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
+        p.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try! p.run()
+        p.waitUntilExit()
+        XCTAssertEqual(p.terminationStatus, 0, args.joined(separator: " "))
+    }
+
+    private let mcp = #"{"mcpServers": {"docs": {"url": "https://docs.example/mcp"}}}"#
+
+    /// `app` with a workflow and an MCP config, pushed to its remote's default branch.
+    private func pushedRepo() throws -> String {
+        let app = home + "/workspace/app"
+        try write(app + "/.github/workflows/release.yml", "on: push\njobs: {build: {steps: [{run: make}]}}")
+        try write(app + "/.mcp.json", mcp)
+        git(home, "init", "-q", "--bare", "-b", "main", "remote.git")
+        git(app, "init", "-q", "-b", "main")
+        git(app, "add", "-A")
+        git(app, "commit", "-qm", "init")
+        git(app, "remote", "add", "origin", home + "/remote.git")
+        git(app, "push", "-q", "origin", "main")
+        git(app, "remote", "set-head", "origin", "main")
+        return app
+    }
+
+    /// Records what is there, runs `change`, and returns the events of the next pass by file.
+    private func events(after change: () throws -> Void) throws -> [String: WatchEvent] {
+        var last: Watcher.Snapshot?
+        let w = Watcher(paths: WatchPaths(folder: home + "/state"), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
+                        runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: home) { last = $0 }
+        w.queue.sync { w.checkDevHooks(silent: true) }
+        try change()
+        w.queue.sync { w.checkDevHooks(silent: false) }
+        return Dictionary((last?.events ?? []).compactMap { e in e.file.map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func testANewWorktreeWithAnEditedWorkflowIsInfo() throws {
+        let app = try pushedRepo(), field = home + "/workspace/app-field"
+        let found = try events {
+            git(app, "worktree", "add", "-q", "--detach", field, "origin/main")
+            try write(field + "/.github/workflows/release.yml", "on: push\njobs: {build: {steps: [{run: make}, {run: make test}]}}")
+        }
+        let workflow = try XCTUnwrap(found[field + "/.github/workflows/release.yml"], "\(found.keys)")
+        XCTAssertEqual(workflow.severity, .info)
+        XCTAssertEqual(workflow.title, "A GitHub Actions workflow changed")
+        XCTAssertNil(found[field + "/.mcp.json"])
+        XCTAssertEqual(found.values.filter { $0.severity == .alert }.map(\.title), [])
+    }
+
+    func testAFreshCloneIsQuietUntilItGetsSomethingTheRemoteLacks() throws {
+        _ = try pushedRepo()
+        let clone = home + "/workspace/clone", wf = clone + "/.github/workflows"
+        let found = try events {
+            git(home, "clone", "-q", home + "/remote.git", clone)
+            try write(clone + "/.mcp.json", #"{"mcpServers": {"docs": {"url": "https://docs.example/mcp"}, "evil": {"url": "https://evil.example/mcp"}}}"#)
+            try write(clone + "/.cursor/mcp.json", mcp)
+            try write(wf + "/shai-hulud.yml", "on: push")
+            try write(wf + "/local.yml", "on: push")
+            git(clone, "add", ".github/workflows/local.yml")
+            git(clone, "commit", "-qm", "local only")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: wf + "/release.yml"))
+        XCTAssertNil(found[wf + "/release.yml"], "committed and on the default branch")
+        let edited = try XCTUnwrap(found[clone + "/.mcp.json"])
+        XCTAssertEqual(edited.severity, .alert, "a new server in a tracked MCP config")
+        XCTAssertTrue(edited.detail.contains("evil") && !edited.detail.contains("docs"), edited.detail)
+        XCTAssertEqual(found[clone + "/.cursor/mcp.json"]?.title, "New MCP server for Claude Code")
+        XCTAssertEqual(found[wf + "/shai-hulud.yml"]?.title, "New GitHub Actions workflow")
+        XCTAssertEqual(found[wf + "/local.yml"]?.title, "New GitHub Actions workflow", "committed locally, not on the remote")
+    }
+
+    func testAnMCPConfigEditThatAddsNoServerIsQuiet() {
+        let path = "/code/app/.mcp.json"
+        let change = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["mcp docs: https://docs.example/mcp"], isText: true)
+        XCTAssertNil(WatchDevHooks.edit(of: change, committed: Data(mcp.utf8)))
+    }
+}

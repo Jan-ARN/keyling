@@ -1349,7 +1349,7 @@ extension SkillOriginTests {
         var last: Watcher.Snapshot?
         let w = Watcher(paths: WatchPaths(folder: dir + "/state"), processes: FakeProcesses(), windows: WatchBurstTests.NoWindows(),
                         runner: WatchBurstTests.NoCommands(), notifier: WatchBurstTests.Collect(), home: dir) { last = $0 }
-        w.skillCameFromRemote = { _ in true }
+        w.repoFileCameFromRemote = { _ in true }
         w.queue.sync { w.checkDevHooks(silent: true) }
         for name in ["a", "b"] {
             try FileManager.default.createDirectory(atPath: dir + "/.claude/skills/" + name, withIntermediateDirectories: true)

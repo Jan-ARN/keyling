@@ -36,6 +36,10 @@ enum WatchDevHooks {
     }
 
     static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
+    /// Repo files a new worktree or clone brings from git (`WatchSkillOrigin`). Not Claude Code
+    /// settings or worm loader files: worms commit those to spread, so a clone of one alerts.
+    /// A repo's `.git/config` is never committed; a worktree's is compared with its repo's.
+    static let knownFromGit: Set<Kind> = [.workflow, .claudeSkill, .mcp, .editorTasks]
 
     /// The kind of a path this check watches; nil for others (a LaunchAgent, a shell startup
     /// file), which `kind(of:)` would file as Claude Code settings.
@@ -221,6 +225,17 @@ enum WatchDevHooks {
     /// A worktree whose script differs from its repo's shows this as added.
     static func onlyPinsChanged(_ c: WatchAutostartChange) -> Bool {
         c.kind != .removed && !c.shows.isEmpty && c.shows.allSatisfy { $0.hasPrefix(WatchProgramPins.prefix) }
+    }
+
+    /// A repo file seen for the first time that the remote's default branch already has, as an
+    /// edit of that version: a new worktree or clone brings its committed files, so only lines the
+    /// committed file lacks are news. Nil when nothing new is left.
+    static func edit(of c: WatchAutostartChange, committed: Data) -> WatchAutostartChange? {
+        let known = Set(extract(committed, path: c.path).map { WatchRedact.text($0.trimmingCharacters(in: .whitespaces)) })
+        var edit = c
+        edit.kind = .changed
+        edit.shows = c.shows.filter { !known.contains($0) }
+        return edit.shows.isEmpty ? nil : edit
     }
 
     static let claudeHelperKeys = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"]

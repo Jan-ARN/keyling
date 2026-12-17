@@ -1,24 +1,45 @@
 import Foundation
 
-/// Whether a repo's skill, command or workflow came with a clone or pull: every file in it is as committed
-/// in HEAD, and the commit that last changed it is on the remote's default branch. Not a remote
-/// branch at large: an agent can push one of its own.
+/// Whether a repo file Watch looks at (a skill, command, workflow, MCP or editor config) came with
+/// a clone or pull: every file in it is as committed in HEAD, and the commit that last changed it
+/// is on the remote's default branch. Not HEAD alone, nor a remote branch at large: a worm commits
+/// locally, and an agent can push a branch of its own and track it.
 enum WatchSkillOrigin {
     /// Files macOS drops into folders by itself.
     static let ignoredNames: Set = [".DS_Store"]
+    static let defaultBranch = "refs/remotes/origin/HEAD"
 
-    static func cameFromRemote(_ path: String) -> Bool {
+    /// The checkout a watched repo path belongs to, and the path within it.
+    static func split(_ path: String) -> (checkout: String, relative: String)? {
+        if let file = WatchDevHooks.repoFiles.first(where: { path.hasSuffix("/" + $0) }) {
+            return (String(path.dropLast(file.count + 1)), file)
+        }
         // A workflow in a Claude Code worktree (repo/.claude/worktrees/x/.github/…) belongs to x.
         let marker = path.contains("/.github/workflows/") ? "/.github/" : "/.claude/"
-        guard let checkoutEnd = path.range(of: marker, options: .backwards) else { return false }
-        let checkout = String(path[..<checkoutEnd.lowerBound])
-        let relative = String(path[checkoutEnd.lowerBound...].dropFirst())
-        guard let tree = committedBlobs(checkout: checkout, relative: relative), !tree.isEmpty,
+        guard let end = path.range(of: marker, options: .backwards) else { return nil }
+        return (String(path[..<end.lowerBound]), String(path[end.lowerBound...].dropFirst()))
+    }
+
+    static func cameFromRemote(_ path: String) -> Bool {
+        guard let (checkout, relative) = split(path),
+              let tree = committedBlobs(checkout: checkout, relative: relative), !tree.isEmpty,
               let onDisk = regularFiles(path, relative: relative), Set(onDisk) == Set(tree.keys),
               let hashes = git(checkout, ["hash-object", "--no-filters", "--"] + onDisk.map { checkout + "/" + $0 }),
               hashes.split(separator: "\n").map(String.init) == onDisk.map({ tree[$0] }),
               let commit = git(checkout, ["rev-list", "-1", "HEAD", "--", relative]), !commit.isEmpty else { return false }
-        return git(checkout, ["merge-base", "--is-ancestor", commit, "refs/remotes/origin/HEAD"]) != nil
+        return git(checkout, ["merge-base", "--is-ancestor", commit, defaultBranch]) != nil
+    }
+
+    /// What the remote's default branch has at `path`: a file's content, empty data for a folder,
+    /// nil when it has nothing there.
+    static func onDefaultBranch(_ path: String) -> Data? {
+        guard let (checkout, relative) = split(path) else { return nil }
+        let object = defaultBranch + ":" + relative
+        switch git(checkout, ["cat-file", "-t", object]) {
+        case "blob": return WatchGitConfig.git(checkout, SafeGit.off + ["cat-file", "blob", object])
+        case "tree": return Data()
+        default: return nil
+        }
     }
 
     /// Path relative to the checkout → blob id, for the regular files HEAD has under `relative`.
