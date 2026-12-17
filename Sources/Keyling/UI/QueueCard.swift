@@ -37,7 +37,7 @@ struct QueueCard: View {
             .padding(.leading, 12)
             .padding(.trailing, 64)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .fieldBanner(mood, lens: .trailing(34), lensHeight: 40, progress: 0.5)
+            .card()
             .padding(4)
             VStack(alignment: .leading, spacing: 10) {
                 VStack(spacing: 0) {

@@ -382,6 +382,17 @@ final class QueuedAlertTests: XCTestCase {
 /// KEYLING_RENDER=1 and KEYLING_RENDER_DIR are set.
 @MainActor
 final class QueueCardRenderTests: XCTestCase {
+    func testHomePulsesWhenTheQueueMoves() {
+        func entry(_ id: Int, _ kind: QueueEntry.Outcome.Kind? = nil) -> QueueEntry {
+            QueueEntry(id: id, intent: .merge(repo: "a/b", number: id, method: "squash", headSha: "s"), secretId: "gh", digest: "d",
+                       caller: .claudeCode, askedBy: "x", asked: Date(), outcome: kind.map { .init(kind: $0, text: "", at: Date()) })
+        }
+        XCTAssertEqual(HomeView.pulse(from: [], to: [entry(1)], id: 1), FieldPulse(id: 1, tone: .accent, amp: 0.6))
+        XCTAssertEqual(HomeView.pulse(from: [entry(1)], to: [entry(1, .done)], id: 2), FieldPulse(id: 2, tone: .green, amp: 0.7))
+        XCTAssertNil(HomeView.pulse(from: [entry(1)], to: [entry(1, .rejected)], id: 3))
+        XCTAssertNil(HomeView.pulse(from: [entry(1)], to: [entry(1)], id: 4))
+    }
+
     func testQueueCard() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["KEYLING_RENDER"] == "1", let path = env["KEYLING_RENDER_DIR"] else { throw XCTSkip("set KEYLING_RENDER=1 and KEYLING_RENDER_DIR") }

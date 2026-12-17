@@ -23,7 +23,7 @@ enum Space: String, CaseIterable, Identifiable {
         case .logins: "person.crop.circle"
         case .secrets: "key"
         case .watch: "shield.lefthalf.filled"
-        case .tools: "hammer"
+        case .tools: "square.grid.2x2"
         }
     }
 
@@ -82,7 +82,8 @@ struct Rail: View {
         .padding(.bottom, 12)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
-        .background(Theme.sidebar)
+        // The mockup's rgba(13,15,18,.78): the window's field shows through the rail.
+        .background(Theme.sidebar.opacity(0.78))
         .overlay(alignment: .trailing) { Rectangle().fill(Theme.stroke).frame(width: 1) }
     }
 
@@ -212,7 +213,7 @@ struct SpaceList<Rows: View>: View {
         }
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.sidebar.opacity(0.55))
+        .background(Theme.sidebar.opacity(0.6))
         .overlay(alignment: .trailing) { Rectangle().fill(Theme.stroke).frame(width: 1) }
     }
 }

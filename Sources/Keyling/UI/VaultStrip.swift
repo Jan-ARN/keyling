@@ -46,15 +46,11 @@ struct VaultStrip: View {
         .frame(height: Self.height)
         .frame(maxWidth: .infinity)
         .background {
-            ZStack {
-                Theme.background
-                if let tint {
-                    LinearGradient(colors: [tint.opacity(0.08), tint.opacity(0)], startPoint: .leading,
-                                   endPoint: UnitPoint(x: 0.5, y: 0.5))
-                }
+            if let tint {
+                LinearGradient(colors: [tint.opacity(0.08), tint.opacity(0)], startPoint: .leading,
+                               endPoint: UnitPoint(x: 0.5, y: 0.5))
             }
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
         .animation(Motion.change, value: open.map(\.id))
         .animation(Motion.fade, value: alerts > 0)
     }

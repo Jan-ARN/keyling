@@ -68,12 +68,12 @@ extension View {
         .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .strokeBorder(Theme.stroke, lineWidth: 0.5)
+                .strokeBorder(Theme.stroke, lineWidth: 1)
         }
         .background {
+            // The mockup's glass-strong card, rgba(18,20,24,.86): the window's field shows through.
             RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-                .fill(Theme.surface)
-                .shadow(color: Theme.shadow, radius: 10, y: 3)
+                .fill(Theme.surface.opacity(0.86))
         }
     }
 }

@@ -74,7 +74,7 @@ enum TouchIDPanelState: Equatable {
 
     var mood: LivingField.Mood {
         switch self {
-        case .waiting: .locked
+        case .waiting: .scanning
         case .approved: .success
         case .refused, .timedOut: .failure
         }
