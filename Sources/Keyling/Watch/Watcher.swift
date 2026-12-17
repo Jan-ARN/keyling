@@ -492,7 +492,7 @@ final class Watcher {
             if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
-            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill { continue }
+            if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill || kind == .workflow { continue }
             let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
             if WatchAllowlist.allows(rules, subject) { continue }
             if kind == .claudeSkill {
@@ -500,6 +500,7 @@ final class Watcher {
                 skills.append(change)
                 continue
             }
+            if kind == .workflow, skillCameFromRemote(change.path) { continue }
             var d = WatchDevHooks.describe(change)
             let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
             // `brew trust x` typed in a terminal a moment ago: The user knows.
@@ -508,7 +509,7 @@ final class Watcher {
                 d.severity = .info
             }
             record(WatchEvent(date: now, detector: isBrew ? .installs : .autostart, severity: d.severity, title: d.title, detail: d.detail,
-                              file: kind == .brewTaps ? nil : change.path,
+                              file: kind == .brewTaps || kind == .claudePlugin ? nil : change.path,
                               suggestedRule: change.kind == .removed || d.severity == .info ? nil
                                   : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made"),
                               critical: kind == .wormFile ? true : nil))
@@ -520,6 +521,7 @@ final class Watcher {
                               suggestedRule: group.count == 1
                                   ? WatchRule(detector: .autostart, program: group[0].path, fileHash: group[0].hash, note: "change I made") : nil))
         }
+        noteUnpinnedServers(current, now: now)
         for (prefix, change) in binChanges {
             let event = WatchBrew.event(for: change, prefix: prefix, now: now)
             let subject = WatchSubject(detector: .installs, program: prefix + "/bin/" + change.name, arguments: [change.now])
@@ -528,6 +530,24 @@ final class Watcher {
         }
         flushBanners()
         if !result.changes.isEmpty || !binChanges.isEmpty { push() }
+    }
+
+    /// MCP servers `npx` or `uvx` fetch without an exact version run whatever was published last.
+    /// Not an attack, so one info event per newly unpinned server, never a banner.
+    private func noteUnpinnedServers(_ current: [String: Data], now: Date) {
+        let lines = current.filter { WatchDevHooks.kind(of: $0.key) == .mcp }
+            .flatMap { String(decoding: $0.value, as: UTF8.self).split(separator: "\n").map(String.init) }
+        let unpinned = Set(WatchDevHooks.unpinnedServers(lines))
+        let fresh = unpinned.subtracting(baseline.unpinnedMCP ?? []).sorted()
+        if baseline.unpinnedMCP != unpinned.sorted() {
+            baseline.unpinnedMCP = unpinned.sorted()
+            WatchFiles.save(baseline, to: paths.baseline)
+        }
+        guard !fresh.isEmpty else { return }
+        record(WatchEvent(date: now, detector: .autostart, severity: .info,
+                          title: fresh.count == 1 ? "MCP server \(fresh[0]) runs an unpinned package" : "\(fresh.count) MCP servers run unpinned packages",
+                          detail: "\(fresh.prefix(8).joined(separator: ", ")): npx or uvx fetch the newest release on each start, so a hijacked release runs at once. Pin an exact version (name@1.2.3).",
+                          file: nil))
     }
 
     /// /opt/homebrew/bin (and /usr/local/bin under an Intel Homebrew): a link that leaves the
