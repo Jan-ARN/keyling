@@ -133,6 +133,25 @@ enum AgentRules {
     `keyling status` shows what is unlocked. `keyling rules --json` gives this list for programs.
     """
 
+    /// `keyling rules --brief`, the SessionStart hook in sandbox mode: the rules agents trip on most,
+    /// told before the first refusal. Every session pays for it in context, so it stays short.
+    static var brief: String {
+        """
+        Keyling guards this session (`keyling rules` has the full list). Get these right the first time:
+        - git checkout/switch/pull/merge/rebase/stash: in a call of git commands and read-only programs only \
+        (ls, echo, grep, head, tail, wc; pipes into them are fine). No loops, variables, $(), cp or build tools in that call.
+        - Delete with a plain `rm <real paths>` in its own Bash call; files git can restore or made this session go through, \
+        others ask the user. Never delete another way after a refusal.
+        - Don't save by renaming over a file (perl -pi, swift format -i, mv over a file): use the Edit tool. `sed -i` works.
+        - `swift build` and `swift test` need --disable-sandbox. xcodebuild can't run here: ask the user.
+        - ps and top can't start: use `pgrep -fl <name>`.
+        - gh "is locked" or "Needs the user": tell the user and wait. "queued for the user's approval as #N": not done yet; \
+        carry on with other work and don't retry.
+        - "Operation not permitted" is Keyling's sandbox, not a broken disk.
+
+        """
+    }
+
     static func text(_ rules: [Rule] = all) -> String {
         var out = intro + "\n"
         for rule in rules {

@@ -14,6 +14,8 @@ enum ClaudeSetup {
         /// Tools the matcher must cover for the hook to count as set up.
         var tools: [String]
         var command: String
+        /// Words after the command, as in `rules --brief`.
+        var arguments: String? = nil
         var timeout: Int?
         var purpose: String
     }
@@ -28,9 +30,12 @@ enum ClaudeSetup {
              purpose: "tells the agent when the sandbox refused something")
     }
 
+    static let sessionBrief = Hook(event: "SessionStart", matcher: nil, tools: [], command: AgentRules.command, arguments: "--brief",
+                                   timeout: 5, purpose: "tells each new session the sandbox rules agents trip on")
+
     static func hooks(_ mode: Mode) -> [Hook] {
         switch mode {
-        case .sandbox: [deleteGuard, sandboxHint("PostToolUse"), sandboxHint("PostToolUseFailure"), promptCheck]
+        case .sandbox: [deleteGuard, sandboxHint("PostToolUse"), sandboxHint("PostToolUseFailure"), promptCheck, sessionBrief]
         case .popup: [deleteGuard, promptCheck]
         case .off: []
         }
@@ -81,7 +86,8 @@ enum ClaudeSetup {
                 .contains { Doctor.keylingHook($0.command) == hook.command }
             guard !present else { continue }
             bytes = try insert(item: group(hook), at: ["hooks", hook.event], in: bytes)
-            changes.append("+ \(hook.event)\(hook.matcher.map { " (\($0))" } ?? ""): keyling \(hook.command) (\(hook.purpose))")
+            changes.append("+ \(hook.event)\(hook.matcher.map { " (\($0))" } ?? ""): keyling \(hook.command)"
+                + (hook.arguments.map { " " + $0 } ?? "") + " (\(hook.purpose))")
         }
         guard !changes.isEmpty else { return Plan(edited: original, changes: []) }
         let edited = Data(bytes)
@@ -118,7 +124,8 @@ enum ClaudeSetup {
     }
 
     private static func group(_ hook: Hook) -> Node {
-        var entry: [(String, Node)] = [("type", .string("command")), ("command", .string(program + " " + hook.command))]
+        var entry: [(String, Node)] = [("type", .string("command")),
+                                       ("command", .string(program + " " + hook.command + (hook.arguments.map { " " + $0 } ?? "")))]
         if let timeout = hook.timeout { entry.append(("timeout", .number(timeout))) }
         var members: [(String, Node)] = hook.matcher.map { [("matcher", .string($0))] } ?? []
         members.append(("hooks", .array([.object(entry)])))

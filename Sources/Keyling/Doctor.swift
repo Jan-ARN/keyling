@@ -91,7 +91,7 @@ enum Doctor {
     }
 
     /// Keyling's hook commands that Claude Code's settings may name.
-    static let hookCommands: Set = [DeleteGuard.command, SandboxHint.command, PromptGuard.command]
+    static let hookCommands: Set = [DeleteGuard.command, SandboxHint.command, PromptGuard.command, AgentRules.command]
 
     /// The hook a Claude Code command runs when its program is keyling (or devlogin, the old
     /// name) and its first argument one of `hookCommands`; else nil. Shared with uninstall, so
@@ -217,6 +217,16 @@ enum Doctor {
         return Check(.ok, name, "agents are told what to do when the sandbox refuses something")
     }
 
+    /// With the sandbox on, each session should hear the few rules agents trip on before the first refusal.
+    static func sessionBriefCheck(_ settings: [String: Any]?) -> Check {
+        let name = "Session brief"
+        guard hookEntries(settings ?? [:], event: "SessionStart").contains(where: { keylingHook($0.command) == AgentRules.command }) else {
+            return Check(.fix, name, "not in ~/.claude/settings.json, so agents learn the sandbox rules only from refusals; "
+                + "the user runs `keyling setup claude`")
+        }
+        return Check(.ok, name, "each Claude Code session starts with the sandbox rules (keyling rules --brief)")
+    }
+
     /// Claude Code's matcher: empty or "*" is every tool, else a regular expression over the tool name.
     static func matches(_ matcher: String?, tool: String) -> Bool {
         guard let matcher, !matcher.isEmpty, matcher != "*" else { return true }
@@ -305,7 +315,10 @@ enum Doctor {
                                        home: home, installed: installed, resolve: resolvedPath,
                                        isSigned: { CodeHash.ofFile($0) != nil }))
         checks.append(deleteHookCheck(settingsObject, home: home, installed: installed, resolve: resolvedPath))
-        if (settingsObject?["env"] as? [String: Any])?[shellPrefixKey] != nil { checks.append(sandboxHintCheck(settingsObject)) }
+        if (settingsObject?["env"] as? [String: Any])?[shellPrefixKey] != nil {
+            checks.append(sandboxHintCheck(settingsObject))
+            checks.append(sessionBriefCheck(settingsObject))
+        }
         checks.append(toolCheck("trufflehog", path: KeyScan.trufflehog(), missing: "not installed; `keyling scan` and Watch's daily scan need it"))
         checks.append(toolCheck("adb", path: FillTools.adbCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
                                 missing: "not found; Android fill needs it"))
