@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds build/Keyling.app. `./build.sh install` also copies it to ~/Applications, links the CLI
-# to ~/.local/bin/keyling (and ~/.local/bin/devlogin for old scripts), and replaces the old
-# ~/Applications/DevLogin.app.
+# to ~/.local/bin/keyling (and updates ~/.local/bin/devlogin where an install from before the
+# rename made it), and replaces the old ~/Applications/DevLogin.app.
 #
 # `./build.sh update --pid <app pid> --expect <commit> [--source <checkout>]` is what Keyling's
 # "Update and Restart" runs (Updater.swift): it builds only that exact commit (in the checkout or in
@@ -169,8 +169,8 @@ link_clis() {
     ln -sf "$BIN" ~/.local/bin/keyling
     # Claude Code's CLAUDE_CODE_SHELL_PREFIX: the same binary, started under this name, sandboxes each command.
     ln -sf "$BIN" ~/.local/bin/keyling-shell
-    # Old scripts still call devlogin.
-    ln -sf "$BIN" ~/.local/bin/devlogin
+    # Installs from before the rename have a devlogin link that old scripts call; new ones get none.
+    if [[ -L ~/.local/bin/devlogin ]]; then ln -sf "$BIN" ~/.local/bin/devlogin; fi
     # The gh wrapper is written by hand; point it at the new binary only if it is ours.
     GH_WRAPPER=~/.local/bin/gh
     if [[ -f $GH_WRAPPER && ! -L $GH_WRAPPER ]] \

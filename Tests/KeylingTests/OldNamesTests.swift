@@ -2,6 +2,14 @@ import XCTest
 @testable import Keyling
 
 final class OldNamesTests: XCTestCase {
+    /// New items say Keyling in Keychain Access; the services, which stored items are found by, keep the old name.
+    func testNewKeychainItemsAreLabelledKeyling() {
+        XCTAssertEqual(KeychainRecordStore.label("gh"), "Keyling secret: gh")
+        XCTAssertEqual(Keychain.accountDescription, "Keyling account")
+        XCTAssertEqual(Keychain.service, "dev-login")
+        XCTAssertEqual(Secrets.service, "dev-login-secret")
+    }
+
     func testNewEnvNameWinsAndOldOneStillWorks() {
         XCTAssertEqual(KeylingEnv.value("NO_PROMPT", in: ["DEVLOGIN_NO_PROMPT": "1"]), "1")
         XCTAssertEqual(KeylingEnv.value("NO_PROMPT", in: ["KEYLING_NO_PROMPT": "0", "DEVLOGIN_NO_PROMPT": "1"]), "0")

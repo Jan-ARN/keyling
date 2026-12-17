@@ -324,11 +324,13 @@ enum Keychain {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 
+    /// Keychain Access's "Kind" for a login. Older items say "Dev Login account" until they are next saved.
+    static let accountDescription = "Keyling account"
+
     private static func attributes(_ account: Account) -> [String: Any] {
         [
             kSecAttrLabel as String: account.name.isEmpty ? account.id : account.name,
-            // Matches the description of the items already stored.
-            kSecAttrDescription as String: "Dev Login account",
+            kSecAttrDescription as String: accountDescription,
             kSecAttrGeneric as String: (try? JSONEncoder().encode(account.meta)) ?? Data(),
         ]
     }
