@@ -168,6 +168,20 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(add(queue(), comment), 2)
     }
 
+    func testAnUnreadableFileIsKeptAsideAndNumbersAreNotReused() throws {
+        var notes: [String] = []
+        let q = GitHubQueue(path: path, now: { self.clock }, log: { _, _, _ in }, note: { notes.append($0) })
+        for n in 1...5 { XCTAssertEqual(add(q, .comment(repo: "a/b", number: n, body: "x")), n) }
+        let good = try Data(contentsOf: URL(fileURLWithPath: path))
+        try Data(good.prefix(good.count / 2)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(q, comment), 6, "the agent remembers the numbers it gave out")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path + ".bad")), good.prefix(good.count / 2))
+        XCTAssertEqual(notes.count, 1, notes.description)
+
+        try (Data(contentsOf: URL(fileURLWithPath: path)) + Data("}".utf8)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(queue(), comment), 7, "after a restart the numbers come from what is still readable in the file")
+    }
+
     func testAFullQueueRefuses() {
         let q = queue()
         for n in 1...GitHubQueue.maxWaiting { XCTAssertNotNil(add(q, .comment(repo: "a/b", number: n, body: "x"))) }

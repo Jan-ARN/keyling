@@ -40,13 +40,27 @@ struct QueueFile: Codable, Equatable {
     /// After this an entry is gone, waiting or not.
     static let lifetime: TimeInterval = 24 * 3600
 
-    static func load(from path: String = path, now: Date = Date()) -> QueueFile {
+    /// An empty queue when there is no file; an error when there is one that can't be read.
+    static func read(from path: String = path, now: Date = Date()) throws -> QueueFile {
+        guard let data = FileManager.default.contents(atPath: path) else { return QueueFile() }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
-        guard let data = FileManager.default.contents(atPath: path), var file = try? decoder.decode(QueueFile.self, from: data)
-        else { return QueueFile() }
+        var file = try decoder.decode(QueueFile.self, from: data)
         file.entries.removeAll { now.timeIntervalSince($0.asked) >= lifetime || $0.asked > now.addingTimeInterval(60) }
         return file
+    }
+
+    static func load(from path: String = path, now: Date = Date()) -> QueueFile { (try? read(from: path, now: now)) ?? QueueFile() }
+
+    /// The next id after every number still legible in a file that no longer decodes.
+    static func nextId(salvagedFrom data: Data) -> Int {
+        let text = String(decoding: data, as: UTF8.self)
+        let pattern = try! NSRegularExpression(pattern: #""(nextId|id)"\s*:\s*([0-9]{1,9})"#)
+        return pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reduce(1) { next, match in
+            guard let key = Range(match.range(at: 1), in: text), let number = Range(match.range(at: 2), in: text).flatMap({ Int(text[$0]) })
+            else { return next }
+            return max(next, text[key] == "nextId" ? number : number + 1)
+        }
     }
 
     func save(to path: String = path) throws {
@@ -68,15 +82,20 @@ final class GitHubQueue {
     private let lock = NSLock()
     /// Ids being sent now: a second approval (the menu and the CLI at once) can't send them again.
     private var running: Set<Int> = []
+    /// The next id as far as this agent knows, so a file that went missing or unreadable can't hand out a number again.
+    private var nextId = 1
     private let path: String
     private let now: () -> Date
     private let log: (QueueEntry, QueueEntry.Outcome.Kind, _ status: Int) -> Void
+    private let note: (String) -> Void
 
     init(path: String = QueueFile.path, now: @escaping () -> Date = Date.init,
-         log: @escaping (QueueEntry, QueueEntry.Outcome.Kind, Int) -> Void = GitHubQueue.writeLog) {
+         log: @escaping (QueueEntry, QueueEntry.Outcome.Kind, Int) -> Void = GitHubQueue.writeLog,
+         note: @escaping (String) -> Void = AgentNotify.log) {
         self.path = path
         self.now = now
         self.log = log
+        self.note = note
     }
 
     /// One proxy.log line per outcome, with GitHub's status when it was sent (else 0).
@@ -88,11 +107,26 @@ final class GitHubQueue {
 
     private func change<T>(_ body: (inout QueueFile) -> T) -> T {
         lock.withLock {
-            var file = QueueFile.load(from: path, now: now())
+            var file: QueueFile
+            do { file = try QueueFile.read(from: path, now: now()) } catch {
+                file = keepUnreadable(error)
+            }
+            file.nextId = max(file.nextId, nextId)
             let result = body(&file)
+            nextId = file.nextId
             do { try file.save(to: path) } catch { AgentNotify.log("the GitHub queue was not saved: \(error)") }
             return result
         }
+    }
+
+    /// Its entries are lost to the queue, but the bytes stay in `<file>.bad` for the user to look at.
+    private func keepUnreadable(_ error: Error) -> QueueFile {
+        let data = FileManager.default.contents(atPath: path) ?? Data()
+        do { try WatchFiles.write(data, to: path + ".bad") } catch { note("the unreadable GitHub queue was not kept: \(error)") }
+        note("the GitHub queue file could not be read (\(error)); its waiting entries are dropped, a copy is in \(QueueFile.fileName).bad")
+        var file = QueueFile()
+        file.nextId = QueueFile.nextId(salvagedFrom: data)
+        return file
     }
 
     var entries: [QueueEntry] { lock.withLock { QueueFile.load(from: path, now: now()).entries } }
