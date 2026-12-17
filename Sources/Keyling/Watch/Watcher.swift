@@ -189,7 +189,7 @@ final class Watcher {
             every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
             every(1, leeway: 0.2) { [weak self] in self?.checkDecoys() }
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
-            every(300, leeway: 30) { [weak self] in
+            every(Self.fullPassSeconds, leeway: Self.fullPassLeeway) { [weak self] in
                 self?.checkAutostart(silent: false)
                 self?.checkDevHooks(silent: false) // repos: a git pull can bring a hook
             }
@@ -202,6 +202,9 @@ final class Watcher {
             push()
         }
     }
+
+    static let fullPassSeconds: Double = 300
+    static let fullPassLeeway: Double = 30
 
     private func every(_ seconds: Double, leeway: Double, _ work: @escaping () -> Void) {
         let timer = DispatchSource.makeTimerSource(queue: queue)

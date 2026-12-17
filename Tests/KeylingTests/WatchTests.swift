@@ -928,6 +928,11 @@ final class RepoGitConfigTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
     }
 
+    /// At 290 s the cache ran out just before each 300 s pass, so every pass ran git once per repo.
+    func testTheCacheOutlivesTheFullPass() {
+        XCTAssertGreaterThan(WatchGitConfig.cacheSeconds, Watcher.fullPassSeconds + Watcher.fullPassLeeway)
+    }
+
     func testNullOutputIsParsedAndOtherScopesAreDropped() {
         let output = "local\0file:.git/config\0core.fsmonitor\n/tmp/x\nsecond line\0"
             + "command\0command line:\0core.fsmonitor\nfalse\0"
