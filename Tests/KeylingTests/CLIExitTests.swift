@@ -183,6 +183,19 @@ final class ExitKindPathTests: XCTestCase {
     }
 }
 
+final class UsersTerminalTests: XCTestCase {
+    func testConfirmReadsTheAnswerOnlyFromATerminal() throws {
+        XCTAssertThrowsError(try UsersTerminal.confirm("Write?", yes: false, isTerminal: false, read: { XCTFail("read a pipe"); return "y" })) {
+            XCTAssertTrue("\($0)".contains("--yes"), "\($0)")
+            XCTAssertEqual(ExitKind.of($0), .usage)
+        }
+        XCTAssertTrue(try UsersTerminal.confirm("Write?", yes: true, isTerminal: false, read: { XCTFail("asked despite --yes"); return nil }))
+        XCTAssertTrue(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { "Y" }))
+        XCTAssertFalse(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { "" }))
+        XCTAssertFalse(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { nil }))
+    }
+}
+
 final class CLIHelpTests: XCTestCase {
     func testHelpIsOnlyBeforeDoubleDash() {
         XCTAssertEqual(CLIHelp.request(["scan", "--help"]), ["scan"])

@@ -208,13 +208,9 @@ enum Uninstall {
             print("If Keyling still shows in System Settings › General › Login Items, remove it there.")
         }
         guard !removals.isEmpty else { return }
-        if !args.flags.contains("yes") {
-            guard isatty(0) == 1 else { throw CLIError("no terminal to confirm in; pass --yes to remove without asking", kind: .usage) }
-            print("Remove these? [y/N] ", terminator: "")
-            guard let answer = readLine(), ["y", "yes"].contains(answer.lowercased()) else {
-                print("Nothing removed.")
-                return
-            }
+        guard try UsersTerminal.confirm("Remove these?", yes: args.flags.contains("yes")) else {
+            print("Nothing removed.")
+            return
         }
         Agent.shutdown()
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: BuildIdentity.bundleID)

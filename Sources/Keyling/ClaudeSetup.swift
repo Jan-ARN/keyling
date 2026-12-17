@@ -318,12 +318,9 @@ enum ClaudeSetup {
         print("keyling setup claude --mode \(mode.rawValue) changes ~/.claude/settings.json:")
         print(plan.changes.map { "  " + $0 }.joined(separator: "\n"))
         print("Everything else in the file stays as it is.")
-        if !args.flags.contains("yes") {
-            print("Write these changes? [y/N] ", terminator: "")
-            guard let answer = readLine(), ["y", "yes"].contains(answer.lowercased()) else {
-                print("Nothing changed.")
-                return
-            }
+        guard try UsersTerminal.confirm("Write these changes?", yes: args.flags.contains("yes")) else {
+            print("Nothing changed.")
+            return
         }
         try write(plan, settings: settings)
         print("Done. Restart open Claude Code sessions: running ones keep the old settings. `keyling doctor` checks the rest.")
