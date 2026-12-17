@@ -51,7 +51,7 @@ enum ClaudeSetup {
 
     /// The settings in `mode`. `data` nil is a missing file. Throws when the settings are not a JSON
     /// object, or hold a shell prefix that is not Keyling's and sandbox mode would replace it.
-    static func plan(_ data: Data?, mode: Mode, home: String) throws -> Plan {
+    static func plan(_ data: Data?, mode: Mode, home: String, resolve: @escaping (String) -> String? = Doctor.resolvedPath) throws -> Plan {
         let original = data ?? Data("{}\n".utf8)
         guard let object = Doctor.settingsObject(original) else { throw CLIError("~/.claude/settings.json is not a JSON object") }
         let wanted = hooks(mode)
@@ -66,7 +66,9 @@ enum ClaudeSetup {
             },
             hook: { event, matcher, hook in
                 guard let command = ClaudeSettings.hookCommand(hook), let name = Doctor.keylingHook(command) else { return false }
-                return !wanted.contains { $0.event == event && $0.command == name && conforms(command, matcher: matcher, to: $0) }
+                return !wanted.contains { wanted in
+                    wanted.event == event && wanted.command == name && conforms(command, matcher: matcher, to: wanted, home: home, resolve: resolve)
+                }
             })
         var changes = removals(object, selection: selection)
         var bytes = [UInt8](original)
@@ -89,10 +91,11 @@ enum ClaudeSetup {
         return Plan(edited: edited, changes: changes)
     }
 
-    /// A full path to the program and a matcher that covers every tool the hook guards.
-    static func conforms(_ command: String, matcher: String?, to hook: Hook) -> Bool {
-        let program = Doctor.hookWords(command)[0]
-        return (program.hasPrefix("/") || program.hasPrefix("~/")) && hook.tools.allSatisfy { Doctor.matches(matcher, tool: $0) }
+    /// A full path that leads to the installed app, and a matcher that covers every tool the hook guards.
+    static func conforms(_ command: String, matcher: String?, to hook: Hook, home: String, resolve: (String) -> String?) -> Bool {
+        let path = Doctor.hookProgram(command, home: home)
+        return path.hasPrefix("/") && resolve(path) != nil && resolve(path) == resolve(Doctor.installedBinary(home: home))
+            && hook.tools.allSatisfy { Doctor.matches(matcher, tool: $0) }
     }
 
     private static func isFullPath(_ value: JSONSpan) -> Bool {
@@ -265,7 +268,7 @@ enum ClaudeSetup {
                            kind: .needsUser)
         }
         if mode != .off {
-            let installed = Doctor.resolvedPath(home + "/Applications/Keyling.app/Contents/MacOS/keyling")
+            let installed = Doctor.resolvedPath(Doctor.installedBinary(home: home))
             let links = ["keyling"] + (mode == .sandbox ? [ShellSandbox.executableName] : [])
             for name in links where installed == nil || Doctor.resolvedPath(home + "/.local/bin/" + name) != installed {
                 throw CLIError("~/.local/bin/\(name) does not lead to the installed Keyling; run ./build.sh install first", kind: .needsUser)

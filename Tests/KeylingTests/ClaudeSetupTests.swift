@@ -117,6 +117,22 @@ final class ClaudeSetupTests: XCTestCase {
         XCTAssertFalse(text.contains(SandboxCLI.parkedKey))
     }
 
+    /// A full path that no longer leads to the installed app (an old name, an old build) is
+    /// replaced, so doctor does not flag what setup just kept.
+    func testReplacesKeylingHooksThatLeadElsewhere() throws {
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        let matcher = try XCTUnwrap(ClaudeSetup.deleteGuard.matcher)
+        try """
+        {"hooks":{"PreToolUse":[{"matcher":"\(matcher)","hooks":[{"type":"command","command":"~/.local/bin/devlogin delete-guard"}]}],
+         "UserPromptSubmit":[{"hooks":[{"type":"command","command":"/old/build/keyling prompt-check"}]}]}}
+        """.write(toFile: settings, atomically: false, encoding: .utf8)
+        let changes = try setup(.popup)
+        XCTAssertTrue(changes.contains("- PreToolUse (\(matcher)): ~/.local/bin/devlogin delete-guard"), "\(changes)")
+        XCTAssertTrue(changes.contains("- UserPromptSubmit: /old/build/keyling prompt-check"), "\(changes)")
+        assertDoctorAgrees(.popup)
+        XCTAssertEqual(try setup(.popup), [])
+    }
+
     func testRefusesAnotherShellPrefixLinksAndAMissingInstall() throws {
         try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
         try #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/usr/local/bin/other"}}"#.write(toFile: settings, atomically: false, encoding: .utf8)

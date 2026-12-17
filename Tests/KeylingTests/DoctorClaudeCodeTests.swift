@@ -41,6 +41,10 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertTrue(bashOnly.detail.contains("leaves out Write, Edit, MultiEdit, NotebookEdit"), bashOnly.detail)
         XCTAssertTrue(check(settings("keyling delete-guard"), linked).detail.contains("without a full path"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("is missing"))
+        XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("./build.sh install"), "setup can't fix a broken install")
+        let stale = check(settings("/old/build/keyling delete-guard"), [cli: installed, "/old/build/keyling": "/old/build/keyling"])
+        XCTAssertTrue(stale.detail.contains("the user runs `keyling setup claude`"), stale.detail)
+        XCTAssertTrue(check(settings("/gone/keyling delete-guard"), linked).detail.contains("`keyling setup claude`"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling sandbox-hint"), linked).detail.hasPrefix("not registered"))
         XCTAssertEqual(check(nil).state, .fix)
     }
