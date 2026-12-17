@@ -801,7 +801,7 @@ enum DeleteGuard {
         Keyling stopped this before it ran: git commands that change checked-out files (checkout, switch, merge, pull, rebase, \
         cherry-pick, revert, am, stash) only work in a call of git commands and read-only programs (ls, echo, cat, grep, head, \
         tail, wc, …), chained with &&, || or ;, optionally after a `cd <dir>`. Pipes into those filters, `2>&1` and `>/dev/null` \
-        are fine. No variables, $(), loops, globs or other programs (build tools, cp, rm) in that call; run those separately. \
+        are fine. No `git -c`, variables, $(), loops, globs or other programs (build tools, cp, rm) in that call; run those separately. \
         Run an `rm` in its own call: the user gets a popup for it.
         """ + AgentRules.hint
 

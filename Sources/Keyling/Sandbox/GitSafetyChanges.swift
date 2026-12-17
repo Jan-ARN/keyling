@@ -46,11 +46,8 @@ enum GitSafetyChanges {
     static func predict(_ command: String, cwd: String, home: String, support: String) -> (repo: String, changes: [Change])? {
         guard let repo = ShellSandbox.plainGit(command, cwd: cwd)?.repo, let segments = ShellSandbox.gitSegments(command) else { return nil }
         var moves: [String: (from: String, to: String)] = [:]
-        for segment in segments where segment.words.first == "git" {
-            var words = segment.words
-            if words.count >= 4, words[1] == "-C" { words.removeSubrange(1...2) }
-            guard words.count >= 2 else { continue }
-            let sub = words[1], rest = Array(words.dropFirst(2))
+        for call in segments.compactMap({ ShellSandbox.gitCall($0.words) }) {
+            let sub = call.sub, rest = call.rest
             // A rebase checks the target out first, so it rewrites every file that differs from HEAD;
             // a merge touches only what the incoming side changed.
             let takesIncomingOnly = sub == "merge" || sub == "pull" && !pullRebases(rest, repo: repo, home: home)

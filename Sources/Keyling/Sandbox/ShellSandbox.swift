@@ -336,14 +336,63 @@ enum ShellSandbox {
 
     struct PlainGit: Equatable {
         var repo: String
-        /// `git stash` must also take the changed files away; they go into the stash first.
-        var stashes: Bool
+        /// `git stash` takes away what it saved first: changed files, and with -u or -a more.
+        var stashes: Stash? = nil
         /// A `git commit` chained with && before the first rewrite: what it commits is in git by then.
         var commitsFirst: Commit? = nil
     }
 
-    enum Commit: Equatable {
-        case staged, all
+    enum Stash: Equatable {
+        case changes, untrackedToo, ignoredToo
+    }
+
+    /// `all`: `commit -a` or after `add -u`; `allWithNewFiles`: after `add -A`.
+    enum Commit: Int, Comparable {
+        case staged, all, allWithNewFiles
+        static func < (a: Commit, b: Commit) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// A git command with the global options that only change where it looks or how it prints taken off.
+    struct GitCall: Equatable {
+        var dirs: [String] = []
+        var sub: String
+        var rest: [String]
+        /// `-c key=value`, which can make git run programs.
+        var setsConfig = false
+    }
+
+    /// Nil when the words aren't git or carry another global option (`--git-dir`, `--work-tree`, ...).
+    static func gitCall(_ words: [String]) -> GitCall? {
+        guard words.first == "git" else { return nil }
+        var call = GitCall(sub: "", rest: [])
+        var i = 1
+        while i < words.count {
+            switch words[i] {
+            case "-C", "-c":
+                guard i + 1 < words.count else { return nil }
+                if words[i] == "-C" { call.dirs.append(words[i + 1]) } else { call.setsConfig = true }
+                i += 2
+            case "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs":
+                i += 1
+            case let word where word.hasPrefix("-"):
+                return nil
+            default:
+                call.sub = words[i]
+                call.rest = Array(words[(i + 1)...])
+                return call
+            }
+        }
+        return nil
+    }
+
+    static let treeRewriteCommands = ["checkout", "switch", "merge", "pull", "rebase", "cherry-pick", "revert", "am", "stash"]
+
+    /// Listing stashes, or a new branch where HEAD is (`checkout -b x`, `switch -c x`), leaves the files alone.
+    static func rewritesTree(_ call: GitCall) -> Bool {
+        guard treeRewriteCommands.contains(call.sub) else { return false }
+        if call.sub == "stash", let action = call.rest.first, ["list", "show"].contains(action) { return false }
+        if ["checkout", "switch"].contains(call.sub), call.rest.count == 2, ["-b", "-c", "--create"].contains(call.rest[0]) { return false }
+        return true
     }
 
     struct GitSegment: Equatable {
@@ -436,9 +485,14 @@ enum ShellSandbox {
     /// call, so the sandbox would stop that command half-way.
     static func needsPlainGit(_ command: String) -> Bool {
         let unquoted = command.replacingOccurrences(of: #"'[^']*'|"[^"]*""#, with: "''", options: .regularExpression)
-        guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash(?!\s+(list|show)))(\s|$|;)"#,
+        let options = #"((-C|-c)\s+\S+\s+|-\S+\s+)*"#
+        guard unquoted.range(of: #"(^|[\s;&|(])git\s+"# + options + "(" + treeRewriteCommands.joined(separator: "|") + #")(\s|$|;)"#,
                              options: .regularExpression) != nil else { return false }
         guard let segments = gitSegments(command) else { return true }
+        let calls = segments.map { gitCall($0.words) }
+        if zip(segments, calls).contains(where: { $0.words.first == "git" && $1 == nil }) { return true }
+        guard calls.contains(where: { $0.map(rewritesTree) ?? false }) else { return false }
+        if calls.contains(where: { $0?.setsConfig == true }) { return true }
         let firstGit = segments.firstIndex { $0.words.first == "git" } ?? segments.count
         return segments.enumerated().contains { index, segment in
             let first = segment.words.first ?? ""
@@ -455,39 +509,53 @@ enum ShellSandbox {
         var dir = cwd
         var plain: PlainGit?
         var commits: Commit?
+        var adds: Commit?
         for (index, segment) in segments.enumerated() {
-            var words = segment.words
+            let words = segment.words
             if words.first == "cd" {
                 guard !segments[..<index].contains(where: { $0.words.first == "git" }), segment.movesTheRest else { return nil }
                 dir = resolve(words[1], from: dir)
                 continue
             }
-            if let first = words.first, readOnlyPrograms.contains(first) {
-                if plain == nil, !segment.afterAnd, index > 0 { commits = nil }
-                continue
-            }
-            guard words.first == "git", words.count >= 2 else { return nil }
-            var here = dir
-            if words[1] == "-C" {
-                guard words.count >= 4 else { return nil }
-                here = resolve(words[2], from: dir)
-                words.removeSubrange(1...2)
-            }
-            let sub = words[1], rest = Array(words.dropFirst(2))
+            // Before the first rewrite, a link that runs whatever happened before cuts the chain of add and commit.
+            let chained = index == 0 || segment.afterAnd
+            if plain == nil, !chained { commits = nil; adds = nil }
+            if let first = words.first, readOnlyPrograms.contains(first) { continue }
+            guard let call = gitCall(words), !call.setsConfig else { return nil }
+            let here = call.dirs.reduce(dir) { resolve($1, from: $0) }
+            let sub = call.sub, rest = call.rest
             if gitWorkingTreeCommands.contains(sub) {
                 guard rewritesPlainly(sub, rest, dir: here), let repo = repoRoot(DeleteGuard.canonical(here)),
                       plain == nil || plain?.repo == repo else { return nil }
-                plain = PlainGit(repo: repo, stashes: (plain?.stashes ?? false) || sub == "stash",
+                let stash = sub == "stash" ? stashes(rest) : nil
+                plain = PlainGit(repo: repo, stashes: [plain?.stashes, stash].compactMap { $0 }.first,
                                  commitsFirst: plain == nil ? (segment.afterAnd ? commits : nil) : plain?.commitsFirst)
             } else if !leavesTheTree(sub, rest) {
                 return nil
-            } else if sub == "commit", !segment.piped, plain == nil, index == 0 || segment.afterAnd {
-                commits = commitsAll(rest) ? .all : (commits ?? .staged)
-            } else if plain == nil, !segment.afterAnd, index > 0 {
-                commits = nil
+            } else if plain == nil, chained, !segment.piped, sub == "add" {
+                adds = max(adds ?? .staged, addsAll(rest, here: here) ?? .staged)
+            } else if plain == nil, chained, !segment.piped, sub == "commit" {
+                commits = max(commits ?? .staged, adds ?? .staged, commitsAll(rest) ? .all : .staged)
             }
         }
         return plain
+    }
+
+    /// What `git stash` saves before it takes it away; nil for `pop` and `apply`, which save nothing.
+    private static func stashes(_ rest: [String]) -> Stash? {
+        let action = rest.first { !$0.hasPrefix("-") }
+        guard action == nil || action == "push" || action == "save" else { return nil }
+        if rest.contains(where: { $0 == "-a" || $0 == "--all" }) { return .ignoredToo }
+        if rest.contains(where: { $0 == "-u" || $0 == "--include-untracked" }) { return .untrackedToo }
+        return .changes
+    }
+
+    /// `add -A` (or `.` at the repo's top) stages new files too, `add -u` every change to tracked ones.
+    private static func addsAll(_ rest: [String], here: String) -> Commit? {
+        if rest.contains(where: { $0 == "-A" || $0 == "--all" }) { return .allWithNewFiles }
+        if rest == ["."], repoRoot(DeleteGuard.canonical(here)) == DeleteGuard.canonical(here) { return .allWithNewFiles }
+        if rest.contains(where: { $0 == "-u" || $0 == "--update" }) { return .all }
+        return nil
     }
 
     /// `-a`, `--all`, or `a` in a cluster of short flags before the one taking the message.
@@ -511,17 +579,23 @@ enum ShellSandbox {
     }
 
     /// Words that make a working-tree git command force, discard or run code; also anything starting
-    /// with `-f` or `--exec`.
+    /// with `-f` or `--exec`. (`rebase -x` runs commands too: `runsCommands`.)
     static let forcingGitWords: Set<String> = ["-f", "--force", "-D", "--hard", "drop", "clear", "--discard-changes", "-B", "--ours",
-                                               "--theirs", "remove", "prune", "--", "-c", "--exec", "-x", "deinit"]
+                                               "--theirs", "remove", "prune", "--", "--exec", "deinit"]
+    /// A checkout or switch that discards changes: the delete guard lists the changed files and its
+    /// approved pass lets git replace them; the other files are git's to replace anyway.
+    static let discardingSwitchWords: Set<String> = ["-f", "--force", "--discard-changes"]
 
     private static func rewritesPlainly(_ sub: String, _ rest: [String], dir: String) -> Bool {
-        guard rest.allSatisfy({ !forcingGitWords.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
+        let forcing = { (word: String) in
+            if ["checkout", "switch"].contains(sub), discardingSwitchWords.contains(word) { return false }
+            return forcingGitWords.contains(word) || word.hasPrefix("-f") || word.hasPrefix("--exec")
+        }
+        guard !rest.contains(where: forcing) else { return false }
         if sub == "rebase" && rest.contains(where: runsCommands) { return false }
         if sub == "worktree" && rest.first != "add" { return false }
         // `git stash -q` and `git stash -q pop`: the action is the first word that isn't a flag.
         if sub == "stash", let action = rest.first(where: { !$0.hasPrefix("-") }), !["push", "pop", "apply", "save"].contains(action) { return false }
-        if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
         // `git checkout HEAD .` restores files: a path among the arguments means discarding changes.
         if ["checkout", "switch"].contains(sub),
            rest.contains(where: { $0 == "." || (!$0.hasPrefix("-") && FileManager.default.fileExists(atPath: dir + "/" + $0)) }) { return false }
@@ -580,10 +654,13 @@ enum ShellSandbox {
             let code = record.prefix(2), path = repo + "/" + record.dropFirst(3)
             switch code {
             case "!!" where isFreeToDelete(path.hasSuffix("/") ? String(path.dropLast()) : path, home: home): continue
-            case "!!", "??": keep.insert(path)
+            case "!!":
+                if plain.stashes != .ignoredToo { keep.insert(path) }
+            case "??":
+                if plain.stashes != .untrackedToo && plain.stashes != .ignoredToo && plain.commitsFirst != .allWithNewFiles { keep.insert(path) }
             default:
-                let committed = plain.commitsFirst == .all || (plain.commitsFirst == .staged && code.last == " ")
-                if !plain.stashes && !committed { keep.insert(path) }
+                let committed = plain.commitsFirst.map { $0 >= .all || code.last == " " } ?? false
+                if plain.stashes == nil && !committed { keep.insert(path) }
             }
         }
         // Submodules are repos of their own, with their own uncommitted work.

@@ -202,17 +202,17 @@ final class ShellSandboxTests: XCTestCase {
         let repo = home + "/workspace/app"
         run("cd app && git init -q")
         let top = DeleteGuard.canonical(repo)
-        let plain = ShellSandbox.PlainGit(repo: top, stashes: false)
+        let plain = ShellSandbox.PlainGit(repo: top)
         XCTAssertEqual(ShellSandbox.plainGit("git checkout main", cwd: repo), plain)
         XCTAssertEqual(ShellSandbox.plainGit("cd \(repo) && git pull --rebase", cwd: home), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git checkout main && git pull && git checkout -b fix && git commit -am x", cwd: repo), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git -C app switch main; git status", cwd: home + "/workspace"), plain)
-        XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, true)
-        XCTAssertEqual(ShellSandbox.plainGit("git stash -q && git stash pop -q", cwd: repo)?.stashes, true)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, .changes)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash -q && git stash pop -q", cwd: repo)?.stashes, .changes)
         XCTAssertNil(ShellSandbox.plainGit("git status && git log", cwd: repo), "nothing to rewrite")
-        for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~", "git checkout -f main",
+        for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~",
                         "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | sh", "git stash -q drop",
-                        "git checkout x &", "git reset --hard && git checkout x", "git stash -u", "git -c core.fsmonitor=x checkout y",
+                        "git checkout x &", "git reset --hard && git checkout x", "git -c core.fsmonitor=x checkout y",
                         "git checkout x && cd /", "git restore src && git checkout x"] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
@@ -223,7 +223,7 @@ final class ShellSandboxTests: XCTestCase {
         git("init", "-q")
         let top = DeleteGuard.canonical(repo)
         let failing = #"cd \#(repo) && git commit -q -am "test(personal-chat): drop the mock" && git merge --no-edit origin/perf/x"#
-        XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, stashes: false, commitsFirst: .all))
+        XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, commitsFirst: .all))
         let wrapped = "source /s.sh && eval '" + "git commit -m 'a; b && c' && git merge x".replacingOccurrences(of: "'", with: #"'\''"#)
             + "' < /dev/null && pwd -P >| /tmp/cwd"
         let payload = try XCTUnwrap(ShellSandbox.evalPayload(wrapped))
@@ -378,6 +378,15 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(exists("/workspace/app/.env"), "ignored")
         XCTAssertTrue(exists("/workspace/app/.git/objects"), "history")
         XCTAssertNil(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), "no repo at ~/workspace itself")
+
+        let canonicalApp = DeleteGuard.canonical(app)
+        for command in ["git stash -u", "git add -A && git commit -qm x && git checkout two"] {
+            let saved = try XCTUnwrap(ShellSandbox.plainGitAllowance(command, cwd: app, home: DeleteGuard.canonical(home)), command)
+            XCTAssertFalse(saved.keep.contains(canonicalApp + "/src/new.rs"), "\(command) saves it first")
+            XCTAssertTrue(saved.keep.contains(canonicalApp + "/.env"), "\(command) leaves ignored files")
+        }
+        let popped = try XCTUnwrap(ShellSandbox.plainGitAllowance("git stash pop", cwd: app, home: DeleteGuard.canonical(home)))
+        XCTAssertTrue(popped.keep.contains(canonicalApp + "/src/a.rs"), "pop saves nothing")
     }
 
     /// An approved git change may write exactly the approved safety file, and nothing else protected.

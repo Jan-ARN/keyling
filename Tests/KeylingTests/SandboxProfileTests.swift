@@ -57,6 +57,51 @@ final class SandboxProfileTests: XCTestCase {
         }
     }
 
+    private func tempRepo() throws -> String {
+        let repo = DeleteGuard.canonical(NSTemporaryDirectory()) + "/plain-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: repo) }
+        return repo
+    }
+
+    func testFlagsThatDontForceKeepGitPlain() throws {
+        let repo = try tempRepo()
+        for command in ["git switch -c fix origin/main", "git cherry-pick -x abc", "git --no-pager checkout main", "git -P -C . pull",
+                        "git checkout -f main", "git switch --discard-changes main", "git stash -u"] {
+            XCTAssertEqual(ShellSandbox.plainGit(command, cwd: repo)?.repo, repo, command)
+        }
+        XCTAssertNil(ShellSandbox.plainGit("git checkout -f -- src", cwd: repo))
+        XCTAssertNil(ShellSandbox.plainGit("git --git-dir=x checkout main", cwd: repo))
+    }
+
+    /// Refused before it runs, so the sandbox doesn't stop git half-way.
+    func testGitThatCanOnlyFailHalfWayIsRefusedFirst() {
+        for command in ["git -c core.fsmonitor=x pull", "git --no-pager pull | sh", "npm test && git --no-pager merge x",
+                        "git --work-tree=/tmp checkout main"] {
+            XCTAssertTrue(ShellSandbox.needsPlainGit(command), command)
+        }
+        for command in ["git -c user.name=x commit -m y && npm test", "git --no-pager log | head", "git checkout -b fix && npm i",
+                        "npm i && git switch -c fix"] {
+            XCTAssertFalse(ShellSandbox.needsPlainGit(command), command)
+        }
+    }
+
+    func testWhatAStashSavesAndACommitCovers() throws {
+        let repo = try tempRepo()
+        let plain = { (command: String) in ShellSandbox.plainGit(command, cwd: repo) }
+        XCTAssertEqual(plain("git stash")?.stashes, .changes)
+        XCTAssertEqual(plain("git stash push -u -m wip")?.stashes, .untrackedToo)
+        XCTAssertEqual(plain("git stash --all")?.stashes, .ignoredToo)
+        XCTAssertNil(plain("git stash pop")?.stashes, "pop saves nothing")
+        XCTAssertNil(plain("git stash apply && git checkout main")?.stashes)
+        XCTAssertEqual(plain("git add -A && git commit -m x && git checkout main")?.commitsFirst, .allWithNewFiles)
+        XCTAssertEqual(plain("git add . && git commit -m x && git checkout main")?.commitsFirst, .allWithNewFiles)
+        XCTAssertEqual(plain("git add -u && git commit -m x && git checkout main")?.commitsFirst, .all)
+        XCTAssertEqual(plain("git add src && git commit -m x && git checkout main")?.commitsFirst, .staged)
+        XCTAssertEqual(plain("git add -A; git commit -m x && git checkout main")?.commitsFirst, nil, "the commit may have run alone")
+        XCTAssertEqual(plain("git add -A && git status; git commit -m x && git checkout main")?.commitsFirst, nil)
+    }
+
     func testRebaseRunningCommandsIsNotPlain() throws {
         let repo = NSTemporaryDirectory() + "rebase-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)
