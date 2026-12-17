@@ -1265,6 +1265,17 @@ final class WatchAllowTests: XCTestCase {
         XCTAssertEqual(plist.checkTitle, "New autostart entries")
         XCTAssertTrue(WatchDetector.autostart.explanation.contains("skills"))
     }
+
+    func testEveryKindNamesItsOwnCheck() {
+        let names = WatchDevHooks.Kind.allCases.map(WatchDevHooks.checkName)
+        XCTAssertEqual(Set(names).count, WatchDevHooks.Kind.allCases.count, "\(names)")
+        let event = { (file: String) in WatchEvent(date: Date(), detector: .autostart, severity: .alert, title: "t", detail: "d", file: file) }
+        XCTAssertEqual(event("/u/workspace/app/.github/workflows/release.yml").checkTitle, "New autostart entries (GitHub workflows)")
+        XCTAssertEqual(event("/u/workspace/app/.mcp.json").checkTitle, "New autostart entries (MCP servers)")
+        XCTAssertEqual(event("/u/workspace/app/.claude/settings.json").checkTitle, "New autostart entries (Claude Code hooks)")
+        XCTAssertEqual(event("/u/Library/LaunchAgents/x.plist").checkTitle, "New autostart entries")
+        XCTAssertEqual(event("/u/.zshrc").checkTitle, "New autostart entries")
+    }
 }
 
 /// A clone that brings ten skills is one alert, and skills that came with it from the remote none.

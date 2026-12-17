@@ -10,10 +10,41 @@ import Foundation
 /// many times a minute, or a theme change in settings.json, stays quiet. The lines are compared
 /// like shell startup files: by hash, with added lines shown redacted.
 enum WatchDevHooks {
-    enum Kind: Equatable { case claudeSettings, claudeSkill, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
+    enum Kind: Equatable, CaseIterable { case claudeSettings, claudeSkill, mcp, editorTasks, extensions, gitConfig, repoGitConfig, sshConfig, authorizedKeys,
                                 wormFile, brewEnv, brewTrust, brewTaps, workflow, claudePlugin, browserExtensions }
 
+    /// What a kind watches, shown after the name of the check that filed its event.
+    static func checkName(_ kind: Kind) -> String {
+        switch kind {
+        case .claudeSettings: "Claude Code hooks"
+        case .claudeSkill: "Claude Code skills and commands"
+        case .mcp: "MCP servers"
+        case .editorTasks: "editor tasks"
+        case .extensions: "editor extensions"
+        case .gitConfig: "git config"
+        case .repoGitConfig: "a repo's git config"
+        case .sshConfig: "ssh config"
+        case .authorizedKeys: "ssh authorized keys"
+        case .wormFile: "worm loader files"
+        case .brewEnv: "Homebrew settings"
+        case .brewTrust: "Homebrew trusted taps"
+        case .brewTaps: "Homebrew taps"
+        case .workflow: "GitHub workflows"
+        case .claudePlugin: "Claude Code plugins"
+        case .browserExtensions: "browser extensions"
+        }
+    }
+
     static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
+
+    /// The kind of a path this check watches; nil for others (a LaunchAgent, a shell startup
+    /// file), which `kind(of:)` would file as Claude Code settings.
+    static func watchedKind(of path: String) -> Kind? {
+        let kind = kind(of: path)
+        guard kind == .claudeSettings else { return kind }
+        return path.hasSuffix("/.claude/settings.json") || path.hasSuffix("/.claude/settings.local.json") ? kind : nil
+    }
+
     /// Bump it when a kind is added or a kind's lines change format, and say in `isNew` what the
     /// new version records.
     static let baselineVersion = 8
