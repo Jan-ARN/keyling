@@ -1,8 +1,7 @@
 # Watch
 
 Keyling sits in the menu bar and looks for what infostealers and worms do. When it sees one, the
-icon turns red and you get a notification. Watch warns; it never blocks, except for
-[decoy secrets](#decoy-secrets), which pause what reads them.
+icon turns red and you get a notification. Watch warns; it never blocks or pauses anything.
 
 <p align="center">
   <img src="assets/diagrams/watch-simple.svg" alt="Watch looks at running programs, on-screen windows, autostart entries, dev-tool hooks, Homebrew and the Mac's safety switches. When something acts like an infostealer or a worm, the menu bar icon turns red and a notification says what kind of thing happened. Watch never blocks anything." width="100%">
@@ -32,15 +31,11 @@ stealers and worms look:
 - `~/.ssh/id_ed25519.old` and `~/.passwords.txt`
 
 Each is skipped when the file exists or the app is installed, and the contents are random per Mac.
-When a program reads or copies one, Keyling pauses it within about a second and alerts you. Then:
-
-- **Stop it** ends the program.
-- **Resume** lets it go on, if you know it.
-- **That was me** stops alerting for the same command.
+When a program reads or copies one, Keyling alerts within about a second and names the program
+when it is still running. **Stop it** ends it; **That was me** stops alerting for the same command.
 
 Turning it off deletes the decoys that are still exactly as planted. So does installing the real
-app the decoy pretends to belong to. Keyling never pauses Claude Code, a terminal, or a command you
-typed; it alerts instead.
+app the decoy pretends to belong to.
 
 ## When you get an alert
 

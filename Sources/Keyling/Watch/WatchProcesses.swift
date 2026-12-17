@@ -218,8 +218,6 @@ final class WatchProcessScanner {
         var subject: WatchSubject
         var suggested: WatchRule?
         var critical = false
-        /// Pause this program now (a decoy reader), before anyone looks.
-        var freeze: WatchProcess? = nil
     }
 
     private let source: WatchProcessSource
@@ -471,20 +469,16 @@ final class WatchProcessScanner {
         me.isClaudeCode = !me.isKeyling && isClaudeCode(k.entry, path: k.path)
         guard !me.isKeyling, !chain.contains(where: \.isKeyling) else { return nil }
         let typed = WatchRules.isInteractive(chain, home: home)
-        let target = WatchDecoys.freezeTarget(reader: me, readerSigner: source.signer(k.entry.pid),
-                                              chain: chain.map { ($0, source.signer($0.pid)) }, home: home)
-        let freeze = target.flatMap { t in byPid[t.pid].map { record(known[$0.key] ?? learn($0), chain: []) } }
         let proc = record(k, chain: chain)
         let agent = (me.isClaudeCode || chain.contains(where: \.isClaudeCode)) ? " Claude Code started it: check what it was asked to do." : ""
         return Finding(detector: .decoys, severity: typed ? .info : .alert,
                        title: "\(me.name) \(how) a decoy: ~/\(decoy.path)",
-                       detail: "Keyling planted this fake for stealers; nothing normal touches it."
-                           + (freeze.map { " Keyling paused \($0.name) (pid \($0.pid)). Stop it, or resume it if you know it." } ?? "") + agent,
+                       detail: "Keyling planted this fake for stealers; nothing normal touches it. If you don't know the program, stop it and check what else it read." + agent,
                        process: proc,
                        subject: WatchSubject(detector: .decoys, program: k.path, arguments: proc.arguments),
                        suggested: WatchRule(detector: .decoys, program: WatchRules.versionWildcard(k.path),
                                             argumentsContain: [Self.argumentText(proc.arguments)], note: "decoy read I expected"),
-                       critical: !typed, freeze: freeze)
+                       critical: !typed)
     }
 
     /// Ancestors, nearest first, named and checked for Keyling and Claude Code.

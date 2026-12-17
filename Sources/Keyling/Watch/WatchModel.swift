@@ -54,7 +54,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .installs:
             "Installer commands piped from the internet into a shell, new Homebrew taps and trusted entries, tools in Homebrew's bin folder replaced by something outside Homebrew, and Homebrew's safety settings."
         case .decoys:
-            "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one is paused until you resume or stop it. Off until you turn it on: it adds files to your home folder."
+            "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one makes an alert. Off until you turn it on: it adds files to your home folder."
         }
     }
 }
@@ -91,7 +91,7 @@ struct WatchEvent: Codable, Identifiable, Equatable {
     var seen: Bool = false
     /// What "That was me" would allow. Nil when there is nothing precise to allow.
     var suggestedRule: WatchRule? = nil
-    /// The program Keyling paused (SIGSTOP) for this event, until the user resumes or stops it.
+    /// The program an older Keyling paused (SIGSTOP) for this event, so it can still be resumed.
     var frozen: WatchProcess? = nil
     /// Set by checks whose finding is a stealer's or worm's own move (a loader file, a dead-man
     /// switch, a Homebrew tool swapped for something else, a lookalike brew site). See `rank`.

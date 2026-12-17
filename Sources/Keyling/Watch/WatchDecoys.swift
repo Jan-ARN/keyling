@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Fake wallets, browser logins and credentials in places only stealers and worms look. Reading
-/// one moves its access time; Keyling polls that, finds the reader and pauses it.
+/// one moves its access time; Keyling polls that, names the reader if it can and alerts. It
+/// never pauses anything: by the time a poll sees the read, the file is already gone.
 ///
 /// APFS updates the access time like Linux's relatime: only when it is older than the modification
 /// time. So every decoy is armed with an access time in 2001 and armed again after each trip.
@@ -94,22 +95,6 @@ enum WatchDecoys {
     static func match(_ arguments: [String], planted: [Planted]) -> Planted? {
         let text = arguments.dropFirst().joined(separator: " ").replacingOccurrences(of: "\\ ", with: " ")
         return planted.first { text.contains("/" + $0.lure) }
-    }
-
-    /// Whom to pause for a read: the nearest program in the chain that Apple didn't sign (the
-    /// stealer behind `osascript` or `cp`), else the reader itself. Nothing when Keyling did it, or
-    /// when a person typed it in a terminal; and never Claude Code, a terminal or an app's own
-    /// process, which the alert names instead.
-    static func freezeTarget(reader: WatchProc, readerSigner: WatchSigner, chain: [(proc: WatchProc, signer: WatchSigner)],
-                             home: String = Home.path) -> WatchProc? {
-        if reader.isKeyling || chain.contains(where: { $0.proc.isKeyling }) { return nil }
-        if WatchRules.isInteractive(chain.map(\.proc), home: home) { return nil }
-        for (p, signer) in [(reader, readerSigner)] + chain {
-            if p.isClaudeCode || WatchRules.isTerminal(p) || p.inAppBundle && signer != .unsigned && signer != .adhoc { break }
-            if signer != .apple { return p }
-        }
-        if reader.isClaudeCode || WatchRules.isTerminal(reader) || WatchRules.shells.contains(reader.name) { return nil }
-        return reader
     }
 
     // MARK: Files

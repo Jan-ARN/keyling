@@ -43,9 +43,9 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   in 2001. APFS updates the access time on a read when it is older than the modification time, so
   a poll of `lstat` every second sees any read; Keyling never opens a decoy itself. The reader is
   the process that still has the file open, or one whose arguments name the decoy or its app
-  folder. Keyling pauses (`SIGSTOP`) the nearest program in its chain that Apple didn't sign, or
-  the reader itself. Its own key scan excludes the decoys, and reads in the first two minutes after
-  planting only re-arm them.
+  folder. Keyling alerts and pauses nothing: most readers are gone within milliseconds, and a
+  wrong guess would stop an innocent tool. Its own key scan excludes the decoys, and reads in the
+  first two minutes after planting only re-arm them.
 - **Also:** secret scanners (trufflehog, gitleaks, ...). Every check except decoys is on by
   default and can be switched off. Keys saved in plain text are no longer scanned daily: run
   `keyling scan` when you want to know.

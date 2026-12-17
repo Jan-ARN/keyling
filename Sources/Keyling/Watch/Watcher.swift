@@ -323,9 +323,8 @@ final class Watcher {
                 for name in f.subject.arguments.dropFirst(2) { typedTrust[name.lowercased()] = now }
             }
             guard !WatchAllowlist.allows(rules, f.subject) else { continue }
-            let frozen = f.freeze.flatMap { kill($0.pid, SIGSTOP) == 0 ? $0 : nil }
             record(WatchEvent(date: now, detector: f.detector, severity: f.severity, title: f.title, detail: f.detail,
-                              process: f.process, suggestedRule: f.suggested, frozen: frozen, critical: f.critical ? true : nil))
+                              process: f.process, suggestedRule: f.suggested, critical: f.critical ? true : nil))
         }
     }
 
@@ -351,7 +350,7 @@ final class Watcher {
             let names = tripped.map { "~/" + $0.path }
             record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
                               title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
-                              detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could pause it. Check what ran just now.",
+                              detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could name it. Check what ran just now.",
                               file: home + "/" + tripped[0].path, critical: true))
         }
         flushBanners()
