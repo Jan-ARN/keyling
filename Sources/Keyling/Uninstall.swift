@@ -31,7 +31,8 @@ enum Uninstall {
         }
     }
 
-    static let keychainServices = [Keychain.service, Keychain.ownedService, Keychain.hiddenService, Secrets.service]
+    static let keychainServices = [Keychain.service, Keychain.ownedService, Keychain.hiddenService, Secrets.service,
+                                   DiscordWebhookStore.service]
 
     // MARK: Plan (reads the file system, changes nothing)
 
@@ -280,7 +281,6 @@ enum ClaudeSettings {
         return (try? JSONSerialization.jsonObject(with: result)) is [String: Any] ? .edited(result) : nil
     }
 
-    /// Writes next to the file and renames over it, keeping its mode.
     static func removeKeyling(at path: String) throws {
         guard Uninstall.kind(path) == .file, let data = FileManager.default.contents(atPath: path) else {
             throw CLIError("changed since the list was shown; left alone")
