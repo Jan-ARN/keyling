@@ -45,7 +45,7 @@ enum SandboxCLI {
     }
 
     static func run(_ args: [String], support: String = Support.folder.path, home: String = Home.path, settings: String? = nil,
-                    isUser: () -> Bool = isUsersTerminal) throws -> String {
+                    isUser: () -> Bool = { UsersTerminal.allows(yes: false) }) throws -> String {
         let usageError = CLIError("usage:\n" + usage, kind: .usage)
         guard let sub = args.first else { throw usageError }
         let names = loadAllowed(support: support)
@@ -69,7 +69,7 @@ enum SandboxCLI {
         case ("on", 1), ("off", 1):
             guard isUser() else { throw refusal(sub) }
             let link = settings ?? home + "/.claude/settings.json"
-            guard let target = editTarget(link) else {
+            guard let target = ClaudeSettings.editTarget(link) else {
                 throw CLIError("\(Home.tilde(link, home: home)) is a link that leads nowhere, or not a file; edit it yourself (docs/setup.md)")
             }
             let linked = target == link ? "" : "\(Home.tilde(link, home: home)) links to \(Home.tilde(target, home: home)); changed there.\n"
@@ -81,29 +81,6 @@ enum SandboxCLI {
 
     private static func refusal(_ sub: String) -> CLIError {
         CLIError("keyling sandbox \(sub) runs only from the user's own terminal. Ask the user to run it.", kind: .needsUser)
-    }
-
-    /// The uninstall rule: not Claude Code, and a terminal app Keyling knows or a person at a tty.
-    static func isUsersTerminal() -> Bool {
-        guard ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] != "1" else { return false }
-        let caller = Callers.describe(pid: getpid()).callerClass
-        return caller == .human || (caller != .claudeCode && isatty(0) == 1)
-    }
-
-    /// The file a switch lands in: the settings file, or, when it or its folder is a link
-    /// (dotfiles), the file the link leads to, so the link stays. nil when a link leads nowhere.
-    /// (fix/proxy-watch-findings adds `ClaudeSettings.editTarget` for setup and uninstall; once
-    /// both are merged this should use it.)
-    static func editTarget(_ settings: String) -> String? {
-        if Uninstall.kind(settings) == .file && Uninstall.isDirect(settings) { return settings }
-        let folder = (settings as NSString).deletingLastPathComponent
-        let target: String? = switch Uninstall.kind(settings) {
-        case .missing where Uninstall.kind(folder) == .missing: settings
-        case .missing: Doctor.resolvedPath(folder).map { $0 + "/" + (settings as NSString).lastPathComponent }
-        case .file, .link: Doctor.resolvedPath(settings)
-        case .folder, .other: nil
-        }
-        return target.flatMap { [.file, .missing].contains(Uninstall.kind($0)) ? $0 : nil }
     }
 
     /// Renames the prefix's key in `env`, leaving every other byte of the file as it was. Turning
