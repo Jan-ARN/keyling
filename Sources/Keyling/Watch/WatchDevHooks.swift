@@ -537,8 +537,8 @@ enum WatchDevHooks {
                     "In \(where_): \(added). The command is the same, the file it starts is not. An update does this (brew upgrade, npm install -g), and so does someone replacing it. If you didn't update it, look at that file before the next Claude Code session.")
         }
         if isBrowserExtensionUpdate(c) {
-            return (.alert, "Browser extension updated",
-                    "In \(where_): \(added). An update can turn a trusted extension malicious, which is how most extension attacks start. If you didn't expect it, look the extension up.")
+            return (.info, "Browser extension updated",
+                    "In \(where_): \(added). Browsers update extensions on their own, so this makes no banner. An update can still turn a trusted extension malicious; if you didn't expect it, look the extension up.")
         }
         if kind(of: c.path) == .claudePlugin {
             return describePlugin(c)

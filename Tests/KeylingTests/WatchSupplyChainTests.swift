@@ -73,8 +73,9 @@ final class WatchSupplyChainTests: XCTestCase {
         fs.dirs[firefox]?.append(firefox + "/evil@addon.xpi")
         let titles = changes(before, fs).map { ($0.path, WatchDevHooks.describe($0)) }
         XCTAssertEqual(titles.first { $0.0 == ext }?.1.title, "Browser extension updated")
+        XCTAssertEqual(titles.first { $0.0 == ext }?.1.severity, .info, "browsers auto-update weekly: no banner")
         XCTAssertEqual(titles.first { $0.0 == firefox }?.1.title, "New browser extension")
-        XCTAssertTrue(titles.allSatisfy { $0.1.severity == .alert })
+        XCTAssertEqual(titles.first { $0.0 == firefox }?.1.severity, .alert)
         XCTAssertEqual(WatchDevHooks.kind(of: home + "/.vscode-oss/extensions"), .extensions, "editors keep their own kind")
     }
 
