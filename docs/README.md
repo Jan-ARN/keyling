@@ -41,6 +41,7 @@ Each picture links to its page. The page has the short version; the security pag
 | [Secrets and the proxy](security/secrets-and-proxy.md) | Sealing, caller checks, tiers, the full GitHub policy |
 | [Watch checks](security/watch-checks.md) | How each check works, privacy, blind spots |
 | [Update trust chain](security/updates.md) | Why an update can be trusted, step by step |
+| [Attack coverage](security/coverage.md) | 2025-26 attacks on developers, where they attack, and which check covers each |
 
 ## Working on Keyling
 

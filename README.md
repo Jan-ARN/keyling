@@ -82,6 +82,10 @@ To remove it, run `keyling uninstall` in Terminal; it keeps your stored secrets 
 - [Add-ons](docs/add-ons.md): your own API rules and tools, without changing Keyling's code
 - [Development](docs/development.md): build, test and render checks
 - [Contributing](CONTRIBUTING.md): build and test without a signing certificate, pull request rules
+- [Attack coverage](docs/security/coverage.md) and the weekly [`threat-update`](skills/threat-update/SKILL.md)
+  Claude Code skill that checks new attacks against it. Install the skill with
+  `ln -s "$PWD/skills/threat-update" ~/.claude/skills/` and run `/threat-update`. Watch alerts once
+  on the new skill. Choose That was me.
 
 Keyling is one Swift package with no third-party dependencies. CI builds and tests every pull
 request.
