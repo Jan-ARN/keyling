@@ -55,8 +55,8 @@ struct VaultStrip: View {
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.stroke).frame(height: 1) }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: open.map(\.id))
-        .animation(.easeInOut(duration: 0.4), value: alerts > 0)
+        .animation(Motion.change, value: open.map(\.id))
+        .animation(Motion.fade, value: alerts > 0)
     }
 
     private var glyph: some View {

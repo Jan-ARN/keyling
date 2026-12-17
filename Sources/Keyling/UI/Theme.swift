@@ -214,7 +214,7 @@ struct AccentButtonStyle: ButtonStyle {
             }
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 
@@ -249,8 +249,8 @@ private struct SoftButtonBody: View {
             .contentShape(Capsule())
             .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(Motion.quick, value: configuration.isPressed)
+            .animation(Motion.quick, value: hovering)
             .onHover { hovering = $0 }
     }
 }

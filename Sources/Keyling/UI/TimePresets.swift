@@ -27,7 +27,7 @@ struct ChoiceChips<Value: Hashable>: View {
                 .buttonStyle(.plain)
             }
         }
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: selected)
+        .animation(Motion.change, value: selected)
     }
 }
 
@@ -78,13 +78,13 @@ struct WindowPresetPicker: View {
                     Text(minutes == 0 ? "Ask every time" : WindowText.short(minutes))
                         .monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(.default, value: minutes)
+                        .animation(Motion.fade, value: minutes)
                 }
                 .fixedSize()
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: selected)
+        .animation(Motion.change, value: selected)
     }
 
     private func label(_ choice: Choice) -> String {
@@ -135,7 +135,7 @@ struct ExpiryPresetPicker: View {
                 ExpiryStatus(date: hasExpiry ? date : nil)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: selected)
+        .animation(Motion.change, value: selected)
     }
 
     private func label(_ choice: Choice) -> String {

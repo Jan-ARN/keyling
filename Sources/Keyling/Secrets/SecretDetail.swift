@@ -51,7 +51,7 @@ struct SecretDetail: View {
             TerminalDisclosure(commands: ["keyling exec \(secret.id) -- …", "keyling unlock \(secret.id)"])
             QuietDeleteButton(title: "Delete Secret…") { confirmDelete = true }
         }
-        .animation(.easeInOut(duration: 0.25), value: secret.unlocked)
+        .animation(Motion.change, value: secret.unlocked)
         .confirmationDialog("Delete \(secret.id)?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) {
                 run("Deleted \(secret.id)") { try SecretOps.remove(secret.id) }
@@ -207,7 +207,7 @@ struct ApplyRow: View {
             .buttonStyle(.accent)
             .disabled(busy)
         }
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .transition(.arrive)
     }
 }
 
