@@ -3,8 +3,7 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-/// The app keeps running after its window closes, as Keyling in the menu bar: a solid shield while
-/// everything is locked, an outline (with the time left) while any caller holds a grant. Only the app
+/// The app keeps running after its window closes, as Keyling in the menu bar (MenuBarGlyph). Only the app
 /// registers with LaunchServices; the agent never does, so Launchpad and the Dock always reach
 /// this process.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -59,6 +58,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     private var grants: [GrantInfo] = []
     private var repos: [RepoApproval] = []
     private var queue: [QueueEntry] = []
+    private var shownGlyph: MenuBarGlyph?
     private var timer: Timer?
     private var watchSink: AnyCancellable?
 
@@ -87,175 +87,109 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         }
     }
 
+    /// The parts that cost a file read (Claude Code's settings, the code folders) are read only
+    /// when the menu opens.
+    private func facts(forMenu: Bool) -> MenuBarFacts {
+        let watch = WatchCenter.shared
+        let settings = watch.snapshot.settings
+        var facts = MenuBarFacts(grants: grants, repos: repos, queue: queue, unseenAlerts: watch.snapshot.unseenAlerts,
+                                 needsAttention: watch.needsAttention,
+                                 checksOff: WatchDetector.allCases.filter { $0 != .decoys && !settings.isOn($0) }.count,
+                                 bannersPausedUntil: WatchSnooze.untilText(settings))
+        guard forMenu else { return facts }
+        facts.claudeMode = ClaudeCodeModeItem.currentMode()
+        facts.codeFolders = CodeFolders.load()
+        facts.startsAtLogin = SMAppService.mainApp.status == .enabled
+        facts.updates = UpdateCenter.shared.menuEntries
+        return facts
+    }
+
+    /// The icon alone, no text: the time left is in the tooltip and the menu.
     private func show() {
-        let alarm = WatchCenter.shared.needsAttention
-        let summary = MenuBarLock.summary(grants, waiting: queue.filter(\.isWaiting).count)
-        let image = MenuBarLock.icon(awake: !grants.isEmpty, alert: alarm)
-        image.accessibilityDescription = summary.spoken + (alarm ? ", Watch has warnings" : "")
         guard let button = item.button else { return }
-        button.image = image
-        button.imageHugsTitle = true
-        // Locked: the icon alone, so the item keeps no trailing gap.
-        button.imagePosition = summary.title.isEmpty ? .imageOnly : .imageLeading
-        // A plain title keeps the bar's own text colour, highlight and tint.
-        button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
-        button.title = summary.title
-    }
-
-    /// What the menu bar says next to the icon: nothing while locked, the soonest end for one
-    /// grant ("14m"), and the count in front for several ("3 · 9m"). Queued GitHub actions come
-    /// first ("2 queued · 14m"): they wait for the user.
-    static func summary(_ grants: [GrantInfo], waiting: Int = 0, now: Date = Date()) -> (title: String, spoken: String) {
-        let queued = waiting > 0 ? "\(waiting) queued" : nil
-        let spokenQueue = waiting > 0 ? ", \(Plural.count(waiting, "GitHub action")) waiting for you" : ""
-        guard let soonest = grants.map(\.until).min() else { return (queued ?? "", "Keyling: locked" + spokenQueue) }
-        let count = grants.count > 1 ? "\(grants.count)" : nil
-        let title = [queued, count, short(soonest.timeIntervalSince(now))].compactMap { $0 }.joined(separator: " · ")
-        let spoken = "Keyling: \(grants.count) unlocked, next locks in \(long(soonest.timeIntervalSince(now))) at most" + spokenQueue
-        return (title, spoken)
-    }
-
-    /// "14m" under an hour, "7h" above (agents' grants last up to 8 h).
-    static func short(_ seconds: TimeInterval) -> String {
-        let minutes = max(1, Int(ceil(seconds / 60)))
-        return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
-    }
-
-    static func long(_ seconds: TimeInterval) -> String { WindowText.short(max(1, Int(ceil(seconds / 60)))) }
-
-    /// The Volt shield, 18 points: solid with a keyhole while locked, an outline while unlocked, and
-    /// with Watch's alert a notched shield with "!" and a badge, drawn in system red instead of as a
-    /// template until the user opens Watch. The three differ in shape, not only in colour.
-    static func icon(awake: Bool, alert: Bool = false) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            ctx.setFillColor((alert ? NSColor.systemRed : NSColor.black).cgColor)
-            if alert {
-                ctx.addPath(ShieldGlyph.alert)
-                ctx.fillPath(using: .evenOdd)
-                ctx.fillEllipse(in: CGRect(x: 15 - 2.4, y: 3.2 - 2.4, width: 4.8, height: 4.8))
-            } else if awake {
-                ctx.addPath(ShieldGlyph.outline)
-                ctx.setStrokeColor(NSColor.black.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.setLineJoin(.round)
-                ctx.strokePath()
-                ctx.addPath(ShieldGlyph.keyhole)
-                ctx.fillPath()
-            } else {
-                ctx.addPath(ShieldGlyph.solid)
-                ctx.addPath(ShieldGlyph.keyhole)
-                ctx.fillPath(using: .evenOdd)
+        let facts = facts(forMenu: false)
+        let glyph = facts.glyph
+        button.toolTip = facts.status
+        if glyph != shownGlyph {
+            if shownGlyph != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = button.layer {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.2
+                layer.add(fade, forKey: "glyph")
             }
-            return true
+            button.image = glyph.image
+            shownGlyph = glyph
         }
-        image.isTemplate = !alert
-        return image
+        button.image?.accessibilityDescription = facts.status
     }
+
+    /// "3 h", "1 h 30 min": how long a grant has left.
+    static func long(_ seconds: TimeInterval) -> String { WindowText.short(max(1, Int(ceil(seconds / 60)))) }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        addQueue(to: menu)
-        if grants.isEmpty {
-            let locked = disabled("All Locked")
-            locked.subtitle = "Each caller's first use asks for Touch ID"
-            locked.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
-            menu.addItem(locked)
-        } else {
-            menu.addItem(.sectionHeader(title: "Unlocked"))
-            for grant in grants {
-                let lock = action("Lock \(grant.id) · \(grant.label)", #selector(lockOne(_:)))
-                lock.representedObject = grant
-                lock.image = NSImage(systemSymbolName: "lock.open", accessibilityDescription: nil)
-                lock.subtitle = MenuBarLock.grantLine(grant)
-                menu.addItem(lock)
-            }
-            if grants.count > 1 {
-                let all = action("Lock All", #selector(lockNow))
-                all.image = NSImage(systemSymbolName: "lock", accessibilityDescription: nil)
-                menu.addItem(all)
-            }
-        }
-        if !repos.isEmpty {
-            menu.addItem(.sectionHeader(title: "Claude Code May Write To"))
-            for approval in repos {
-                let forget = action("Ask Again for \(approval.repo)", #selector(forgetRepo(_:)))
-                forget.representedObject = approval
-                forget.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
-                forget.subtitle = MenuBarLock.approvalLine(approval)
-                menu.addItem(forget)
-            }
-        }
-        menu.addItem(.separator())
-        menu.addItem(ClaudeCodeModeItem.make())
-        let watch = WatchCenter.shared
-        menu.addItem(disabled("Watch · \(watch.summary)"))
-        for detector in WatchDetector.allCases where detector != .decoys && !watch.snapshot.settings.isOn(detector) {
-            menu.addItem(disabled("Watch: \(detector.title) is off"))
-        }
-        menu.addItem(action("Open Watch…", #selector(openWatch)))
-        if watch.snapshot.unseenAlerts > 0 { menu.addItem(action("Mark All Seen", #selector(markAllSeen))) }
-        menu.addItem(.separator())
-        menu.addItem(action("Open Keyling", #selector(openWindow)))
-        let login = action("Start at Login", #selector(toggleLogin))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
-        UpdateCenter.shared.addMenuItems(to: menu)
-        menu.addItem(.separator())
-        menu.addItem(action("Quit Keyling", #selector(quit)))
+        for line in facts(forMenu: true).lines { menu.addItem(menuItem(line)) }
     }
 
-    /// Each waiting action with Approve and Reject in its submenu, Approve All below the list, and
-    /// the last hour's results.
-    private func addQueue(to menu: NSMenu) {
-        let waiting = queue.filter(\.isWaiting)
-        let recent = queue.filter { ($0.outcome?.at.timeIntervalSinceNow ?? -.infinity) > -3600 }.suffix(5)
-        guard !waiting.isEmpty || !recent.isEmpty else { return }
-        if !waiting.isEmpty {
-            menu.addItem(.sectionHeader(title: "Waiting for Your Approval"))
-            for entry in waiting.reversed() {
-                let item = NSMenuItem(title: "#\(entry.id) " + MenuBarLock.capitalized(entry.intent.summary), action: nil, keyEquivalent: "")
-                item.subtitle = [entry.intent.text.map { "\u{201C}\($0)\u{201D}" }, "asked by " + QueueText.asked(entry)]
-                    .compactMap { $0 }.joined(separator: "\n")
-                item.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
-                let choices = NSMenu()
-                let approve = action("Approve…", #selector(approveQueued(_:)))
-                approve.representedObject = [entry.id]
-                let reject = action("Reject", #selector(rejectQueued(_:)))
-                reject.representedObject = [entry.id]
-                choices.addItem(approve)
-                choices.addItem(reject)
-                item.submenu = choices
-                menu.addItem(item)
+    private func menuItem(_ line: MenuLine) -> NSMenuItem {
+        switch line {
+        case .separator: return .separator()
+        case .header(let title): return .sectionHeader(title: title)
+        case .row(let row):
+            let item = NSMenuItem(title: row.title, action: row.action == nil ? nil : #selector(run(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = row.action.map(ActionBox.init)
+            item.subtitle = row.subtitle
+            item.image = row.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            item.state = row.isOn ? .on : .off
+            if !row.submenu.isEmpty {
+                let submenu = NSMenu()
+                for line in row.submenu { submenu.addItem(menuItem(line)) }
+                item.submenu = submenu
             }
-            if waiting.count > 1 {
-                let all = action("Approve All \(waiting.count)…", #selector(approveQueued(_:)))
-                all.representedObject = waiting.map(\.id)
-                all.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
-                all.subtitle = "One Touch ID for the actions listed above"
-                menu.addItem(all)
-            }
+            item.isEnabled = row.isEnabled
+            return item
         }
-        if !recent.isEmpty {
-            menu.addItem(.sectionHeader(title: "GitHub Queue, Last Hour"))
-            for entry in recent.reversed() {
-                let item = disabled("#\(entry.id) " + MenuBarLock.capitalized(entry.intent.summary))
-                item.subtitle = QueueText.state(entry)
-                menu.addItem(item)
-            }
-        }
-        menu.addItem(.separator())
     }
 
-    static func capitalized(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
+    /// MenuAction is a Swift enum with payloads; representedObject needs a class.
+    private final class ActionBox {
+        let action: MenuAction
+        init(_ action: MenuAction) { self.action = action }
+    }
 
-    @objc private func approveQueued(_ sender: NSMenuItem) { changeQueue(sender, approve: true) }
+    @objc private func run(_ sender: NSMenuItem) {
+        guard let action = (sender.representedObject as? ActionBox)?.action else { return }
+        switch action {
+        case .approve(let ids): changeQueue(ids, approve: true)
+        case .reject(let ids): changeQueue(ids, approve: false)
+        case .lock(let id, let grantee): inBackground { Agent.lock(id: id, grantee: grantee) }
+        case .lockAll: inBackground { Agent.lock() }
+        case .askAgain(let id, let repo): inBackground { Agent.forget(id: id, repo: repo) }
+        case .openWatch:
+            WatchCenter.shared.open()
+            show()
+        case .markAllSeen:
+            WatchCenter.shared.markAllSeen()
+            show()
+        case .openKeyling: openWindow()
+        case .toggleLogin: toggleLogin()
+        case .update(let checks):
+            UpdateCenter.shared.showWindow()
+            if checks { UpdateCenter.shared.check() }
+        case .quit: NSApp.terminate(nil)
+        }
+    }
 
-    @objc private func rejectQueued(_ sender: NSMenuItem) { changeQueue(sender, approve: false) }
+    private func inBackground(_ work: @escaping () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            work()
+            self?.poll()
+        }
+    }
 
     /// The agent asks for Touch ID; the results show in the menu and in the Keyling window.
-    private func changeQueue(_ sender: NSMenuItem, approve: Bool) {
-        guard let ids = sender.representedObject as? [Int] else { return }
+    private func changeQueue(_ ids: [Int], approve: Bool) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var failure: Error?
             do {
@@ -274,73 +208,14 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         }
     }
 
-    private func disabled(_ title: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        return item
-    }
-
-    private func action(_ title: String, _ selector: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
-        item.target = self
-        return item
-    }
-
-    /// "since 10:42 · ends by 18:42 at the latest".
-    static func grantLine(_ grant: GrantInfo) -> String {
-        let time = DateFormatter()
-        time.timeStyle = .short
-        return "since \(time.string(from: grant.since)) · ends by \(time.string(from: grant.until)) at the latest"
-    }
-
-    /// "gh · approved 10:42 · until 22:42".
-    static func approvalLine(_ approval: RepoApproval) -> String {
-        let time = DateFormatter()
-        time.timeStyle = .short
-        return "\(approval.id) · approved \(time.string(from: approval.since)) · until \(time.string(from: approval.until))"
-    }
-
-    @objc private func forgetRepo(_ sender: NSMenuItem) {
-        guard let approval = sender.representedObject as? RepoApproval else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Agent.forget(id: approval.id, repo: approval.repo)
-            self?.poll()
-        }
-    }
-
-    @objc private func lockOne(_ sender: NSMenuItem) {
-        guard let grant = sender.representedObject as? GrantInfo else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Agent.lock(id: grant.id, grantee: grant.grantee)
-            self?.poll()
-        }
-    }
-
-    @objc private func lockNow() {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Agent.lock()
-            self?.poll()
-        }
-    }
-
     /// Reopening the app through LaunchServices lets SwiftUI make a window when none is open.
-    @objc private func openWindow() {
+    private func openWindow() {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    @objc private func openWatch() {
-        WatchCenter.shared.open()
-        show()
-    }
-
-    @objc private func markAllSeen() {
-        WatchCenter.shared.markAllSeen()
-        show()
-    }
-
-    @objc private func toggleLogin() {
+    private func toggleLogin() {
         let service = SMAppService.mainApp
         do {
             if service.status == .enabled { try service.unregister() } else { try service.register() }
@@ -352,17 +227,5 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         }
         if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
-
-    @objc private func quit() { NSApp.terminate(nil) }
 }
 
-/// The menu-bar shield's paths, in the design's 18-point space (y down).
-private enum ShieldGlyph {
-    static let solid = path("M9 1.5 15 3.8V8.6C15 12.4 12.4 15 9 16.5 5.6 15 3 12.4 3 8.6V3.8Z")
-    static let outline = path("M9 2.3 14.25 4.3V8.6C14.25 11.9 12 14.2 9 15.6 6 14.2 3.75 11.9 3.75 8.6V4.3Z")
-    static let keyhole = path("M10 9.1V12H8V9.1A1.8 1.8 0 1 1 10 9.1Z")
-    /// Notched where the badge sits, with the "!" cut out.
-    static let alert = path("M9 1.5 11.3 2.4A4 4 0 0 0 15 8.1V8.6C15 12.4 12.4 15 9 16.5 5.6 15 3 12.4 3 8.6V3.8ZM8 4.5H10V10H8ZM9 11.5A1 1 0 1 0 9 13.5 1 1 0 1 0 9 11.5Z")
-
-    private static func path(_ d: String) -> CGPath { ((try? SVGPath.parse(d)) ?? Path()).cgPath }
-}

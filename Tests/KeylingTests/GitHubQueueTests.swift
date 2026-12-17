@@ -261,8 +261,7 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("#1  open a pull request in a/b from fix into main\n    asked by Claude Code session in ~/x · "), text)
         XCTAssertTrue(text.contains(" · waiting\n    \"Fix it\"\n"), text)
         XCTAssertEqual(QueueText.list([]), "Nothing queued.\n")
-        XCTAssertEqual(MenuBarLock.summary([], waiting: 2).title, "2 queued")
-        XCTAssertEqual(MenuBarLock.summary([], waiting: 1).spoken, "Keyling: locked, 1 GitHub action waiting for you")
+        XCTAssertEqual(MenuBarGlyph.describe(grants: [], waiting: 1, hasAlert: false, pausedUntil: nil), "Keyling: locked, 1 GitHub action waiting for you")
     }
 }
 
