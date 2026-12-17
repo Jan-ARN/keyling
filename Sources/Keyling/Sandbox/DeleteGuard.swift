@@ -893,12 +893,17 @@ enum DeleteGuard {
     /// What a delete is judged against: in a code folder its projects start one level down, whatever
     /// their name, and the folder names the user freed count; elsewhere in home a top-level folder.
     struct DeleteRules {
-        var mode: Mode
-        var home: String
-        var cwd: String
-        var codeFolders: [String]
-        var allowedNames: [String]
-        var roots: [String] { ShellSandbox.guardedRoots(home: home, codeFolders: codeFolders) }
+        let mode: Mode
+        let home: String
+        let cwd: String
+        let codeFolders: [String]
+        let allowedNames: [String]
+        let roots: [String]
+
+        init(mode: Mode, home: String, cwd: String, codeFolders: [String], allowedNames: [String]) {
+            (self.mode, self.home, self.cwd, self.codeFolders, self.allowedNames) = (mode, home, cwd, codeFolders, allowedNames)
+            roots = ShellSandbox.guardedRoots(home: home, codeFolders: codeFolders)
+        }
 
         func isInCodeFolders(_ path: String) -> Bool { roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
 
@@ -946,8 +951,12 @@ enum DeleteGuard {
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
 
         if lost.isEmpty {
+            if passed.isEmpty && !gitWrites.isEmpty {
+                return withPass(input, deletes: [], writes: gitWrites, reason: "The user approved these changes in Keyling",
+                                log: "approved git change\n" + summary, issuePass: issuePass)
+            }
             // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
-            if rules.mode == .sandbox && !(passed.isEmpty && gitWrites.isEmpty) {
+            if rules.mode == .sandbox && !passed.isEmpty {
                 return withPass(input, deletes: passed, writes: gitWrites, reason: "Keyling checked that git or this session can restore these files",
                                 log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(withoutLeadingCd(input.command)), issuePass: issuePass)
             }
