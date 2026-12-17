@@ -49,10 +49,11 @@ enum AgentRules {
             Rule(id: "git",
                  title: "git commands that rewrite the working tree",
                  blocked: "A git command that changes checked-out files may only delete what git can restore, and only as a plain git call.",
-                 allowed: "Make the Bash call git only: `git " + sandbox.gitWorkingTreeCommands.sorted().joined(separator: "|")
-                     + " …`, chained with && or ;, optionally after one `cd <dir>` or with `git -C <dir>`. Quoted messages like "
-                     + "`-m \"fix(scope): x\"` are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. No variables, $(), "
-                     + "backticks, ||, globs or other programs in the same call. The other git commands allowed in that call: "
+                 allowed: "Make the Bash call git and read-only programs only: `git " + sandbox.gitWorkingTreeCommands.sorted().joined(separator: "|")
+                     + " …`, chained with &&, || or ;, optionally after a `cd <dir>` or with `git -C <dir>`. Quoted messages like "
+                     + "`-m \"fix(scope): x\"` are fine, so are `2>&1`, `>/dev/null` and pipes into read-only filters. Read-only programs: "
+                     + sandbox.readOnlyPrograms.sorted().joined(separator: ", ") + ". No variables, $(), "
+                     + "backticks, loops, globs or other programs in the same call. The other git commands allowed in that call: "
                      + sandbox.gitTreeNeutralCommands.joined(separator: ", ") + ". Discards (`git restore`, `checkout -- <path>`, "
                      + "`reset --hard`) ask the user.",
                  recognise: "\"Keyling stopped this before it ran: git commands that change checked-out files…\", or "

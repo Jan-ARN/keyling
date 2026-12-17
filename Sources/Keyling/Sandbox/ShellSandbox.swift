@@ -347,23 +347,34 @@ enum ShellSandbox {
         var afterAnd: Bool
     }
 
-    /// The call split into commands on unquoted `&&` and `;`, quotes removed. Also allowed: `2>&1`
-    /// and one final `| tail`, `| head` or `| grep` with literal arguments. Nil for anything else the
-    /// shell would expand, redirect or run.
+    /// Programs that only read and print. They may share a plain git call, as a command of their own
+    /// or after a `|`, because nothing they do can delete a file. (Not `rg`: `--pre` runs a program.)
+    static let readOnlyPrograms: Set<String> = ["ls", "echo", "printf", "pwd", "true", "cat", "head", "tail", "grep", "egrep",
+                                                "fgrep", "wc", "sort", "uniq", "cut", "tr", "date", "basename", "dirname", "column"]
+
+    /// Output thrown away or merged; anything else that redirects is refused.
+    private static let harmlessRedirects = ["2>&1", "2>/dev/null", ">/dev/null", "1>/dev/null", "&>/dev/null"]
+
+    /// The call split into commands on unquoted `&&`, `||` and `;`, quotes removed, each command's
+    /// pipe into read-only filters dropped. Also allowed: `2>&1` and output sent to /dev/null. Nil
+    /// for anything else the shell would expand, redirect or run.
     static func gitSegments(_ command: String) -> [GitSegment]? {
-        var text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
-        if let bar = unquotedPipe(text) {
-            guard isOutputFilter(text[text.index(after: bar)...]) else { return nil }
-            text = text[..<bar]
-        }
+        let text = Substring(command.trimmingCharacters(in: .whitespacesAndNewlines))
         var segments: [GitSegment] = [], words: [String] = [], word = "", inWord = false, afterAnd = false
+        var head: [String]?
         var quote: Character?
         func endWord() { if inWord { words.append(word) }; word = ""; inWord = false }
-        func endSegment(_ and: Bool) -> Bool {
+        func endStage() -> Bool {
             endWord()
-            guard !words.isEmpty else { return false }
-            segments.append(GitSegment(words: words, afterAnd: afterAnd))
-            words = []; afterAnd = and
+            guard let first = words.first else { return false }
+            if head == nil { head = words } else if !readOnlyPrograms.contains(first) { return false }
+            words = []
+            return true
+        }
+        func endSegment(_ and: Bool) -> Bool {
+            guard endStage(), let command = head else { return false }
+            segments.append(GitSegment(words: command, afterAnd: afterAnd))
+            head = nil; afterAnd = and
             return true
         }
         var i = text.startIndex
@@ -375,15 +386,20 @@ enum ShellSandbox {
                 quote = c; inWord = true
             } else if c == " " || c == "\t" {
                 endWord()
-            } else if !inWord, text[i...].hasPrefix("2>&1"), text[i...].dropFirst(4).first.map({ " \t;&".contains($0) }) ?? true {
-                i = text.index(i, offsetBy: 3)
+            } else if !inWord, let redirect = harmlessRedirects.first(where: { text[i...].hasPrefix($0) }),
+                      text[i...].dropFirst(redirect.count).first.map({ " \t;&|".contains($0) }) ?? true {
+                i = text.index(i, offsetBy: redirect.count - 1)
             } else if c == ";" {
                 guard endSegment(false) else { return nil }
-            } else if c == "&" {
+            } else if c == "&" || c == "|" {
                 let next = text.index(after: i)
-                guard next < text.endIndex, text[next] == "&", endSegment(true) else { return nil }
-                i = next
-            } else if "|`$<>(){}\\\n*?[]".contains(c) {
+                if next < text.endIndex, text[next] == c {
+                    guard endSegment(c == "&") else { return nil }
+                    i = next
+                } else {
+                    guard c == "|", endStage() else { return nil }
+                }
+            } else if "`$<>(){}\\\n*?[]".contains(c) {
                 return nil
             } else {
                 word.append(c); inWord = true
@@ -403,11 +419,6 @@ enum ShellSandbox {
         return nil
     }
 
-    /// `tail`, `head` or `grep` with plain words or single-quoted patterns: they only read the output.
-    private static func isOutputFilter(_ text: Substring) -> Bool {
-        text.range(of: #"^\s*(tail|head|grep)(\s+([A-Za-z0-9_.,:=+/-]+|'[^']*'))*\s*$"#, options: .regularExpression) != nil
-    }
-
     /// The call holds a git command that rewrites the working tree but is not shaped as a plain git
     /// call, so the sandbox would stop that command half-way.
     static func needsPlainGit(_ command: String) -> Bool {
@@ -415,12 +426,15 @@ enum ShellSandbox {
         guard unquoted.range(of: #"(^|[\s;&|(])git\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash(?!\s+(list|show)))(\s|$|;)"#,
                              options: .regularExpression) != nil else { return false }
         guard let segments = gitSegments(command) else { return true }
+        let firstGit = segments.firstIndex { $0.words.first == "git" } ?? segments.count
         return segments.enumerated().contains { index, segment in
-            !(segment.words.first == "git" || (index == 0 && segment.words.first == "cd" && segment.words.count == 2))
+            let first = segment.words.first ?? ""
+            return !(first == "git" || readOnlyPrograms.contains(first) || (index < firstGit && first == "cd" && segment.words.count == 2))
         }
     }
 
-    /// A Bash call that is only git commands (chained with `&&` or `;`, after an optional `cd`),
+    /// A Bash call that is only git commands and read-only programs (chained with `&&`, `||` or `;`,
+    /// after an optional `cd`),
     /// where at least one rewrites the working tree as part of normal work and the rest leave it
     /// alone. Returns the repo it works in. Forcing variants and discards still need the user.
     static func plainGit(_ command: String, cwd: String) -> PlainGit? {
@@ -431,8 +445,12 @@ enum ShellSandbox {
         for (index, segment) in segments.enumerated() {
             var words = segment.words
             if words.first == "cd" {
-                guard index == 0, words.count == 2 else { return nil }
+                guard !segments[..<index].contains(where: { $0.words.first == "git" }), words.count == 2 else { return nil }
                 dir = resolve(words[1], from: dir)
+                continue
+            }
+            if let first = words.first, readOnlyPrograms.contains(first) {
+                if plain == nil, !segment.afterAnd, index > 0 { commits = nil }
                 continue
             }
             guard words.first == "git", words.count >= 2 else { return nil }
