@@ -18,19 +18,28 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
   objects, refs or logs). A code folder's direct children are projects, whatever their name.
 - Known gap: a refused `rm -rf <repo>` still takes git's bookkeeping files (`HEAD`, `index`,
   `config`), which git replaces by renaming; objects and refs stay, so the history can be recovered.
-- A Bash call made only of plain git commands that rewrite the tree (`checkout`, `pull`, `rebase`,
+- A Bash call made of plain git commands that rewrite the tree (`checkout`, `pull`, `rebase`,
   `stash`, ...) and read-only programs (`ls`, `echo`, `grep`, `head`, ...; also as pipe filters) may
-  unlink tracked files in its repo, never untracked or ignored files,
-  uncommitted changes or submodules. Discards (`git restore`, `reset --hard`) ask first.
+  unlink tracked files in its repo, never untracked or ignored files, uncommitted changes or
+  submodules, unless the call saves them first (`git stash`, `-u`, `-a`; a `git commit` chained with
+  `&&`, after `git add -A` new files too). Other programs may follow the last of those git commands
+  with `&&` and share that allowance; before them, or with `git -c`, the hook refuses the call.
+  Discards that lose uncommitted work (`git restore`, `checkout .`, `checkout -f`, `switch
+  --discard-changes`, `reset --hard`, `git rm`, `stash drop`) ask first.
+- A plain `mv` in the code folders gets a pass like a delete: without asking when it stays in its
+  repo; what it replaces or takes out of the repo is judged like a delete.
 - The delete guard hook previews a command with `rm` and friends replaced by stubs and writes a
   one-time pass valid 2 minutes for exactly that command and those paths: without asking when git
   can restore every target or this session made it, else after your approval (Touch ID). Repo
   roots, top-level folders, uncommitted or old untracked work and deletes of more than 500 files
-  ask. `sed -i` on an existing file and an unforced `git worktree remove` get a pass without
-  asking. Outside the code folders the hook asks as in popup-only mode.
-- Refused, with no pass: deleting in the same call that made the files (`make && rm`), scripts
-  that delete (`node`, `python`, `npm run clean`), `perl -i` and tools that save by renaming a new
-  copy over a file (`swift format -i`). `scripts/sandbox-workflows.sh` runs these and the
+  ask. `sed -i` on an existing file, an unforced `git worktree remove` and a Claude Code worktree
+  with nothing uncommitted get a pass without asking. Outside the code folders the hook asks as in
+  popup-only mode, and folder names from `keyling sandbox allow` count only in the code folders.
+- The preview refuses every write, so a step before the delete may fail there: plain `rm` paths are
+  then read from the command itself (`cargo build && rm -rf target/x` works). A delete it can't list
+  that way (variables, globs, `$()`) is refused by the hook before it runs.
+- Refused, with no pass: scripts that delete (`node`, `python`, `npm run clean`), `perl -i` and
+  tools that save by renaming a new copy over a file (`swift format -i`). `scripts/sandbox-workflows.sh` runs these and the
   everyday workflows that pass. A missing or bad pass means the strict profile. A broken profile runs nothing.
 
 ## Ways out
