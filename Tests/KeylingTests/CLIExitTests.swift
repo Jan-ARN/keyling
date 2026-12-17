@@ -195,6 +195,17 @@ final class CLIHelpTests: XCTestCase {
         XCTAssertNil(CLIHelp.request(["scan", "--redact"]))
     }
 
+    func testHooksAnswerHelpAtATerminal() throws {
+        for hook in Doctor.hookCommands {
+            let text = try XCTUnwrap(CLIHelp.answer([hook, "--help"], isTerminal: true), hook)
+            XCTAssertTrue(text.contains("keyling prompt-check | sandbox-hint | delete-guard"), text)
+            XCTAssertNil(CLIHelp.answer([hook], isTerminal: true), "a plain hook call runs the hook")
+            XCTAssertNil(CLIHelp.answer([hook, "--help"], isTerminal: false), "a hook entry with a stray --help keeps guarding")
+        }
+        XCTAssertNotNil(CLIHelp.answer(["scan", "--help"], isTerminal: false))
+        XCTAssertNil(CLIHelp.answer(["nope", "--help"], isTerminal: true))
+    }
+
     func testEveryCommandHasItsOwnUsage() {
         var commands = cliCommands.subtracting(["help", "--help", "-h", "--version"])
         #if DEBUG

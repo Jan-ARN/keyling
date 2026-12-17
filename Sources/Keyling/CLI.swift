@@ -80,6 +80,14 @@ enum CLIHelp {
         return groups.contains(first) && words.count > 1 ? Array(words.prefix(2)) : [first]
     }
 
+    /// The help `args` asks for, or nil. A hook answers only at a terminal: Claude Code pipes it
+    /// the payload, so a settings entry with a stray `--help` still runs the hook.
+    static func answer(_ args: [String], isTerminal: Bool) -> String? {
+        guard let first = args.first, let words = request(args) else { return nil }
+        if Doctor.hookCommands.contains(first) { return isTerminal ? text(for: words) : nil }
+        return cliCommands.contains(first) ? text(for: words) : nil
+    }
+
     /// The usage entries for `words` (a command, or a group and its subcommand), else the whole text.
     static func text(for words: [String], in usage: String = fullUsage) -> String {
         guard !words.isEmpty else { return usage }
