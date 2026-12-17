@@ -1,0 +1,156 @@
+@testable import Keyling
+import XCTest
+
+/// `keyling setup claude` in a fake home: never the real ~/.claude/settings.json.
+final class ClaudeSetupTests: XCTestCase {
+    private var home = ""
+    /// Not under `.claude`: Keyling's sandbox refuses writes to any `.claude/settings.json`, and these
+    /// tests also run inside it.
+    private var settings: String { home + "/claude/settings.json" }
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        let base = fm.temporaryDirectory.appendingPathComponent("keyling-setup-\(UUID().uuidString)").path
+        try fm.createDirectory(atPath: base, withIntermediateDirectories: true)
+        home = try XCTUnwrap(Doctor.resolvedPath(base))
+        let binary = home + "/Applications/Keyling.app/Contents/MacOS/keyling"
+        try fm.createDirectory(atPath: (binary as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        fm.createFile(atPath: binary, contents: Data())
+        try fm.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+        for name in ["keyling", ShellSandbox.executableName] {
+            try fm.createSymbolicLink(atPath: home + "/.local/bin/" + name, withDestinationPath: binary)
+        }
+    }
+
+    override func tearDownWithError() throws { try? fm.removeItem(atPath: home) }
+
+    private func setup(_ mode: ClaudeSetup.Mode) throws -> [String] {
+        let plan = try ClaudeSetup.prepare(settings: settings, home: home, mode: mode)
+        if !plan.changes.isEmpty { try ClaudeSetup.write(plan, settings: settings) }
+        return plan.changes
+    }
+
+    private var text: String { (try? String(contentsOfFile: settings, encoding: .utf8)) ?? "" }
+
+    /// What doctor says about the result: the two agree on what a set-up mode is.
+    private func assertDoctorAgrees(_ mode: ClaudeSetup.Mode, file: StaticString = #filePath, line: UInt = #line) {
+        let data = fm.contents(atPath: settings)
+        let object = Doctor.settingsObject(data)
+        XCTAssertEqual(ClaudeSetup.currentMode(data), mode, file: file, line: line)
+        let installed = home + "/Applications/Keyling.app/Contents/MacOS/keyling"
+        let delete = Doctor.deleteHookCheck(object, home: home, installed: installed, resolve: Doctor.resolvedPath).state
+        XCTAssertEqual(delete, mode == .off ? .fix : .ok, "delete hook", file: file, line: line)
+        XCTAssertEqual(Doctor.promptHookInstalled(data) == true, mode != .off, "prompt hook", file: file, line: line)
+        let prefix = (object?["env"] as? [String: Any])?[Doctor.shellPrefixKey] as? String
+        let shell = Doctor.shellPrefixCheck(prefix, home: home, installed: installed, resolve: Doctor.resolvedPath, isSigned: { _ in true })
+        XCTAssertEqual(shell.state, mode == .sandbox ? .ok : .info, "shell prefix", file: file, line: line)
+        if mode == .sandbox { XCTAssertEqual(Doctor.sandboxHintCheck(object).state, .ok, file: file, line: line) }
+    }
+
+    func testANewFileGetsSandboxModeAndASecondRunChangesNothing() throws {
+        XCTAssertEqual(try setup(.sandbox).count, 5)
+        assertDoctorAgrees(.sandbox)
+        let first = text
+        XCTAssertEqual(try setup(.sandbox), [], "idempotent")
+        XCTAssertEqual(text, first)
+        XCTAssertTrue(first.contains("\"\(home)/.local/bin/keyling-shell\""), first)
+        XCTAssertTrue(first.contains(#"[{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }]"#), first)
+    }
+
+    /// The edit adds and cuts; the user's own entries keep their bytes, spacing and order.
+    func testKeepsEveryOtherByte() throws {
+        let original = """
+        {
+            "model": "opus",
+            "env": { "FOO": "1.50" },
+            "hooks": {
+                "PreToolUse": [
+                    { "matcher": "Bash", "hooks": [{ "type": "command", "command": "~/bin/my-hook" }] }
+                ],
+                "Stop": []
+            },
+            "z": 1.0e3
+        }
+
+        """
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        try original.write(toFile: settings, atomically: false, encoding: .utf8)
+        _ = try setup(.sandbox)
+        assertDoctorAgrees(.sandbox)
+        let sandbox = text
+        for kept in [#""model": "opus","#, #""FOO": "1.50""#, #"{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "~/bin/my-hook" }] },"#,
+                     #""Stop": []"#, #""z": 1.0e3"#] {
+            XCTAssertTrue(sandbox.contains(kept), kept + "\n" + sandbox)
+        }
+        XCTAssertTrue(sandbox.contains("\n        \"PostToolUse\": ["), "the file's own 4-space indentation:\n" + sandbox)
+        _ = try setup(.off)
+        assertDoctorAgrees(.off)
+        XCTAssertEqual(text, original, "off takes out exactly what sandbox put in")
+    }
+
+    func testSwitchingModes() throws {
+        _ = try setup(.sandbox)
+        let popup = try setup(.popup)
+        XCTAssertEqual(popup.filter { $0.hasPrefix("-") }.count, 3, "\(popup)")
+        XCTAssertTrue(popup.allSatisfy { $0.hasPrefix("-") }, "delete-guard and prompt-check stay")
+        assertDoctorAgrees(.popup)
+        XCTAssertEqual(try setup(.popup), [])
+        _ = try setup(.sandbox)
+        assertDoctorAgrees(.sandbox)
+        _ = try setup(.off)
+        assertDoctorAgrees(.off)
+        XCTAssertEqual(text, "{}\n")
+        _ = try setup(.popup)
+        assertDoctorAgrees(.popup)
+    }
+
+    func testReplacesKeylingEntriesThatDoctorWouldFlagAndThePrefixSetAside() throws {
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        try #"""
+        {"env":{"KEYLING_SHELL_PREFIX_OFF":"/u/.local/bin/keyling-shell"},
+         "hooks":{"PreToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"keyling delete-guard"}]}]}}
+        """#.write(toFile: settings, atomically: false, encoding: .utf8)
+        let changes = try setup(.sandbox)
+        XCTAssertTrue(changes.contains { $0.hasPrefix("- env KEYLING_SHELL_PREFIX_OFF") }, "\(changes)")
+        XCTAssertTrue(changes.contains("- PreToolUse (Write|Edit): keyling delete-guard"), "\(changes)")
+        assertDoctorAgrees(.sandbox)
+        XCTAssertFalse(text.contains(SandboxCLI.parkedKey))
+    }
+
+    func testRefusesAnotherShellPrefixLinksAndAMissingInstall() throws {
+        try fm.createDirectory(atPath: home + "/claude", withIntermediateDirectories: true)
+        try #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/usr/local/bin/other"}}"#.write(toFile: settings, atomically: false, encoding: .utf8)
+        XCTAssertThrowsError(try setup(.sandbox))
+        XCTAssertEqual(try setup(.popup).count, 2, "popup leaves the other prefix alone")
+        XCTAssertTrue(text.contains("/usr/local/bin/other"))
+
+        try fm.removeItem(atPath: settings)
+        try fm.createSymbolicLink(atPath: settings, withDestinationPath: home + "/elsewhere.json")
+        XCTAssertThrowsError(try setup(.popup))
+        try fm.removeItem(atPath: settings)
+
+        try fm.removeItem(atPath: home + "/.local/bin/" + ShellSandbox.executableName)
+        XCTAssertThrowsError(try setup(.sandbox)) { XCTAssertTrue("\($0)".contains("keyling-shell"), "\($0)") }
+        XCTAssertEqual(try setup(.popup).count, 2, "popup needs only the keyling link")
+    }
+
+    func testInsertsIntoInlineAndEmptyContainers() throws {
+        let plan = try ClaudeSetup.plan(Data(#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"mine"}]}]},"env":{}}"#.utf8), mode: .popup, home: "/u")
+        let edited = String(decoding: plan.edited, as: UTF8.self)
+        XCTAssertTrue(edited.hasPrefix(#"{"hooks":{"PreToolUse":[{"hooks":[{"command":"mine"}]}, {"#), edited)
+        XCTAssertTrue(edited.hasSuffix(#""env":{}}"#), edited)
+        XCTAssertEqual(ClaudeSetup.currentMode(plan.edited), .popup)
+        XCTAssertThrowsError(try ClaudeSetup.plan(Data(#"{"hooks":[]}"#.utf8), mode: .popup, home: "/u"))
+        XCTAssertThrowsError(try ClaudeSetup.plan(Data("[]".utf8), mode: .popup, home: "/u"))
+    }
+
+    func testSandboxOnWorksTheFirstTime() throws {
+        let out = try SandboxCLI.run(["on"], support: home, home: home, settings: settings, isUser: { true })
+        XCTAssertTrue(out.contains("+ env CLAUDE_CODE_SHELL_PREFIX"), out)
+        assertDoctorAgrees(.sandbox)
+        _ = try SandboxCLI.run(["off"], support: home, home: home, settings: settings, isUser: { true })
+        XCTAssertEqual(ClaudeSetup.currentMode(fm.contents(atPath: settings)), .popup)
+        _ = try SandboxCLI.run(["on"], support: home, home: home, settings: settings, isUser: { true })
+        assertDoctorAgrees(.sandbox)
+    }
+}

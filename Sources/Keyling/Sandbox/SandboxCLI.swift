@@ -13,8 +13,8 @@ enum SandboxCLI {
               Folder names in your code folders (e.g. src/generated) where deletes go without a popup, like
               node_modules. allow runs only from your own terminal.
           keyling sandbox on | off
-              Switch Claude Code between the sandbox and popup-only, in ~/.claude/settings.json. Only from your
-              own terminal; restart Claude Code sessions afterwards.
+              Switch Claude Code between the sandbox and popup-only, in ~/.claude/settings.json; `on` also sets
+              the sandbox up the first time. Only from your own terminal; restart Claude Code sessions afterwards.
         """
 
     static func loadAllowed(support: String = Support.folder.path) -> [String] {
@@ -44,7 +44,7 @@ enum SandboxCLI {
         return name
     }
 
-    static func run(_ args: [String], support: String = Support.folder.path, settings: String = Home.path + "/.claude/settings.json",
+    static func run(_ args: [String], support: String = Support.folder.path, home: String = Home.path, settings: String? = nil,
                     isUser: () -> Bool = isUsersTerminal) throws -> String {
         let usageError = CLIError("usage:\n" + usage, kind: .usage)
         guard let sub = args.first else { throw usageError }
@@ -68,7 +68,7 @@ enum SandboxCLI {
             return "Deletes in folders named \(name) need a pass again.\n"
         case ("on", 1), ("off", 1):
             guard isUser() else { throw refusal(sub) }
-            return try switchSandbox(on: sub == "on", settings: settings)
+            return try switchSandbox(on: sub == "on", settings: settings ?? home + "/.claude/settings.json", home: home)
         default:
             throw usageError
         }
@@ -85,35 +85,35 @@ enum SandboxCLI {
         return caller == .human || (caller != .claudeCode && isatty(0) == 1)
     }
 
-    /// Renames the prefix's key in `env`, leaving every other byte of the file as it was.
-    static func switchSandbox(on: Bool, settings: String) throws -> String {
-        guard Uninstall.kind(settings) == .file, Uninstall.isDirect(settings), let data = FileManager.default.contents(atPath: settings) else {
-            throw CLIError("\(Home.tilde(settings)) is missing, a link or not a file; edit it yourself (docs/setup.md)")
-        }
+    /// Renames the prefix's key in `env`, leaving every other byte of the file as it was. Turning
+    /// it on with no prefix set aside writes sandbox mode as `keyling setup claude` does.
+    static func switchSandbox(on: Bool, settings: String, home: String) throws -> String {
+        let restart = "Restart open Claude Code sessions.\n"
         let (from, to) = on ? (parkedKey, Doctor.shellPrefixKey) : (Doctor.shellPrefixKey, parkedKey)
+        let data = Uninstall.kind(settings) == .file ? FileManager.default.contents(atPath: settings) : nil
+        let variables = Doctor.settingsObject(data)?["env"] as? [String: Any] ?? [:]
+        if on, variables[from] == nil, variables[to] == nil {
+            let plan = try ClaudeSetup.prepare(settings: settings, home: home, mode: .sandbox)
+            try ClaudeSetup.write(plan, settings: settings)
+            return "Sandbox on: Claude Code runs Bash through keyling-shell. In \(Home.tilde(settings, home: home)):\n"
+                + plan.changes.map { "  " + $0 + "\n" }.joined() + restart
+        }
+        guard Uninstall.kind(settings) == .file, Uninstall.isDirect(settings), let data else {
+            throw CLIError("\(Home.tilde(settings, home: home)) is missing, a link or not a file; edit it yourself (docs/setup.md)")
+        }
         let bytes = [UInt8](data)
         var parser = JSONSpanParser(bytes: bytes)
-        guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any], let root = try? parser.parse() else {
-            throw CLIError("\(Home.tilde(settings)) is not a JSON object")
+        guard Doctor.settingsObject(data) != nil, let root = try? parser.parse() else {
+            throw CLIError("\(Home.tilde(settings, home: home)) is not a JSON object")
         }
-        guard case .object(let variables, _)? = root.member("env"), let member = variables.first(where: { $0.key == from }) else {
-            if case .object(let variables, _)? = root.member("env"), variables.contains(where: { $0.key == to }) {
-                return "The sandbox is already \(on ? "on" : "off").\n"
-            }
-            throw CLIError(on ? "no switched-off prefix in \(Home.tilde(settings)); add env.\(Doctor.shellPrefixKey) as docs/setup.md shows"
-                              : "the sandbox is not on in \(Home.tilde(settings))")
+        guard case .object(let members, _)? = root.member("env"), let member = members.first(where: { $0.key == from }) else {
+            if variables[to] != nil { return "The sandbox is already \(on ? "on" : "off").\n" }
+            throw CLIError("the sandbox is not on in \(Home.tilde(settings, home: home))")
         }
         var edited = bytes
         edited.replaceSubrange(member.range.lowerBound ..< member.range.lowerBound + from.utf8.count + 2, with: Array("\"\(to)\"".utf8))
-        let mode = (try? FileManager.default.attributesOfItem(atPath: settings)[.posixPermissions] as? Int) ?? 0o600
-        let temporary = settings + ".keyling-sandbox"
-        unlink(temporary)
-        guard FileManager.default.createFile(atPath: temporary, contents: Data(edited), attributes: [.posixPermissions: mode]),
-              rename(temporary, settings) == 0 else {
-            unlink(temporary)
-            throw CLIError("could not write \(Home.tilde(settings))")
-        }
-        return on ? "Sandbox on: Claude Code runs Bash through keyling-shell. Restart open Claude Code sessions.\n"
-                  : "Sandbox off (popup only). `keyling sandbox on` switches it back. Restart open Claude Code sessions.\n"
+        try ClaudeSettings.write(Data(edited), to: settings)
+        return on ? "Sandbox on: Claude Code runs Bash through keyling-shell. " + restart
+                  : "Sandbox off (popup only). `keyling sandbox on` switches it back. " + restart
     }
 }
