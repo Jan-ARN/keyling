@@ -82,14 +82,15 @@ struct DiscordWebhookStore {
 
     static let keychain = DiscordWebhookStore(
         read: { account in
-            guard !DebugSeams.harness, var q = try? LoginKeychain.pinned(query(account)) else { return nil }
+            // Any process of the user's can add an item under this service; only this team's counts. Checked
+            // first: reading another signature's item makes macOS ask for the keychain password.
+            guard !DebugSeams.harness, Keychain.isFromThisTeam(account, service: service),
+                  var q = try? LoginKeychain.pinned(query(account)) else { return nil }
             q[kSecMatchLimit as String] = kSecMatchLimitOne
             q[kSecReturnData as String] = true
             q[kSecReturnAttributes as String] = true
             var result: CFTypeRef?
-            // Any process of the user's can add an item under this service; only this team's counts.
-            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, Keychain.isFromThisTeam(account, service: service),
-                  let item = result as? [String: Any], let data = item[kSecValueData as String] as? Data,
+            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let item = result as? [String: Any], let data = item[kSecValueData as String] as? Data,
                   let digest = item[kSecAttrGeneric as String] as? Data else { return nil }
             return (String(decoding: data, as: UTF8.self), String(decoding: digest, as: UTF8.self))
         },
@@ -97,6 +98,9 @@ struct DiscordWebhookStore {
             guard !DebugSeams.harness else { return }
             // One webhook carries alerts: a copy for another choice goes.
             let removed = SecItemDelete(try LoginKeychain.pinned(query(nil)) as CFDictionary)
+            if removed == errSecInvalidOwnerEdit {
+                throw KeychainError(message: "another program's item is in the way: delete \"\(service)\" in Keychain Access")
+            }
             guard removed == errSecSuccess || removed == errSecItemNotFound else { throw KeychainError(removed) }
             var q = try LoginKeychain.forAdding(query(account))
             q[kSecAttrLabel as String] = "Keyling: Discord alert webhook"

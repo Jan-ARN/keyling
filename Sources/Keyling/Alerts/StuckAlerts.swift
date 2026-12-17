@@ -163,7 +163,9 @@ final class AwayLocks {
         lock.withLock {
             prune()
             let t = now()
-            guard probe.screenLocked() || probe.idleSeconds() >= max(t.timeIntervalSince(asked), 1) else { return false }
+            let open = t.timeIntervalSince(asked)
+            // A prompt that failed at once (no Touch ID with the lid closed) says nothing about who is there.
+            guard probe.screenLocked() || (open >= 30 && probe.idleSeconds() >= open) else { return false }
             if absences[secretId] != nil {
                 absences[secretId]?.quietUntil = t.addingTimeInterval(Self.quiet)
                 return false

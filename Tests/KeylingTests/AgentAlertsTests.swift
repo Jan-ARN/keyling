@@ -306,6 +306,8 @@ final class AlertLogicTests: XCTestCase {
                                  local: { _, body in sink.local.append(body) }, mac: "Mac", background: { $0() })
         let agent = CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code")
         XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "nothing failed yet: the first call may ask")
+        alerts.unlockPromptFailed("gh", asked: clock - 1)
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "a prompt that failed at once is no sign of absence")
 
         alerts.begin("locked:gh:a", kind: .locked, secretId: "gh", caller: agent, pid: getpid())
         alerts.unlockPromptFailed("gh", asked: clock - 60)
