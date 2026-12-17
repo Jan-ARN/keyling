@@ -24,7 +24,7 @@ final class DoctorClaudeCodeTests: XCTestCase {
     }
 
     func testDeleteHook() {
-        func settings(_ command: String, matcher: String? = "Bash|Write|Edit") -> [String: Any] {
+        func settings(_ command: String, matcher: String? = ClaudeSetup.deleteGuard.matcher) -> [String: Any] {
             var group: [String: Any] = ["hooks": [["type": "command", "command": command]]]
             group["matcher"] = matcher
             return ["hooks": ["PreToolUse": [group]]]
@@ -36,6 +36,9 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(check(settings("~/.local/bin/keyling delete-guard"), linked).state, .ok)
         XCTAssertEqual(check(settings("/Users/x/.local/bin/keyling delete-guard", matcher: nil), linked).state, .ok)
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard", matcher: "Write|Edit"), linked).detail.contains("leaves out Bash"))
+        let bashOnly = check(settings("~/.local/bin/keyling delete-guard", matcher: "Bash"), linked)
+        XCTAssertEqual(bashOnly.state, .fix, "doctor wants every tool setup installs the hook for")
+        XCTAssertTrue(bashOnly.detail.contains("leaves out Write, Edit, MultiEdit, NotebookEdit"), bashOnly.detail)
         XCTAssertTrue(check(settings("keyling delete-guard"), linked).detail.contains("without a full path"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("is missing"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling sandbox-hint"), linked).detail.hasPrefix("not registered"))

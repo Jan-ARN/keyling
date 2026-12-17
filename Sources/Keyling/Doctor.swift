@@ -177,7 +177,7 @@ enum Doctor {
         return Check(.ok, name, "Claude Code runs Bash through \(Home.tilde(value, home: home))")
     }
 
-    /// The PreToolUse `keyling delete-guard` hook: present, covering Bash, and running a full path
+    /// The PreToolUse `keyling delete-guard` hook: present, covering every tool setup installs it for, and running a full path
     /// that leads to the installed app (hooks run with a fixed PATH).
     static func deleteHookCheck(_ settings: [String: Any]?, home: String, installed: String,
                                 resolve: (String) -> String?) -> Check {
@@ -185,8 +185,11 @@ enum Doctor {
         let addIt = "the user runs `keyling setup claude` (or `--mode popup`)"
         guard let settings else { return Check(.fix, name, "~/.claude/settings.json is missing or not JSON; " + addIt) }
         let hooks = hookEntries(settings, event: "PreToolUse").filter { keylingHook($0.command) == DeleteGuard.command }
-        guard let hook = hooks.first(where: { matches($0.matcher, tool: "Bash") }) else {
-            return Check(.fix, name, (hooks.isEmpty ? "not registered; " : "its matcher leaves out Bash; ") + addIt)
+        let tools = ClaudeSetup.deleteGuard.tools
+        guard let hook = hooks.first(where: { hook in tools.allSatisfy { matches(hook.matcher, tool: $0) } }) else {
+            guard let first = hooks.first else { return Check(.fix, name, "not registered; " + addIt) }
+            let left = tools.filter { !matches(first.matcher, tool: $0) }
+            return Check(.fix, name, "its matcher leaves out \(left.joined(separator: ", ")); " + addIt)
         }
         let program = hookWords(hook.command)[0]
         let path = program.hasPrefix("~/") ? home + program.dropFirst() : program
