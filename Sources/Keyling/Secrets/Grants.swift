@@ -149,7 +149,8 @@ final class GrantStore {
 
     /// Replaces the grantee's grant for this id (an older record's included). `repos`: writes the
     /// approval already named.
-    func open(_ key: Key, value: String, label: String, presenceIdle: TimeInterval?, repos: Set<String> = []) {
+    func open(_ key: Key, value: String, label: String, presenceIdle: TimeInterval?, repos named: Set<String> = []) {
+        let repos = Self.canonical(named)
         lock.withLock {
             grants = grants.filter { $0.key.id != key.id || $0.key.grantee != key.grantee }
             grants[key] = Grant(value: value, opened: now(), label: label, presenceIdle: presenceIdle,
@@ -159,6 +160,9 @@ final class GrantStore {
     }
 
     /// Only Claude Code sessions share: another agent or an unknown program may be anything.
+    /// GitHub names are case-insensitive: "Jan-ARN/x" and "jan-arn/x" are one repo.
+    private static func canonical(_ repos: Set<String>) -> Set<String> { Set(repos.map { $0.lowercased() }) }
+
     private func approve(_ key: Key, _ repos: Set<String>) {
         guard key.grantee.callerClass == .claudeCode else { return }
         for repo in repos { repoApprovals[RepoKey(id: key.id, digest: key.digest, repo: repo)] = now() }
@@ -174,15 +178,17 @@ final class GrantStore {
 
     func isOpen(_ key: Key) -> Bool { use(key) != nil }
 
-    func hasWritten(_ key: Key, _ repos: Set<String>) -> Bool {
-        lock.withLock {
+    func hasWritten(_ key: Key, _ named: Set<String>) -> Bool {
+        let repos = Self.canonical(named)
+        return lock.withLock {
             guard let g = live(key) else { return false }
             return repos.allSatisfy { g.repos.contains($0) || isApproved(key, $0) }
         }
     }
 
     /// `approved`: the user approved writing to these repos, so other Claude Code sessions may too.
-    func noteWritten(_ key: Key, _ repos: Set<String>, approved: Bool) {
+    func noteWritten(_ key: Key, _ named: Set<String>, approved: Bool) {
+        let repos = Self.canonical(named)
         lock.withLock {
             guard live(key) != nil else { return }
             grants[key]?.repos.formUnion(repos)
@@ -202,7 +208,8 @@ final class GrantStore {
 
     /// `keyling lock`, a Lock in the app or the menu, a changed policy. Sleep keeps them: each
     /// session still needs its own grant again after it.
-    func forgetRepos(id: String? = nil, repo: String? = nil) {
+    func forgetRepos(id: String? = nil, repo named: String? = nil) {
+        let repo = named?.lowercased()
         lock.withLock {
             repoApprovals = repoApprovals.filter { key, since in
                 !((id == nil || key.id == id) && (repo == nil || key.repo == repo))
