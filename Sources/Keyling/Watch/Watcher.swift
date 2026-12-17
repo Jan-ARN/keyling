@@ -265,7 +265,9 @@ final class Watcher {
             burstPending = false
             lastBurst = Date()
             let before = processScanner.runnerPids
-            let findings = Self.processDetectors.contains(where: settings.isOn) ? processScanner.scan(enabled: settings.isOn) : []
+            // Most forks are gone again before this runs (`git` under a prompt, `sed` in a script).
+            let findings = Self.processDetectors.contains(where: settings.isOn) && processScanner.hasNewProcess()
+                ? processScanner.scan(enabled: settings.isOn) : []
             // A new shell (Claude Code's `zsh -c …`) is watched from now on; look once more right away,
             // since its own child may already be running.
             if !processScanner.runnerPids.subtracting(before).isEmpty {
@@ -279,6 +281,7 @@ final class Watcher {
     }
 
     private func followUp() {
+        guard processScanner.hasNewProcess() else { return }
         let findings = processScanner.scan(enabled: settings.isOn)
         record(findings)
         flushBanners()

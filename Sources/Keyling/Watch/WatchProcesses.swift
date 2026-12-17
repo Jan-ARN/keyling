@@ -10,12 +10,21 @@ struct WatchProcEntry: Equatable {
     /// The kernel's short name (16 characters at most).
     var comm: String
 
-    var key: String { "\(pid)/\(started)" }
+    var key: WatchProcKey { WatchProcKey(pid: pid, started: started) }
+}
+
+/// A process by pid and start time, so a reused pid is a new process. Integers, not text: the
+/// table has ~900 rows and is keyed on every scan.
+struct WatchProcKey: Hashable {
+    var pid: Int32
+    var started: Double
 }
 
 /// Everything Watch asks the system about processes, so tests can feed fixtures.
 protocol WatchProcessSource {
     func list() -> [WatchProcEntry]
+    /// Only the pids: a fraction of `list()`'s cost, for deciding whether a full scan is worth it.
+    func pids() -> [Int32]
     func path(_ pid: Int32) -> String?
     func arguments(_ pid: Int32) -> [String]?
     func cwd(_ pid: Int32) -> String?
@@ -30,6 +39,7 @@ protocol WatchProcessSource {
 }
 
 extension WatchProcessSource {
+    func pids() -> [Int32] { list().map(\.pid) }
     func stdinIsPipe(_ pid: Int32) -> Bool { false }
     func openFiles(_ pid: Int32) -> [String] { [] }
 }
@@ -52,6 +62,15 @@ struct SystemProcessSource: WatchProcessSource {
             return WatchProcEntry(pid: p.kp_proc.p_pid, ppid: p.kp_eproc.e_ppid,
                                   started: Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000, comm: name)
         }
+    }
+
+    func pids() -> [Int32] {
+        let needed = proc_listallpids(nil, 0)
+        guard needed > 0 else { return [] }
+        // Room for processes started in between; a full buffer just means a full scan follows.
+        var buffer = [Int32](repeating: 0, count: Int(needed) + 64)
+        let got = buffer.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        return Array(buffer.prefix(Int(max(0, got))))
     }
 
     func path(_ pid: Int32) -> String? {
@@ -206,7 +225,9 @@ final class WatchProcessScanner {
     private let source: WatchProcessSource
     private let home: String
     private let readScript: (String) -> String?
-    private var known: [String: Known] = [:]
+    private var known: [WatchProcKey: Known] = [:]
+    /// The pids of the last scan, for `hasNewProcess`.
+    private var knownPids: Set<Int32> = []
     private var primed = false
 
     init(source: WatchProcessSource, home: String = Home.path, readScript: @escaping (String) -> String? = WatchProcessScanner.readSmallText) {
@@ -223,6 +244,7 @@ final class WatchProcessScanner {
 
     /// Processes Watch should keep an eye on between scans (for the fork/exec burst).
     private(set) var runnerPids: Set<Int32> = []
+    private var runnerKeys: Set<WatchProcKey> = []
 
     /// One scan. The first one only learns what is already running, except for programs that are
     /// still dangerous now (an open password dialog, a scanner at work).
@@ -232,7 +254,7 @@ final class WatchProcessScanner {
         var byPid: [Int32: WatchProcEntry] = [:]
         for e in entries { byPid[e.pid] = e }
         var fresh: [Known] = []
-        var alive = Set<String>()
+        var alive = Set<WatchProcKey>(minimumCapacity: entries.count)
         for e in entries {
             alive.insert(e.key)
             if known[e.key] != nil { continue }
@@ -247,10 +269,15 @@ final class WatchProcessScanner {
             // `security` child is judged, and a gone process fails the signature check.
             if Self.mayBeClaudeCode(name: name, path: k.path) { k.claudeCode = source.isClaudeCode(e.pid) }
             known[e.key] = k
+            if k.isRunner { runnerKeys.insert(e.key) }
             fresh.append(k)
         }
-        if known.count > alive.count { known = known.filter { alive.contains($0.key) } }
-        runnerPids = Set(known.values.lazy.filter(\.isRunner).map(\.entry.pid))
+        if known.count > alive.count {
+            known = known.filter { alive.contains($0.key) }
+            runnerKeys = runnerKeys.filter(alive.contains)
+        }
+        knownPids = Set(entries.lazy.map(\.pid))
+        runnerPids = Set(runnerKeys.lazy.map(\.pid))
         let first = !primed
         primed = true
         var findings: [Finding] = []
@@ -258,6 +285,12 @@ final class WatchProcessScanner {
             findings += evaluate(k, byPid: byPid, enabled: enabled, firstScan: first)
         }
         return findings
+    }
+
+    /// A pid the last scan didn't see. Without one a scan finds nothing to judge: a known pid that
+    /// `exec`s keeps its start time, so `scan` would not look at it again either.
+    func hasNewProcess() -> Bool {
+        source.pids().contains { !knownPids.contains($0) }
     }
 
     private func evaluate(_ k: Known, byPid: [Int32: WatchProcEntry], enabled: (WatchDetector) -> Bool, firstScan: Bool) -> [Finding] {

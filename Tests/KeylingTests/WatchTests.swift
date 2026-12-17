@@ -436,6 +436,24 @@ final class WatchScannerTests: XCTestCase {
         XCTAssertTrue(quiet.scan(enabled: { _ in false }).isEmpty)
     }
 
+    /// The fork burst asks only for pids first: a fork whose child has already exited, or an exec
+    /// in a known pid, leaves nothing new to judge.
+    func testOnlyAPidTheLastScanDidntSeeIsNew() {
+        let f = base()
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        XCTAssertTrue(scanner.hasNewProcess(), "nothing scanned yet")
+        _ = scanner.scan(enabled: { _ in true })
+        XCTAssertFalse(scanner.hasNewProcess())
+        XCTAssertEqual(scanner.runnerPids, [102])
+        f.procs.removeLast()
+        XCTAssertFalse(scanner.hasNewProcess(), "an exit is not news")
+        f.add(200, parent: 101, "/usr/bin/security", ["security", "dump-keychain"])
+        XCTAssertTrue(scanner.hasNewProcess())
+        _ = scanner.scan(enabled: { _ in true })
+        XCTAssertFalse(scanner.hasNewProcess())
+        XCTAssertEqual(scanner.runnerPids, [], "the shell exited")
+    }
+
     func testKeylingsOwnCallsAreIgnored() {
         let f = base()
         let scanner = WatchProcessScanner(source: f, home: "/Users/me")
