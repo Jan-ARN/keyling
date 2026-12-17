@@ -33,9 +33,12 @@ struct QueueCard: View {
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
+            .padding(.vertical, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, 64)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { LivingField(mood: mood, lens: UnitPoint(x: 0.6, y: 0.5), lensHeight: 40, progress: 0.5) }
+            .fieldBanner(mood, lens: .trailing(34), lensHeight: 40, progress: 0.5)
+            .padding(4)
             VStack(alignment: .leading, spacing: 10) {
                 VStack(spacing: 0) {
                     ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in

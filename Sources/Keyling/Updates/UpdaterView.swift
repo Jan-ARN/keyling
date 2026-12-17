@@ -39,7 +39,7 @@ struct UpdateView: View {
         .background {
             GeometryReader { geo in
                 LivingField(mood: mood, lens: UnitPoint(x: 1 - 70 / Self.width, y: 62 / max(geo.size.height, 1)), lensHeight: 64,
-                            progress: progress)
+                            progress: progress, veiled: true)
             }
             .background(Theme.background)
         }
