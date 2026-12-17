@@ -1,0 +1,394 @@
+import SwiftUI
+
+/// Keyling's living field: a slow light behind a page that tells its state. A mesh gradient in the
+/// Theme colours drifts, short lines flow over it, and a keyhole (or any FieldShape) sits in it as
+/// a lens: dark while locked, lit while open. Working pulls the light and the lines into the lens,
+/// success blooms green out of it, an alert sends a rose shockwave, a failure a weaker rose one.
+///
+/// Every mood but working settles: after a few seconds the timeline pauses and the last frame stays
+/// (MotionGate), so a page left open all day costs nothing. With Reduce Motion each mood is one
+/// still frame, crossfaded. Cards go on top of it; it never carries text.
+///
+/// The lens is drawn with SwiftUI alone. A Metal `[[stitchable]]` lens would need a metallib, and
+/// `swift build` can't make one without the separately downloaded Metal Toolchain; SwiftUI refuses
+/// a library compiled from source at runtime.
+struct LivingField: View {
+    enum Mood: Equatable, CaseIterable {
+        case locked, unlocked, working, success, alert, failure
+
+        /// Working lasts as long as the work; every other mood holds still after a few seconds.
+        var isAmbient: Bool { self != .working }
+    }
+
+    let mood: Mood
+    var shape: FieldShape = .keyhole
+    /// Where the lens sits, as a fraction of the field's size.
+    var lens = UnitPoint(x: 0.75, y: 0.45)
+    /// The lens shape's height in points.
+    var lensHeight: CGFloat = 120
+    /// How far the work has come, 0...1. More progress gathers more light into the lens.
+    var progress: Double = 0
+    /// At rest the light takes this colour instead of the accent (Watch rests in green).
+    var restingHue: Color?
+    /// A fixed moment, for render tests: the mood is drawn settled at this time, without a timeline.
+    /// A mood with a one-shot effect shows it 0.7 s in.
+    var still: TimeInterval?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.self) private var environment
+    @State private var from = FieldLevels()
+    @State private var changedAt = Date.distantPast
+    @State private var kick: Kick?
+    @State private var appeared = false
+    @State private var scrolledIn = true
+
+    private var running: Bool { appeared && scrolledIn }
+    private var target: FieldLevels { FieldLevels(mood, progress: progress) }
+
+    var body: some View {
+        Group {
+            if let still {
+                frame(target, time: still, kick: Kick(from: nil, to: mood, at: .distantPast), age: 0.7)
+            } else if reduceMotion {
+                ZStack {
+                    frame(target, time: Self.restingTime, kick: nil, age: 0)
+                        .id(mood)
+                        .transition(.opacity)
+                }
+                .animation(.easeInOut(duration: 0.5), value: mood)
+            } else {
+                MotionGate(isAmbient: mood.isAmbient, restartOn: mood) { moving in
+                    let live = moving && running
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { context in
+                        // A paused clock's date predates a new mood, so easing towards it would show the old one.
+                        let levels = live ? FieldLevels.ease(from: from, to: target, since: changedAt, now: context.date) : target
+                        frame(levels, time: context.date.timeIntervalSince(Self.epoch), kick: live ? kick : nil,
+                              age: kick.map { context.date.timeIntervalSince($0.at) } ?? 0)
+                    }
+                }
+            }
+        }
+        .onScrollVisibilityChange(threshold: 0.05) { scrolledIn = $0 }
+        .onAppear { appeared = true; from = target }
+        .onDisappear { appeared = false }
+        .onChange(of: mood) { old, new in
+            let now = Date()
+            from = FieldLevels.ease(from: from, to: FieldLevels(old, progress: progress), since: changedAt, now: now)
+            changedAt = now
+            kick = Kick(from: old, to: new, at: now)
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private static let epoch = Date()
+    /// The moment Reduce Motion shows.
+    static let restingTime: TimeInterval = 7.3
+
+    // MARK: Frame
+
+    private func frame(_ p: FieldLevels, time t: Double, kick: Kick?, age: Double) -> some View {
+        let dark = colorScheme == .dark
+        let palette = FieldPalette(p, restingHue: restingHue, dark: dark, environment: environment)
+        let shot = kick.flatMap { $0.effect(age: age) }
+        return GeometryReader { geo in
+            let size = geo.size
+            let center = CGPoint(x: lens.x * size.width, y: lens.y * size.height)
+            let lensPath = Self.lensPath(shape, at: center, height: lensHeight)
+            ZStack {
+                mesh(p, palette: palette, t: t)
+                // The lens: the field behind it, magnified, darkened while locked and lit while open.
+                ZStack {
+                    mesh(p, palette: palette, t: t).scaleEffect(1.8, anchor: lens)
+                    Color(palette.base).opacity(0.62 * (1 - 0.55 * p.lensOpen))
+                    RadialGradient(colors: [Color(palette.hue), Color(palette.hue).opacity(0.35)], center: lens,
+                                   startRadius: 0, endRadius: lensHeight * 0.7)
+                        .opacity(dark ? 0.12 + 0.6 * p.lensOpen : 0.08 + 0.4 * p.lensOpen)
+                }
+                .clipShape(lensPath)
+                Canvas { context, size in
+                    Self.drawLines(in: &context, size: size, lens: center, lensHeight: lensHeight, p: p, t: t, shot: shot, palette: palette)
+                    Self.drawLight(in: &context, size: size, lens: center, lensHeight: lensHeight, path: lensPath, p: p, shot: shot, palette: palette)
+                }
+                if dark {
+                    RadialGradient(colors: [.clear, Color(palette.base).opacity(0.45)], center: .center,
+                                   startRadius: min(size.width, size.height) * 0.3, endRadius: max(size.width, size.height) * 0.8)
+                }
+            }
+        }
+    }
+
+    /// A 4×4 mesh: the corners hold still, the rest drift slowly and lean into the lens while working.
+    private func mesh(_ p: FieldLevels, palette: FieldPalette, t: Double) -> some View {
+        var points: [SIMD2<Float>] = []
+        var colors: [Color] = []
+        let lx = Double(lens.x), ly = Double(lens.y)
+        let level = 0.10 + 0.30 * p.open + 0.35 * p.energy + 0.15 * p.alert + 0.15 * p.ok
+        for j in 0..<4 {
+            for i in 0..<4 {
+                var x = Double(i) / 3, y = Double(j) / 3
+                let edgeX = i == 0 || i == 3, edgeY = j == 0 || j == 3
+                if !edgeX { x += 0.07 * sin(t * (0.11 + 0.03 * Double(i)) + Double(j) * 1.7) }
+                if !edgeY { y += 0.06 * cos(t * (0.13 + 0.025 * Double(j)) + Double(i) * 2.3) }
+                if !edgeX && !edgeY {
+                    let pull = 0.35 * p.gather
+                    x += (lx - x) * pull
+                    y += (ly - y) * pull
+                }
+                points.append(SIMD2(Float(x), Float(y)))
+                let near = exp(-hypot(x - lx, y - ly) * 2.2)
+                let shimmer = 0.6 + 0.4 * sin(t * 0.2 + Double(i) * 1.3 + Double(j) * 2.1)
+                let weight = (0.3 + 0.7 * near) * shimmer
+                let hue = (i + j).isMultiple(of: 2) ? palette.hue : palette.hue2
+                colors.append(Color(palette.base.mixed(with: hue, by: min(0.85, level * weight * (palette.dark ? 1.7 : 1.1)))))
+            }
+        }
+        return MeshGradient(width: 4, height: 4, points: points, colors: colors, smoothsColors: true)
+    }
+
+    /// The keyhole (or another shape) placed at `center`, `height` points tall.
+    static func lensPath(_ shape: FieldShape, at center: CGPoint, height: CGFloat) -> Path {
+        let box = shape.edge.boundingRect
+        guard box.height > 0 else { return Path() }
+        let scale = height / box.height
+        return shape.edge.applying(CGAffineTransform(translationX: center.x, y: center.y)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -box.midX, y: -box.midY))
+    }
+
+    // MARK: Lines
+
+    /// One short line per particle, in two strokes: near the lens brighter. A line's place is a
+    /// function of time alone, so any frame can be drawn without the ones before it.
+    private static func drawLines(in context: inout GraphicsContext, size: CGSize, lens: CGPoint, lensHeight: CGFloat,
+                                  p: FieldLevels, t: Double, shot: Kick.Effect?, palette: FieldPalette) {
+        let count = max(40, min(220, Int(size.width * size.height / 2600)))
+        var far = Path(), near = Path()
+        let nearRadius = Double(lensHeight) * 1.6
+        for i in 0..<count {
+            let a = position(i, t: t, size: size, lens: lens, p: p, shot: shot)
+            let b = position(i, t: t - 1 / 30, size: size, lens: lens, p: p, shot: shot)
+            var dx = a.x - b.x, dy = a.y - b.y
+            // Wrapping round an edge jumps across the field; such a step has no direction.
+            if abs(dx) > size.width / 2 || abs(dy) > size.height / 2 { dx = 1; dy = 0 }
+            let speed = hypot(dx, dy) * 30
+            let length = 2.5 + min(9, speed * 0.08)
+            let m = max(hypot(dx, dy), 0.0001)
+            let ux = dx / m * length, uy = dy / m * length
+            let isNear = hypot(a.x - lens.x, a.y - lens.y) < nearRadius
+            if isNear {
+                near.move(to: CGPoint(x: a.x - ux, y: a.y - uy)); near.addLine(to: CGPoint(x: a.x + ux, y: a.y + uy))
+            } else {
+                far.move(to: CGPoint(x: a.x - ux, y: a.y - uy)); far.addLine(to: CGPoint(x: a.x + ux, y: a.y + uy))
+            }
+        }
+        let alpha = 0.16 + 0.3 * p.open + 0.3 * p.energy + 0.25 * p.alert + 0.2 * p.ok
+        let ink = Color(palette.line)
+        let style = StrokeStyle(lineWidth: 1.5, lineCap: .round)
+        context.stroke(far, with: .color(ink.opacity(min(0.95, alpha))), style: style)
+        context.stroke(near, with: .color(ink.opacity(min(0.95, alpha * 1.7))), style: style)
+    }
+
+    private static func position(_ i: Int, t: Double, size: CGSize, lens: CGPoint, p: FieldLevels, shot: Kick.Effect?) -> CGPoint {
+        let w = Double(size.width), h = Double(size.height)
+        let heading = hash(i, 2) * 2 * .pi, phase = hash(i, 3) * 2 * .pi
+        let swirl = 14 * (1 + 3 * p.energy)
+        var x = hash(i, 0) * (w + 20) + cos(heading) * 8 * t + swirl * sin(t * 0.4 + phase)
+        var y = hash(i, 1) * (h + 20) + sin(heading) * 8 * t + swirl * cos(t * 0.33 + phase)
+        x = x.truncatingRemainder(dividingBy: w + 20); if x < 0 { x += w + 20 }
+        y = y.truncatingRemainder(dividingBy: h + 20); if y < 0 { y += h + 20 }
+        x -= 10; y -= 10
+        let lx = Double(lens.x), ly = Double(lens.y)
+        // Working: a share of the lines spirals into the lens, each on its own cycle, and starts over.
+        if hash(i, 5) < p.gather {
+            let cycle = (t * (0.18 + 0.25 * p.energy) + hash(i, 4)).truncatingRemainder(dividingBy: 1)
+            let pull = cycle * cycle * (3 - 2 * cycle)
+            let angle = pull * 1.6, keep = 1 - 0.92 * pull
+            let rx = (x - lx) * keep, ry = (y - ly) * keep
+            x = lx + rx * cos(angle) - ry * sin(angle)
+            y = ly + rx * sin(angle) + ry * cos(angle)
+        }
+        if p.alert > 0.05 {
+            x += p.alert * 2.5 * sin(t * 19 + Double(i))
+            y += p.alert * 2.5 * cos(t * 17 + Double(i) * 1.3)
+        }
+        if let shot, shot.radius > 0 {
+            let dx = x - lx, dy = y - ly, d = max(hypot(dx, dy), 1)
+            let push = shot.strength * 16 * exp(-pow((d - shot.radius(in: size)) / 18, 2))
+            x += dx / d * push; y += dy / d * push
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// A fixed pseudo-random number in 0..<1 for line `i`, slot `k`.
+    private static func hash(_ i: Int, _ k: Int) -> Double {
+        let v = sin(Double(i) * 12.9898 + Double(k) * 78.233) * 43758.5453
+        return v - v.rounded(.down)
+    }
+
+    // MARK: Light
+
+    private static func drawLight(in context: inout GraphicsContext, size: CGSize, lens: CGPoint, lensHeight: CGFloat, path: Path,
+                                  p: FieldLevels, shot: Kick.Effect?, palette: FieldPalette) {
+        let rim = 0.10 + 0.35 * p.lensOpen + 0.3 * p.alert
+        context.stroke(path, with: .color(Color(palette.rim).opacity(rim * 0.35)), style: StrokeStyle(lineWidth: 6, lineJoin: .round))
+        context.stroke(path, with: .color(Color(palette.rim).opacity(min(1, rim * 1.6))), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+        guard let shot else { return }
+        let color = Color(shot.color(palette))
+        if shot.bloom > 0.004 {
+            let r = Double(lensHeight) * 2.6
+            context.fill(Path(ellipseIn: CGRect(x: lens.x - r, y: lens.y - r, width: 2 * r, height: 2 * r)),
+                         with: .radialGradient(Gradient(colors: [color.opacity(0.75 * shot.bloom), color.opacity(0)]),
+                                               center: lens, startRadius: 0, endRadius: r))
+            if palette.dark {
+                let core = Double(lensHeight) * 0.6
+                context.fill(Path(ellipseIn: CGRect(x: lens.x - core, y: lens.y - core, width: 2 * core, height: 2 * core)),
+                             with: .radialGradient(Gradient(colors: [.white.opacity(0.45 * shot.bloom), .white.opacity(0)]),
+                                                   center: lens, startRadius: 0, endRadius: core))
+            }
+        }
+        if shot.radius > 0, shot.strength > 0.01 {
+            let r = shot.radius(in: size)
+            let ring = Path(ellipseIn: CGRect(x: lens.x - r, y: lens.y - r, width: 2 * r, height: 2 * r))
+            for (width, opacity) in [(22.0, 0.12), (9.0, 0.25), (2.0, 0.6)] {
+                context.stroke(ring, with: .color(color.opacity(opacity * shot.strength)), lineWidth: width)
+            }
+        }
+    }
+}
+
+/// How far the field has moved toward each part of a mood, 0...1.
+struct FieldLevels: Equatable {
+    var energy = 0.04, open = 0.0, alert = 0.0, gather = 0.0, ok = 0.0, fail = 0.0, lensOpen = 0.0
+
+    init() {}
+
+    init(_ mood: LivingField.Mood, progress: Double = 0) {
+        let p = min(max(progress, 0), 1)
+        switch mood {
+        case .locked: break
+        case .unlocked: (energy, open, lensOpen) = (0.14, 1, 1)
+        case .working: (energy, open, gather, lensOpen) = (0.3 + 0.6 * p, 0.6, 0.25 + 0.65 * p, 0.5 + 0.5 * p)
+        case .success: (energy, open, ok, lensOpen) = (0.2, 1, 1, 1)
+        case .alert: (energy, open, alert, lensOpen) = (0.22, 0.3, 1, 0.6)
+        case .failure: (energy, open, fail, lensOpen) = (0.06, 0.1, 1, 0.2)
+        }
+    }
+
+    /// An exponential approach (95% there after about 1.4 s), as a closed form so a frame depends
+    /// only on its date.
+    static func ease(from: FieldLevels, to target: FieldLevels, since start: Date, now: Date) -> FieldLevels {
+        let k = exp(-2.2 * max(0, now.timeIntervalSince(start)))
+        func mix(_ a: Double, _ b: Double) -> Double { b + (a - b) * k }
+        var out = FieldLevels()
+        out.energy = mix(from.energy, target.energy)
+        out.open = mix(from.open, target.open)
+        out.alert = mix(from.alert, target.alert)
+        out.gather = mix(from.gather, target.gather)
+        out.ok = mix(from.ok, target.ok)
+        out.fail = mix(from.fail, target.fail)
+        out.lensOpen = mix(from.lensOpen, target.lensOpen)
+        return out
+    }
+}
+
+/// The one-shot effect a change of mood sets off: a bloom out of the lens, a ring running outward, or both.
+struct Kick: Equatable {
+    enum Tone { case accent, rose, green }
+
+    let bloom: Double
+    let ring: Double
+    let tone: Tone
+    let at: Date
+
+    init?(from old: LivingField.Mood?, to new: LivingField.Mood, at: Date) {
+        switch new {
+        case .success: (bloom, ring, tone) = (1, 0.8, .green)
+        case .unlocked where old != .unlocked: (bloom, ring, tone) = (0.5, 0, .accent)
+        case .alert: (bloom, ring, tone) = (0, 1.2, .rose)
+        case .failure: (bloom, ring, tone) = (0.25, 0.7, .rose)
+        default: return nil
+        }
+        self.at = at
+    }
+
+    struct Effect {
+        let bloom: Double
+        /// How far the ring has run, as a share of the field's longer side; 0 for no ring.
+        let radius: Double
+        let strength: Double
+        let tone: Tone
+
+        func radius(in size: CGSize) -> Double { radius * Double(max(size.width, size.height)) }
+
+        func color(_ palette: FieldPalette) -> Color.Resolved {
+            switch tone {
+            case .accent: palette.hue
+            case .rose: palette.rose
+            case .green: palette.green
+            }
+        }
+    }
+
+    /// What is left of it `age` seconds in; nil once it has died out (3.2 s).
+    func effect(age: Double) -> Effect? {
+        guard age >= 0, age < 3.2 else { return nil }
+        return Effect(bloom: bloom * exp(-1.6 * age), radius: ring > 0 ? age * 0.5 : 0,
+                      strength: ring * exp(-1.1 * age), tone: tone)
+    }
+}
+
+/// The field's colours for one frame, from the Theme tokens.
+struct FieldPalette {
+    let dark: Bool
+    let base, hue, hue2, line, rim, rose, green: Color.Resolved
+
+    init(_ p: FieldLevels, restingHue: Color?, dark: Bool, environment: EnvironmentValues) {
+        func resolve(_ color: Color) -> Color.Resolved { color.resolve(in: environment) }
+        self.dark = dark
+        base = resolve(Theme.background)
+        rose = resolve(Theme.warning)
+        green = resolve(Theme.ok)
+        let lit = min(1, p.open + p.energy * 2)
+        let rest = resolve(restingHue ?? Theme.accentFill)
+        let accent = rest.mixed(with: resolve(Theme.accentFill), by: restingHue == nil ? 0 : lit)
+        let warm = min(1, p.alert * 0.85 + p.fail * 0.7)
+        hue = accent.mixed(with: rose, by: warm).mixed(with: green, by: p.ok * 0.8)
+        let second = resolve(restingHue ?? Theme.accentDeep).mixed(with: resolve(Theme.accentDeep), by: restingHue == nil ? 0 : lit)
+        hue2 = second.mixed(with: rose, by: warm).mixed(with: green, by: p.ok * 0.8)
+        let ink = resolve(restingHue ?? Theme.accent).mixed(with: resolve(Theme.accent), by: restingHue == nil ? 0 : lit)
+        line = ink.mixed(with: rose, by: min(1, p.alert * 0.9 + p.fail * 0.8)).mixed(with: green, by: p.ok * 0.85)
+        rim = (dark ? Color.Resolved(red: 0.85, green: 0.9, blue: 1) : resolve(Theme.art)).mixed(with: hue, by: 0.5)
+    }
+}
+
+extension Color.Resolved {
+    func mixed(with other: Color.Resolved, by fraction: Double) -> Color.Resolved {
+        let f = Float(min(1, max(0, fraction)))
+        return Color.Resolved(red: red + (other.red - red) * f, green: green + (other.green - green) * f,
+                              blue: blue + (other.blue - blue) * f, opacity: opacity + (other.opacity - opacity) * f)
+    }
+}
+
+extension View {
+    /// Content on a living field, in a card's shape: the field shows through, the content stays
+    /// crisp. A soft scrim on the leading side keeps text readable over the light.
+    func fieldBanner(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, lens: UnitPoint = UnitPoint(x: 0.86, y: 0.5),
+                     lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil, still: TimeInterval? = nil) -> some View {
+        background {
+            ZStack {
+                Theme.background
+                LivingField(mood: mood, shape: shape, lens: lens, lensHeight: lensHeight, progress: progress,
+                            restingHue: restingHue, still: still)
+                LinearGradient(colors: [Theme.background.opacity(0.55), Theme.background.opacity(0)],
+                               startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5))
+            }
+        }
+        .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .strokeBorder(Theme.stroke, lineWidth: 0.5)
+        }
+    }
+}
