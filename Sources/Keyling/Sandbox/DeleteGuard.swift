@@ -699,14 +699,6 @@ enum DeleteGuard {
                    more: more, closing: [footer])
     }
 
-    static func unlistedAsk(_ command: String, cwd: String, home: String) -> Ask {
-        let shown = command.count > 300 ? String(command.prefix(300)) + "…" : command
-        let closing = ["Keyling can't tell which files it deletes.", "Approve only if you expect this."]
-        return Ask(title: "Claude wants to run a command that deletes files",
-                   body: (["In \(display(cwd, home: home)):\n\(shown)"] + closing).joined(separator: "\n\n"),
-                   closing: closing)
-    }
-
     static func unlistedNotice(_ command: String, cwd: String, home: String) -> String {
         let shown = command.count > 120 ? String(command.prefix(120)) + "…" : command
         return "In \(display(cwd, home: home)): \(shown)"
@@ -846,22 +838,26 @@ enum DeleteGuard {
             return Decision(code: 0, log: "free\n" + summary)
         }
         // Nothing to name, so a popup could only show the command; it runs, and the user hears of it.
-        // A preview that didn't finish may have missed targets, so that still asks.
-        if script && preview.finished {
+        if script {
             return Decision(code: 0, log: "allowed-unknown\n" + summary,
                             notice: unlistedNotice(input.command, cwd: cwd, home: home))
         }
 
-        let question: Ask
-        if script {
-            question = unlistedAsk(input.command, cwd: cwd, home: home)
-        } else {
+        var question: Ask
+        do {
             let gitPath = ["/usr/bin/git", "/opt/homebrew/bin/git"].first { FileManager.default.isExecutableFile(atPath: $0) }
             let deadline = Date().addingTimeInterval(factsBudget)
             let listed = Array(guarded.prefix(maxListedTargets))
             var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
             facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
             question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
+        }
+        // One approval lets the whole command run, so a chained one is shown in full.
+        if runsMoreThanTheDelete(input.command) {
+            let shown = input.command.count > 300 ? String(input.command.prefix(300)) + "…" : input.command
+            let line = "The command also runs other steps:\n" + shown
+            question.closing.insert(line, at: max(question.closing.count - 1, 0))
+            question.body += "\n\n" + line
         }
         let log = question.title + "\n" + question.body + "\n" + summary
         do {
@@ -878,7 +874,7 @@ enum DeleteGuard {
         guard sandboxed else {
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
-                "permissionDecision": approvedDecision(input.command),
+                "permissionDecision": "allow",
                 "permissionDecisionReason": "The user approved this delete in Keyling",
             ]]
             let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
@@ -897,7 +893,7 @@ enum DeleteGuard {
             fields["command"] = ShellSandbox.marker(token) + " " + input.command
             let output: [String: Any] = ["hookSpecificOutput": [
                 "hookEventName": "PreToolUse",
-                "permissionDecision": approvedDecision(input.command),
+                "permissionDecision": "allow",
                 "permissionDecisionReason": reason,
                 "updatedInput": fields,
             ]]
@@ -908,11 +904,8 @@ enum DeleteGuard {
         }
     }
 
-    /// "allow" skips Claude Code's own permission check, so only a plain delete gets it. The popup
-    /// lists what goes, not what else a chained command runs: `rm -rf x; curl … | sh` goes back to
-    /// Claude Code's own check ("ask") with the whole command.
-    static func approvedDecision(_ command: String) -> String {
-        command.contains(where: { ";|&\n`<>".contains($0) }) || command.contains("$(") ? "ask" : "allow"
+    static func runsMoreThanTheDelete(_ command: String) -> Bool {
+        command.contains(where: { ";|&\n`<>".contains($0) }) || command.contains("$(")
     }
 
     // MARK: Asking the user
