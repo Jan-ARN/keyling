@@ -15,6 +15,8 @@ struct CallerInfo: Equatable {
     /// Claude Code, else the outermost ancestor, by pid) plus the immediate program. Built from the
     /// checked chain, never from the label text.
     var group: String = ""
+    /// The process `group` names at its top: the nearest Claude Code, else the outermost ancestor.
+    var top: pid_t? = nil
     /// "python3 (started by node ← zsh ← Ghostty)", for that notice.
     var usedBy: String = "unknown"
 }
@@ -48,13 +50,14 @@ enum Callers {
         var chain: [Link] = []
         for link in ancestors where link.isClaudeCode || chain.count < shown { chain.append(link) }
         let claudePid = zip(ancestors, pids).first { $0.0.isClaudeCode }?.1
+        let outermost = pids.last
         let names = chain.map(\.text)
         let text = names.isEmpty ? "unknown" : names.prefix(shown).joined(separator: " ← ")
         let shownChain = Array(chain.prefix(shown))
         return CallerInfo(callerClass: classify(ancestors, reachedLaunchd: reachedLaunchd, sandboxed: anySandboxed),
                           label: PromptText.clean(text, cap: 120), who: who(shownChain),
-                          group: group(chain: shownChain, claudePid: claudePid, outermost: pids.last.map { ($0, name(of: $0)) }),
-                          usedBy: usedBy(shownChain))
+                          group: group(chain: shownChain, claudePid: claudePid, outermost: outermost.map { ($0, name(of: $0)) }),
+                          top: claudePid ?? outermost, usedBy: usedBy(shownChain))
     }
 
     /// A person only on evidence: the whole chain up to launchd was seen, a signed terminal or

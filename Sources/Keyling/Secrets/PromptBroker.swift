@@ -112,8 +112,8 @@ final class PromptBroker {
         }
     }
 
-    /// Runs `prompt` unless `satisfied` becomes true while waiting (another caller's prompt
-    /// opened the window). Returns whether access is granted.
+    /// Runs `prompt` unless `satisfied` becomes true while waiting (a parallel call's prompt
+    /// approved it). Returns whether access is granted.
     func run(_ key: String, satisfied: () -> Bool = { false }, sleep: (TimeInterval) -> Void = { usleep(UInt32($0 * 1_000_000)) },
              prompt: () throws -> Void) throws {
         let deadline = now().addingTimeInterval(Self.pendingTimeout + Self.spacing)

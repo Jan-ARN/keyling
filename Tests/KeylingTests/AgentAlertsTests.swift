@@ -192,7 +192,7 @@ final class AlertLogicTests: XCTestCase {
         clock += 60
         tracker.begin("a", kind: .locked, secretId: "gh", who: "w", repo: "r")
         XCTAssertEqual(tracker.due(minutes: 1).map(\.key), ["a"], "first start counts")
-        tracker.unlocked(["gh"])
+        tracker.end("a", approved: true, idleSeconds: 60)
         XCTAssertTrue(tracker.isEmpty)
 
         tracker.begin("t", kind: .touchID, who: "w", repo: nil)
@@ -260,22 +260,22 @@ final class AlertLogicTests: XCTestCase {
         var away = false
         let alerts = center(away: { away }, sink: sink)
         alerts.tracker.begin("a", kind: .locked, secretId: "gh", who: "Claude Code", repo: "x")
-        alerts.tick(unlocked: [])
+        alerts.tick()
         clock += 121
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord, [], "The user is at the Mac")
         away = true
         alerts.tracker.begin("b", kind: .deleteApproval, who: "Claude Code", repo: "y")
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord, ["Keyling on Mac: an agent in x (Claude Code) is waiting: gh is locked. Unlock it on the Mac."])
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord.count, 1, "deduped")
         clock += 121
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord.count, 1, "the next waits for the 5 minute gap")
         alerts.tracker.begin("c", kind: .touchID, who: "Claude Code", repo: "z")
         clock += 300
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord.count, 2)
         XCTAssertTrue(sink.discord[1].hasSuffix("And 1 more agent is waiting."), sink.discord[1])
     }
@@ -339,8 +339,26 @@ final class AlertLogicTests: XCTestCase {
         idle = 1000
         alerts.unlockPromptFailed("gh", asked: clock - 60)
         XCTAssertEqual(sink.local.count, 2, "a new absence")
-        alerts.tick(unlocked: ["gh"])
-        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "unlocked")
+        alerts.granted("gh", stuckKey: "locked:gh:a")
+        XCTAssertNil(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts), "someone approved a grant: the user is back")
+        alerts.unlockPromptFailed("gh", asked: clock - 60)
+        let write = try! XCTUnwrap(Proxy.awayRefusal("gh", caller: .claudeCode, alerts: alerts, needs: "write to a/b until the grant ends"))
+        XCTAssertTrue(write.clientMessage.contains("Needs the user: write to a/b until the grant ends needs Touch ID and the user is away"),
+                      "a first write to a repo is told the same, without another prompt")
+    }
+
+    /// Grants are per caller: one session's approval doesn't end another session's wait.
+    func testAGrantEndsOnlyItsOwnCallersWait() {
+        let sink = Sink()
+        let alerts = center(away: { true }, sink: sink)
+        let agent = CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code")
+        alerts.begin("locked:gh:claude-code:1@1", kind: .locked, secretId: "gh", caller: agent, pid: getpid())
+        alerts.begin("locked:gh:claude-code:2@2", kind: .locked, secretId: "gh", caller: agent, pid: getpid())
+        alerts.granted("gh", stuckKey: "locked:gh:claude-code:1@1")
+        XCTAssertEqual(alerts.tracker.all.map(\.key), ["locked:gh:claude-code:2@2"])
+        clock += 600
+        alerts.tick()
+        XCTAssertEqual(sink.discord.count, 1, "the other session still waits, so the user hears about it")
     }
 
     func testStuckAlertNeedsTheSetting() {
@@ -348,7 +366,7 @@ final class AlertLogicTests: XCTestCase {
         let alerts = center(away: { true }, ready: false, sink: sink)
         alerts.tracker.begin("a", kind: .locked, secretId: "gh", who: "w", repo: nil)
         clock += 600
-        alerts.tick(unlocked: [])
+        alerts.tick()
         XCTAssertEqual(sink.discord, [])
     }
 

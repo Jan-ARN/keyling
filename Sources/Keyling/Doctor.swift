@@ -3,7 +3,7 @@ import Foundation
 
 /// `keyling doctor` and `keyling status`: one screen of plain checks. Never shows a dialog or Touch
 /// ID and never reads keychain data: the login keychain's lock state, item names only (attributes),
-/// and the agent's list of open windows, asked without starting the agent.
+/// and which secrets the agent holds grants for, asked without starting the agent.
 enum Doctor {
     struct Check: Equatable {
         enum State: Equatable { case ok, fix, info }
@@ -234,11 +234,6 @@ enum Doctor {
         WatchDetector.allCases.map { Check(settings.isOn($0) ? .ok : .info, "Watch: \($0.title)", settings.isOn($0) ? "on" : "off") }
     }
 
-    static func lazyUnlockCheck(_ on: Bool) -> Check {
-        Check(.info, "Lazy unlock", on ? "on (Touch ID at the first request that needs a token)"
-                                       : "off (Touch ID before the program starts; keyling config lazy-unlock on)")
-    }
-
     static func versionString(_ info: [String: Any]) -> String? {
         guard let short = info["CFBundleShortVersionString"] as? String else { return nil }
         return (info["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
@@ -256,7 +251,7 @@ enum Doctor {
         return versionString(info) ?? "dev"
     }
 
-    /// Asks a running agent for its open windows. Never starts one (unlike Agent's client calls).
+    /// Asks a running agent which secrets have open grants. Never starts one (unlike Agent's client calls).
     static func probeAgent(path: String = Agent.socketPath) -> AgentState {
         let fd = UnixSocket.connect(path)
         guard fd >= 0 else { return .notRunning }
@@ -280,7 +275,6 @@ enum Doctor {
         var checks = [agentCheck(agent), keychainCheck(locked: keychainLocked)]
         if short {
             checks.append(Check(.info, "Unlocked", unlocked.isEmpty ? "nothing" : unlocked.joined(separator: ", ")))
-            checks.append(lazyUnlockCheck(SecretCLI.lazyUnlock))
             print(format(checks))
             return 0
         }
@@ -291,7 +285,6 @@ enum Doctor {
                                      isExecutable: FileManager.default.isExecutableFile(atPath:)))
         let ids = keychainLocked ? nil : try? Secrets.ids()
         checks += secretChecks(ids: ids, unlocked: Set(unlocked), keychainLocked: keychainLocked)
-        checks.append(lazyUnlockCheck(SecretCLI.lazyUnlock))
         let settings = FileManager.default.contents(atPath: home + "/.claude/settings.json")
         let installed = home + "/Applications/Keyling.app/Contents/MacOS/keyling"
         checks.append(promptHookCheck(promptHookInstalled(settings)))

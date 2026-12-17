@@ -357,6 +357,51 @@ enum GitHubPolicy {
     }
 }
 
+extension GitHubPolicy {
+    // MARK: Which repo a write goes to
+
+    /// The input field that names the object each allowed mutation changes. gh sends every one as
+    /// `field(input: $variable)`; any other shape, or a mutation not listed, can't be placed.
+    static let mutationTarget: [String: String] = [
+        "createIssue": "repositoryId", "updateIssue": "id", "closeIssue": "issueId", "reopenIssue": "issueId",
+        "addComment": "subjectId", "updateIssueComment": "id", "deleteIssueComment": "id",
+        "createPullRequest": "repositoryId", "updatePullRequest": "pullRequestId", "closePullRequest": "pullRequestId",
+        "reopenPullRequest": "pullRequestId", "markPullRequestReadyForReview": "pullRequestId",
+        "convertPullRequestToDraft": "pullRequestId", "addPullRequestReview": "pullRequestId", "requestReviews": "pullRequestId",
+        "requestReviewsByLogin": "pullRequestId", "addLabelsToLabelable": "labelableId", "removeLabelsFromLabelable": "labelableId",
+        "replaceActorsForAssignable": "assignableId", "updatePullRequestBranch": "pullRequestId",
+        "disablePullRequestAutoMerge": "pullRequestId", "mergePullRequest": "pullRequestId", "enablePullRequestAutoMerge": "pullRequestId",
+    ]
+
+    static func writeTarget(_ r: ProxyRequest) -> WriteTarget {
+        if ["GET", "HEAD"].contains(r.method) { return .none }
+        let segs = segments(r.path)
+        if segs == ["graphql"] { return graphqlTarget(r.body) }
+        // `/repositories/{id}` becomes repo "_" (see segments): no name to show or remember.
+        if segs.count >= 3, segs[0] == "repos", segs[2] != "_" { return .repos(["\(segs[1])/\(segs[2])"]) }
+        return .unknown(PromptText.quoted("\(r.method) \(r.path)"))
+    }
+
+    static func graphqlTarget(_ body: [UInt8]) -> WriteTarget {
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any],
+              let query = object["query"] as? String, let summary = try? GraphQLScan.scan(query)
+        else { return .unknown("GraphQL it cannot read") }
+        if summary.mutationFields.isEmpty { return .none }
+        let unknown = WriteTarget.unknown("GraphQL " + summary.mutationFields.sorted().joined(separator: ", "))
+        guard summary.operationCount == 1, !summary.mutationUsesFragments,
+              summary.directMutationFields.count == summary.mutationFieldCount else { return unknown }
+        let variables = object["variables"] as? [String: Any] ?? [:]
+        var nodes: Set<String> = []
+        for field in summary.directMutationFields {
+            guard let key = mutationTarget[field.name], field.arguments.count == 1, case .variable(let variable)? = field.arguments["input"],
+                  let node = (variables[variable] as? [String: Any])?[key] as? String, !node.isEmpty
+            else { return unknown }
+            nodes.insert(node)
+        }
+        return .nodes(nodes)
+    }
+}
+
 extension ProxyProfile {
     static let github = ProxyProfile(
         name: "github",
@@ -382,6 +427,7 @@ extension ProxyProfile {
         grantsFollowUp: ["pr-merge", "graphql:mergePullRequest"],
         isFollowUp: GitHubPolicy.isBranchDeleteAfterMerge,
         shadowsExtra: GitHubPolicy.hardDenyCovering,
+        writeTarget: GitHubPolicy.writeTarget,
         defaultTier: .a,
         defaultEnvVar: "GH_TOKEN",
         subject: "GitHub")

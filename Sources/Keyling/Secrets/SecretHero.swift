@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The top of a secret's page: locked or unlocked, the time left as a clock, and the keyhole art
-/// in the same state.
+/// The top of a secret's page: locked, or who may use it (one grant per caller, each with its own
+/// Lock), and the keyhole art in the same state.
 struct SecretHero: View {
     let secret: SecretOps.Info
+    var onRevoke: (GrantInfo) -> Void = { _ in }
     let onLock: () -> Void
 
     private var tier: Tier { secret.policy.isProxy ? secret.policy.tierValue : .a }
@@ -52,12 +53,14 @@ struct SecretHero: View {
             .font(.system(size: 12, weight: .semibold, design: .monospaced))
             .foregroundStyle(secret.unlocked ? Theme.accent : Theme.muted)
             if secret.unlocked {
-                remaining
+                ForEach(secret.grants, id: \.grantee) { grant in
+                    GrantRow(grant: grant) { onRevoke(grant) }
+                }
                 Button(action: onLock) {
-                    Label("Lock", systemImage: "lock.fill")
+                    Label(secret.grants.count > 1 ? "Lock for All" : "Lock", systemImage: "lock.fill")
                 }
                 .controlSize(.large)
-                .help("Closes this secret's unlock window now")
+                .help("Ends every approval of this secret now")
                 .padding(.top, 8)
             } else {
                 Text(lockedLine)
@@ -70,64 +73,42 @@ struct SecretHero: View {
     private var lockedLine: String {
         switch tier {
         case .c: return "Opens without Touch ID for its pinned program (tier C)."
-        default: return "The next use asks for Touch ID."
+        default: return "Each caller's first use asks for Touch ID."
         }
     }
 
-    /// "13 min left", "7 h 39 min left" (tier B runs for hours), "under a minute left".
+    /// "13 min left", "7 h 39 min left" (agents' grants run for hours), "under a minute left".
     static func leftText(_ left: TimeInterval) -> String {
         if left < 60 { return "under a minute left" }
         if left < 3600 { return "\(Int(left / 60)) min left" }
         return MenuBarLock.long(left) + " left"
     }
-
-    /// "13:20" under an hour, "7:39:12" above (tier B runs for hours).
-    static func clock(_ left: TimeInterval) -> String {
-        let total = Int(left.rounded(.down))
-        let h = total / 3600, m = total % 3600 / 60, sec = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
-    }
-
-    /// The clock, what happens when it runs out, and a bar that drains towards the close.
-    private var remaining: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let total = max(AgentServer.idleSeconds(secret.policy), 60)
-            let left = secret.unlockedUntil.map { max($0.timeIntervalSince(context.date), 0) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(left.map(Self.clock) ?? "Open")
-                    .font(.system(size: 44, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityLabel(left.map(Self.leftText) ?? "Open")
-                Text(left == nil ? "until you lock it" : tier == .a ? "left if unused · each use restarts the clock" : "left · then Touch ID again")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let left {
-                    DrainBar(fraction: min(left / total, 1))
-                        .frame(maxWidth: 360)
-                        .frame(height: 5)
-                        .padding(.top, 6)
-                }
-            }
-        }
-    }
 }
 
-/// A thin accent bar that drains towards the close.
-struct DrainBar: View {
-    let fraction: Double
+/// One caller's grant: who, since when, how long at most, and its own Lock.
+struct GrantRow: View {
+    let grant: GrantInfo
+    let onRevoke: () -> Void
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.accentFill.opacity(0.18))
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.accentFill, Theme.accentDeep], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: geo.size.width * fraction)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(grant.label)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text("since \(grant.since.formatted(date: .omitted, time: .shortened)) · "
+                         + SecretHero.leftText(max(grant.until.timeIntervalSince(context.date), 0)) + " at most")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
+            Spacer(minLength: 8)
+            Button("Lock", action: onRevoke)
+                .buttonStyle(.soft)
+                .help("Ends this caller's approval; the next use asks again")
         }
-        .animation(.easeOut(duration: 0.4), value: fraction)
     }
 }

@@ -31,7 +31,9 @@ struct SecretDetail: View {
         DetailPage(spacing: 18) {
             header
                 .padding(.bottom, 4)
-            SecretHero(secret: secret) { run("Locked \(secret.id)") { _ = Agent.lock(id: secret.id) } }
+            SecretHero(secret: secret, onRevoke: { grant in
+                run("Locked \(secret.id) for \(grant.label)") { _ = Agent.lock(id: secret.id, grantee: grant.grantee) }
+            }) { run("Locked \(secret.id)") { _ = Agent.lock(id: secret.id) } }
             if let expires = secret.expires, let note = expiryNote(expires) {
                 Banner(text: note, systemImage: "exclamationmark.triangle.fill",
                        color: Expiry.daysLeft(expires) < 0 ? Theme.prod : Theme.warning)

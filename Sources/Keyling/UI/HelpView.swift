@@ -31,16 +31,15 @@ struct HelpView: View {
             FormSection("Common commands", symbol: "terminal") {
                 HelpCommand("keyling doctor", "Checks the setup; never prompts (keyling status: the short form)")
                 HelpCommand("keyling list", "Stored logins, never passwords")
-                HelpCommand("keyling unlock gh", "Open a secret's window now (Touch ID)")
-                HelpCommand("keyling lock", "Close every window")
+                HelpCommand("keyling unlock gh", "Approve this terminal or session now (Touch ID)")
+                HelpCommand("keyling lock", "End every approval")
                 HelpCommand("keyling exec <id> -- <args…>", "Run the pinned program with its secret")
                 HelpCommand("keyling repin gh", "Trust gh again after an update (Touch ID)")
                 HelpCommand("keyling secret list", "Stored secrets")
-                HelpCommand("keyling secret window <id> <minutes>", "Change the unlock window (Touch ID)")
+                HelpCommand("keyling secret window <id> <minutes>", "How long your own approval lasts without typing (Touch ID)")
                 HelpCommand("keyling secret expires <id> <90d|YYYY-MM-DD|none>", "Change the expiry (Touch ID)")
                 HelpCommand("keyling secret environment <id> <prod|dev>", "prod or dev rules for one secret (Touch ID)")
-                HelpCommand("keyling policy allow '<METHOD /path/*>'", "Allow one more write (Touch ID)")
-                HelpCommand("keyling config lazy-unlock on", "Ask for Touch ID at gh's first request instead of before it starts", last: true)
+                HelpCommand("keyling policy allow '<METHOD /path/*>'", "Allow one more write (Touch ID)", last: true)
             }
             FormSection("Fill", symbol: "keyboard") {
                 RowText("""
@@ -64,21 +63,24 @@ struct HelpView: View {
                 RowDivider()
                 HelpTerm("Prompt check", "Add `keyling prompt-check` as a UserPromptSubmit hook in ~/.claude/settings.json and Claude Code refuses prompts that contain a key.")
             }
-            FormSection("Windows and tiers", symbol: "timer") {
+            FormSection("Approvals and tiers", symbol: "timer") {
                 RowText("""
-                One Touch ID opens a **window** for one secret. While it is open, requests go through without asking.
+                One Touch ID approves one secret for one **caller**: a Claude Code session, you at one terminal app, \
+                or one other program. Nobody else can use that approval; each other caller gets its own prompt that names it.
                 """)
                 RowDivider()
-                HelpTerm("Tier A", "An idle window, 15 minutes unless you pick another. Each use restarts it; 8 hours is the most in a row. Closes on screen lock, sleep, logout and Lock. gh.")
+                HelpTerm("Tier A", "A Claude Code session keeps it until the session ends, also while you are away; another program while it runs. You at your terminal keep it while you use the Mac: 15 minutes without typing or clicking unless you pick another, and screen lock ends it. 8 hours is the most; sleep, logout and Lock end every approval. gh.")
                 RowDivider()
-                HelpTerm("Tier B", "One Touch ID per 8 hours. Survives screen lock; closes on sleep, logout and Lock. PostHog.")
+                HelpTerm("Tier B", "One Touch ID per caller and 8 hours. Survives screen lock; ends on sleep, logout and Lock. PostHog.")
                 RowDivider()
                 HelpTerm("Tier C", "No Touch ID. Still sealed, and only a `keyling exec` session of the pinned program can use it. Discord webhooks.")
                 RowDivider()
-                HelpTerm("Step-up", "Some requests ask for Touch ID every time, even with the window open: merging a PR or dispatching a workflow.")
+                HelpTerm("First write to a repo", "Reads are free. The first write to each GitHub repo asks once per approval, naming the repo.")
+                RowDivider()
+                HelpTerm("Step-up", "Some requests ask for Touch ID every time, even when approved: merging a PR or dispatching a workflow.")
             }
             FormSection("When gh says it is locked", symbol: "lock.fill") {
-                HelpTerm("“Needs the user: gh is locked”", "The window is closed and the call wasn't allowed to ask. Run `keyling unlock gh`, then try again. Agents get exit code 69 and are told not to retry.")
+                HelpTerm("“Needs the user: gh is locked”", "This caller has no approval and the call wasn't allowed to ask. Run `keyling unlock gh`, then try again. Agents get exit code 69 and are told not to retry.")
                 RowDivider()
                 HelpTerm("“waiting for Touch ID…”", "You are being asked right now. Parallel calls share the one prompt.")
                 RowDivider()
@@ -89,10 +91,10 @@ struct HelpView: View {
                 HelpTerm("“blocked by Keyling: Refused by policy: write … not allowed”", "The proxy refuses that write. Look at Recent requests on the secret's page for the rule; allow one endpoint with `keyling policy allow` if you really want it.")
             }
             FormSection("The real Touch ID prompt", symbol: "touchid",
-                        footer: "Details: SECURITY.md, “Unlock window and prompts”.") {
+                        footer: "Details: SECURITY.md, “Approvals and prompts”.") {
                 RowText("""
                 The real prompt is one line: what it unlocks or approves, for how long, and who asks. For example \
-                `use GitHub for 15 min · asked by Claude Code · gh pr view`. macOS names Keyling as the app asking, \
+                `use GitHub for Claude Code session in ~/workspace/app until it ends · asked by Claude Code · GET /user`. macOS names Keyling as the app asking, \
                 and the cancel button reads **Deny**.
                 """)
                 RowDivider()

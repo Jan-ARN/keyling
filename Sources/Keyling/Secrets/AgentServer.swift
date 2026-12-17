@@ -2,19 +2,15 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// The agent process: unlock windows, proxy sessions, the prompt broker, and the proxy
-/// listener. It stays alive while any session, window, prompt or cooldown exists.
+/// The agent process: grants, proxy sessions, the prompt broker, and the proxy listener. It
+/// stays alive while any session, grant, prompt or cooldown exists.
 enum AgentServer {
-    static let windows = WindowStore()
+    static let grants = GrantStore()
     static let sessions = SessionTable()
     static let broker = PromptBroker()
     static let alerts = AlertCenter()
     static let webFills = InFlight()
     private static let started = Date()
-    /// The agent raises Touch ID itself on the first request that needs the window. Off until
-    /// the user confirms (`keyling check-touch-id` on the installed app) that a windowless agent can show the prompt; until
-    /// then the CLI unlocks before it execs.
-    static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: Support.path("lazy-unlock")) }
 
     static func main() -> Never {
         // No NSApplication here: touching it registers this process with LaunchServices as the
@@ -37,16 +33,16 @@ enum AgentServer {
         let sweep = DispatchSource.makeTimerSource(queue: .global())
         sweep.schedule(deadline: .now() + 5, repeating: 5)
         sweep.setEventHandler {
-            windows.sweep()
+            grants.sweep()
             sessions.drain()
-            alerts.tick(unlocked: Set(windows.openWindows().keys))
-            if Date().timeIntervalSince(started) > 30, windows.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, webFills.isEmpty { stop() }
+            alerts.tick()
+            if Date().timeIntervalSince(started) > 30, grants.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, webFills.isEmpty { stop() }
         }
         sweep.resume()
 
-        windows.closeOnLockAndEnd(center: NSWorkspace.shared.notificationCenter)
-        windows.closeOnLockAndEnd(center: DistributedNotificationCenter.default())
-        SleepWatch.start { windows.closeAll() }
+        grants.closeOnLockAndEnd(center: NSWorkspace.shared.notificationCenter)
+        grants.closeOnLockAndEnd(center: DistributedNotificationCenter.default())
+        SleepWatch.start { grants.closeAll() }
         AgentNotify.requestPermission()
         RunLoop.main.run()
         exit(0)
@@ -105,7 +101,7 @@ enum AgentServer {
 
     /// For `status` only, which the CLI polls 4 times a second while Touch ID is up: served from
     /// the record cache, so a poll reads attributes and never the bytes. It only reports whether
-    /// a window is open; every op that hands out a value or opens a window uses record().
+    /// a grant is open; every op that hands out a value or opens a grant uses record().
     private static func cachedDigest(_ request: Agent.Request) throws -> (String, String) {
         guard let id = request.id, let digest = request.digest else { throw CLIError("missing id or digest") }
         let record = try Secrets.cachedLoad(id)
@@ -124,20 +120,23 @@ enum AgentServer {
         case "get":
             let (id, record, policy) = try record(request)
             if !policy.isProxy {
-                let key = WindowStore.Key(id: id, digest: record.digest)
-                response.value = windows.use(key, extend: request.noPrompt != true)
+                let caller = Callers.describe(pid: peer.pid)
+                guard let grantee = Grantee.of(caller, pid: peer.pid) else { break }
+                let key = GrantStore.Key(id: id, digest: record.digest, grantee: grantee)
+                response.value = grants.use(key)
                 if response.value != nil {
-                    // The parent now: the CLI execs right after. Naming the chain checks signatures, so
-                    // it happens after the reply, never in its way.
-                    let parent = Callers.parent(of: peer.pid)
-                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: Callers.describe(from: parent), pid: peer.pid) }
+                    DispatchQueue.global(qos: .utility).async { UnlockNotice.noteUse(key, caller: caller, pid: peer.pid) }
                 }
             }
         case "put":
             let (id, record, policy) = try record(request)
             guard let value = request.value else { throw CLIError("bad put") }
-            windows.open(.init(id: id, digest: record.digest), value: value, idle: idleSeconds(policy), tier: policy.tierValue,
-                         opener: Callers.describe(pid: peer.pid).group)
+            let caller = Callers.describe(pid: peer.pid)
+            guard let grantee = Grantee.of(caller, pid: peer.pid) else { throw CLIError("can't tell who is asking; try again") }
+            // `--window 0` on a program that gets the value itself: ask every time.
+            if policy.isProxy || policy.windowSeconds > 0 {
+                openGrant(.init(id: id, digest: record.digest, grantee: grantee), value: value, caller: caller, policy: policy)
+            }
             // No banner after a Touch ID the user just gave; one when nothing asked (tier C, no prompt pending).
             let prompted = policy.tierValue != .c && broker.isBusy
             broker.end(id, approved: true)
@@ -147,7 +146,8 @@ enum AgentServer {
             }
         case "status":
             let (id, digest) = try cachedDigest(request)
-            response.windowOpen = windows.isOpen(.init(id: id, digest: digest))
+            let caller = Callers.describe(pid: peer.pid)
+            response.windowOpen = Grantee.of(caller, pid: peer.pid).map { grants.isOpen(.init(id: id, digest: digest, grantee: $0)) } ?? false
         case "session-open":
             (response.windowOpen, response.port) = try openSession(request, peer: peer)
         case "prompt-begin":
@@ -185,12 +185,17 @@ enum AgentServer {
         case "stuck-end":
             if let key = request.id { alerts.end("hook:" + key, approved: request.approved ?? false) }
         case "list":
-            let open = windows.openWindows()
-            response.ids = open.keys.sorted()
-            response.until = open.mapValues(\.timeIntervalSince1970)
+            let open = grants.list()
+            response.ids = Set(open.map(\.id)).sorted()
+            response.grants = open
         case "lock":
-            // With an id only that window closes; an agent that ignored the id would lock more, never less.
-            response.ids = request.id.map { windows.close(id: $0) } ?? windows.closeAll()
+            // With an id only its grants close, with a grantee too only that one; an agent that ignored
+            // either would lock more, never less.
+            switch (request.id, request.grantee) {
+            case (let id?, let grantee?): response.ids = grants.close(id: id, grantee: grantee)
+            case (let id?, nil): response.ids = grants.close(id: id)
+            default: response.ids = grants.closeAll()
+            }
         case "shutdown":
             // Stopping the agent would forget the backoff; during one, only the user's pkill stops it.
             if let until = broker.cooldownUntil, until > Date() { throw CLIError("not during a Touch ID cooldown", kind: .retryLater(seconds: nil)) }
@@ -220,12 +225,16 @@ enum AgentServer {
         return (id, field)
     }
 
-    /// Proxy windows last at least a minute: gh makes several requests per command. Tiers B
-    /// and C last the whole 8 h.
-    static func idleSeconds(_ policy: SecretPolicy) -> TimeInterval {
-        if policy.isProxy, policy.tierValue != .a { return Tier.longWindow }
-        return TimeInterval(policy.isProxy ? max(policy.windowSeconds, 60) : policy.windowSeconds)
+    /// Opens a grant for `key.grantee` and ends what waited for it: that caller's stuck event and
+    /// any absence noted for the secret (someone answered).
+    static func openGrant(_ key: GrantStore.Key, value: String, caller: CallerInfo, policy: SecretPolicy, repos: Set<String> = []) {
+        grants.open(key, value: value, label: key.grantee.label(caller), presenceIdle: key.grantee.presenceIdle(policy),
+                    opener: caller.group, repos: repos)
+        alerts.granted(key.id, stuckKey: lockedKey(key))
     }
+
+    /// The stuck event of one grantee waiting for a locked secret.
+    static func lockedKey(_ key: GrantStore.Key) -> String { "locked:\(key.id):\(key.grantee.key)" }
 
     private static func openSession(_ request: Agent.Request, peer: PeerIdentity) throws -> (Bool, Int?) {
         let (id, record, policy) = try record(request)
@@ -236,11 +245,12 @@ enum AgentServer {
             throw CLIError("bad capability")
         }
         let caller = Callers.describe(pid: peer.pid)
+        guard let grantee = Grantee.of(caller, pid: peer.pid) else { throw CLIError("can't tell who is asking; try again") }
         // The listener comes first: once the session exists, its program may start any moment.
         let port = profile.isTCP ? Int(try TCPListeners.ensure(id: id, policy: policy, profile: profile)) : nil
-        try sessions.open(.init(pid: peer.pid, id: id, digest: record.digest, capability: capability,
-                                noPrompt: request.noPrompt ?? false, caller: caller, policy: policy, record: record))
-        return (windows.isOpen(.init(id: id, digest: record.digest)) || policy.tierValue == .c, port)
+        try sessions.open(.init(pid: peer.pid, id: id, digest: record.digest, capability: capability, noPrompt: request.noPrompt ?? false,
+                                caller: caller, grantee: grantee, policy: policy, record: record))
+        return (grants.isOpen(.init(id: id, digest: record.digest, grantee: grantee)) || policy.tierValue == .c, port)
     }
 
     // MARK: Cooldown across restarts

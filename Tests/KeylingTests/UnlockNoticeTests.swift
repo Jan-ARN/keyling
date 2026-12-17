@@ -3,7 +3,9 @@ import XCTest
 
 final class UnlockNoticeTests: XCTestCase {
     private typealias L = Callers.Link
-    private let key = WindowStore.Key(id: "gh", digest: "d1")
+    private let key = GrantStore.Key(id: "gh", digest: "d1", grantee: Grantee(callerClass: .claudeCode, pid: 7, started: 1))
+
+    private func store() -> GrantStore { GrantStore(isAlive: { _ in true }) }
 
     private func folder() throws -> String {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("unlock-notice-\(UUID().uuidString)")
@@ -16,27 +18,16 @@ final class UnlockNoticeTests: XCTestCase {
         CallerInfo(callerClass: .human, label: "x", group: group, usedBy: usedBy)
     }
 
-    func testOpenerNeverCountsAndEachNewCallerCountsOncePerWindow() {
-        let store = WindowStore()
-        store.open(key, value: "v", idle: 900, opener: "ghostty:1|zsh/true")
-        XCTAssertFalse(store.noteCaller(key, "ghostty:1|zsh/true"), "the caller that approved Touch ID")
-        XCTAssertTrue(store.noteCaller(key, "claude-code:7|zsh/true"))
-        XCTAssertFalse(store.noteCaller(key, "claude-code:7|zsh/true"), "once per window")
+    func testOpenerNeverCountsAndEachNewProgramCountsOncePerGrant() {
+        let store = store()
+        store.open(key, value: "v", label: "A", presenceIdle: nil, opener: "claude-code:7|zsh/true")
+        XCTAssertFalse(store.noteCaller(key, "claude-code:7|zsh/true"), "the program that approved Touch ID")
+        XCTAssertTrue(store.noteCaller(key, "claude-code:7|node/true"), "npm under the same session")
+        XCTAssertFalse(store.noteCaller(key, "claude-code:7|node/true"), "once per grant")
         store.close(id: "gh")
-        XCTAssertFalse(store.noteCaller(key, "claude-code:9|zsh/true"), "a closed window notes nothing")
-        store.open(key, value: "v", idle: 900, opener: "ghostty:1|zsh/true")
-        XCTAssertTrue(store.noteCaller(key, "claude-code:7|zsh/true"), "a new window starts with only its opener")
-    }
-
-    func testResealingAnOpenWindowKeepsItsCallers() {
-        let store = WindowStore()
-        store.open(key, value: "v", idle: 900, opener: "a")
-        XCTAssertTrue(store.noteCaller(key, "b"))
-        let resealed = WindowStore.Key(id: "gh", digest: "d2")
-        store.open(resealed, value: "v", idle: 900, opener: "app")
-        XCTAssertFalse(store.noteCaller(resealed, "a"))
-        XCTAssertFalse(store.noteCaller(resealed, "b"))
-        XCTAssertFalse(store.noteCaller(key, "c"), "the old record's window is gone")
+        XCTAssertFalse(store.noteCaller(key, "claude-code:7|python3/true"), "a closed grant notes nothing")
+        store.open(key, value: "v", label: "A", presenceIdle: nil, opener: "claude-code:7|zsh/true")
+        XCTAssertTrue(store.noteCaller(key, "claude-code:7|node/true"), "a new grant starts with only its opener")
     }
 
     func testGroupIsTheTopAppAndTheImmediateProgram() {
@@ -60,11 +51,11 @@ final class UnlockNoticeTests: XCTestCase {
 
     func testAgentWritesOnlyNewCallersAndRespectsTheSwitch() throws {
         let dir = try folder()
-        let store = WindowStore()
-        store.open(key, value: "v", idle: 900, opener: "opener")
-        UnlockNotice.noteUse(key, caller: caller("opener"), windows: store, folder: dir)
-        UnlockNotice.noteUse(key, caller: caller("new"), windows: store, folder: dir)
-        UnlockNotice.noteUse(key, caller: caller("new"), windows: store, folder: dir)
+        let store = store()
+        store.open(key, value: "v", label: "A", presenceIdle: nil, opener: "opener")
+        UnlockNotice.noteUse(key, caller: caller("opener"), grants: store, folder: dir)
+        UnlockNotice.noteUse(key, caller: caller("new"), grants: store, folder: dir)
+        UnlockNotice.noteUse(key, caller: caller("new"), grants: store, folder: dir)
         let path = dir + "/" + UnlockNotice.fileName
         let lines = UnlockNotice.take(from: path)
         XCTAssertEqual(lines.map(\.usedBy), ["python3 (started by node ← zsh ← Ghostty)"])
@@ -72,7 +63,7 @@ final class UnlockNoticeTests: XCTestCase {
         XCTAssertTrue(UnlockNotice.take(from: path).isEmpty, "taken once")
 
         WatchFiles.save(WatchSettings(off: [.unlockUse]), to: dir + "/watch-settings.json")
-        UnlockNotice.noteUse(key, caller: caller("third"), windows: store, folder: dir)
+        UnlockNotice.noteUse(key, caller: caller("third"), grants: store, folder: dir)
         XCTAssertTrue(UnlockNotice.take(from: path).isEmpty)
     }
 

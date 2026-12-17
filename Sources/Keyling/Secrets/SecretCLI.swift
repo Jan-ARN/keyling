@@ -6,9 +6,9 @@ import Foundation
 /// mode: it only ever holds a capability, and Keyling's agent adds the real token per request.
 enum SecretCLI {
     #if DEBUG
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "config", "debug-prompt"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "debug-prompt"]
     #else
-    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id", "config"]
+    static let commands: Set = ["secret", "exec", "unlock", "lock", "repin", "policy", "check-touch-id"]
     #endif
 
     static var usage: String { usageHead + profileUsage + usageTail }
@@ -16,8 +16,10 @@ enum SecretCLI {
     static let usageHead = """
       keyling secret add <id> --exec <absolute path> --env <VAR> [--window <minutes>] [--expires <date>] [--renew-url <url>]
           Stores a token (read from stdin, not echoed) behind Touch ID. gh is used through Keyling's
-          proxy and never sees the token; other programs get it in <VAR>. --window: idle minutes one
-          fingerprint lasts (default 15; at most 8 h in a row). Replacing an existing id asks for Touch ID.
+          proxy and never sees the token; other programs get it in <VAR>. One Touch ID approves one
+          caller: a Claude Code session until it ends, any other program while it runs, and you at
+          your terminal while you use the Mac, at most --window idle minutes (default 15). Every
+          approval ends after 8 h. Replacing an existing id asks for Touch ID.
     """
 
     /// Built from the profiles, so an add-on's profiles show up with their options.
@@ -28,7 +30,7 @@ enum SecretCLI {
             + "      A token used only through Keyling's proxy; the program holds a capability instead.\n"
             + profiles.map { "        \($0.name.padding(toLength: width, withPad: " ", startingAt: 0))  \($0.usage)\n" }.joined()
             + """
-                    --tier A|B|C: A = 15 min idle and closes on screen lock (gh), B = one Touch ID per 8 h
+                    --tier A|B|C: A = as above (gh), B = one Touch ID per caller and 8 h, also for you
                     (PostHog), C = no Touch ID, still sealed (Discord). Each profile has its own default.
 
               """
@@ -45,20 +47,17 @@ enum SecretCLI {
       keyling repin <id> [--exec <path>]                trust the program after an update and unlock (Touch ID)
       keyling policy allow [<id>] '<METHOD /path/with/*>'   allow one more write through the proxy (Touch ID)
       keyling exec <id>[,<id>…] -- <args…>
-          Runs the pinned program. Asks for Touch ID unless the window is open. Several ids (proxy
+          Runs the pinned program. A proxy secret asks for Touch ID at the first request that needs
+          it, unless this caller's approval is open; the first write to each GitHub repo asks once
+          more. Several ids (proxy
           profiles other than gh, all pinned to the same program) give it one session each, e.g.
           keyling exec posthog,discord -- ~/code/my-bot/serve.js (the program is node).
           KEYLING_NO_PROMPT=1 fails quietly instead of asking (for background jobs).
       keyling unlock <id> | lock [<id>]
-          Open the window now, or close one window or all of them.
+          Approve this caller now, or end every approval of one secret or of all of them.
       keyling check-touch-id
           Shows one Touch ID prompt from the background agent (nothing is unlocked).
-      keyling config lazy-unlock [on|off]
-          on: a locked proxy secret (gh, PostHog, …) asks for Touch ID at the first request that
-          needs it (offline calls never ask). off: it asks before the program starts. Alone: shows it.
     """
-
-    static var lazyUnlockPath: String { Support.path("lazy-unlock") }
 
     private static var noPrompt: Bool { KeylingEnv.value("NO_PROMPT") == "1" }
 
@@ -90,40 +89,19 @@ enum SecretCLI {
             print("ok: \(id) also allows: \((policy.extraAllow ?? []).joined(separator: ", "))")
         case "check-touch-id":
             // The installed agent (bundled, windowless) raises the prompt, so this proves what
-            // lazy unlock and step-up rely on. Decrypts nothing.
+            // every proxy approval relies on. Decrypts nothing.
             try Agent.checkTouchID()
-            print("ok: the agent can show Touch ID. Lazy unlock is \(lazyUnlock ? "on" : "off (turn it on: keyling config lazy-unlock on)")")
-        case "config":
-            try config(Array(raw.dropFirst()))
+            print("ok: the agent can show Touch ID")
         #if DEBUG
         case "debug-prompt":
             try Agent.debugPrompt()
-            print("ok: the agent showed Touch ID. Lazy unlock is \(lazyUnlock ? "on" : "off (turn it on: keyling config lazy-unlock on)")")
+            print("ok: the agent showed Touch ID")
         #endif
         default: try secret(Array(raw.dropFirst()))
         }
     }
 
     // MARK: secret …
-
-    /// `keyling config lazy-unlock [on|off]`. The setting is the presence of a file the agent and
-    /// the CLI check; anyone who can write the support folder could toggle it anyway.
-    private static func config(_ raw: [String]) throws {
-        guard raw.first == "lazy-unlock", raw.count <= 2, raw.count == 1 || ["on", "off"].contains(raw[1]) else {
-            throw CLIError("usage: keyling config lazy-unlock [on|off]", kind: .usage)
-        }
-        if raw.count == 2 {
-            if raw[1] == "on" {
-                try Support.ensureFolder()
-                guard FileManager.default.createFile(atPath: lazyUnlockPath, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                    throw CLIError("could not write \(lazyUnlockPath)")
-                }
-            } else if FileManager.default.fileExists(atPath: lazyUnlockPath) {
-                try FileManager.default.removeItem(atPath: lazyUnlockPath)
-            }
-        }
-        print("lazy-unlock: \(lazyUnlock ? "on" : "off")")
-    }
 
     private static func secret(_ raw: [String]) throws {
         guard let sub = raw.first else { throw CLIError("usage: keyling secret <add|list|remove|setup-gh|expires|renew-url|window|environment> …", kind: .usage) }
@@ -251,16 +229,9 @@ enum SecretCLI {
         var grants: [ExecEnv.Grant] = []
         for item in items {
             let capability = Capability.make()
-            let (open, port) = try Agent.openSession(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt)
-            // In the background a locked secret doesn't stop the program: its requests get a
-            // fast "403 locked" while the program's other secrets (tier C) keep working.
-            if !open, !noPrompt {
-                if !lazyUnlock {
-                    _ = try unlock(item.id, record: item.record, policy: item.policy, action: summary(item.policy, args)) {
-                        Agent.isOpen(item.id, digest: item.record.digest)
-                    }
-                }
-            }
+            // A locked secret doesn't stop the program: the agent asks at its first request, and in
+            // the background answers a fast "403 locked" while the program's other secrets (tier C) keep working.
+            let port = try Agent.openSession(id: item.id, digest: item.record.digest, capability: capability, noPrompt: noPrompt).port
             grants.append(.init(profile: item.profile, policy: item.policy, capability: capability, port: port))
         }
         for item in items { UsageLog.write(id: item.id, action: summary(item.policy, args)) }
@@ -288,14 +259,7 @@ enum SecretCLI {
 
         let capability = Capability.make()
         let open = try Agent.openSession(id: id, digest: record.digest, capability: capability, noPrompt: noPrompt).open
-        if !open {
-            if noPrompt { throw lockedInBackground(id) }
-            if !lazyUnlock {
-                _ = try unlock(id, record: record, policy: policy, action: summary(policy, args)) {
-                    Agent.isOpen(id, digest: record.digest)
-                }
-            }
-        }
+        if !open, noPrompt { throw lockedInBackground(id) }
         UsageLog.write(id: id, action: summary(policy, args))
         replace(with: policy.binary, args: args, env: ExecEnv.gh(base, capability: capability, stdinIsTTY: isatty(0) == 1))
     }
@@ -305,13 +269,13 @@ enum SecretCLI {
         let reminder = try Expiry.check(record, id: id)
         if let reminder { Expiry.remindOncePerDay(reminder, id: id) }
         let action = summary(policy, args)
-        var value = Agent.cached(id, digest: record.digest, background: noPrompt)
+        var value = Agent.cached(id, digest: record.digest)
         if value == nil {
             if noPrompt { throw lockedInBackground(id) }
             value = try unlock(id, record: record, policy: policy, action: action) { false }
                 ?? Agent.cached(id, digest: record.digest)
         }
-        guard let value else { throw CLIError("\(id) is locked: the window closed right after Touch ID", kind: .retryLater(seconds: nil)) }
+        guard let value else { throw CLIError("\(id) is locked: the approval ended right after Touch ID", kind: .retryLater(seconds: nil)) }
         UsageLog.write(id: id, action: action)
         replace(with: policy.binary, args: args, env: ExecEnv.plain(ProcessInfo.processInfo.environment, envVar: policy.envVar, value: value))
     }
@@ -324,12 +288,10 @@ enum SecretCLI {
         exit(1)
     }
 
-    static var lazyUnlock: Bool { FileManager.default.fileExists(atPath: lazyUnlockPath) }
-
-    /// KEYLING_NO_PROMPT and the window is closed. Keeps "is locked": scripts look for it.
+    /// KEYLING_NO_PROMPT and the caller has no grant. Keeps "is locked": scripts look for it.
     private static func lockedInBackground(_ id: String) -> CLIError {
-        CLIError("\(id) is locked and this call may not ask (KEYLING_NO_PROMPT). The user unlocks it with "
-            + "`keyling unlock \(id)` or in the Keyling app.", kind: .needsUser)
+        CLIError("\(id) is locked for this caller and this call may not ask (KEYLING_NO_PROMPT). The user approves it at the "
+            + "Touch ID prompt of a call that may ask, or with `keyling unlock \(id)` from the same session.", kind: .needsUser)
     }
 
     /// The pinned program is no longer the approved one. Only the user may trust the new one.
@@ -376,7 +338,7 @@ enum SecretCLI {
         return (record, try record.decodedPolicy())
     }
 
-    /// Another caller's repin already trusted what is installed now and opened the window.
+    /// Another call of this caller's repin already trusted what is installed now and opened the grant.
     private static func repinDone(_ id: String) -> SecretPolicy? {
         guard let record = try? Secrets.load(id), let policy = try? record.decodedPolicy(),
               pinHolds(policy), Agent.isOpen(id, digest: record.digest) else { return nil }
@@ -402,7 +364,7 @@ enum SecretCLI {
             // The new program and what it gets come first; the old one is context, cut first.
             result = try SecretOps.repin(id, program: program, reason: { p in
                 "trust \(installed ?? p.binary) and use \(PromptText.subject(id: id, profile: p.profile))"
-            }, context: "was \(BrewReceipt.describe(before.binary) ?? before.binary)", window: true)
+            }, context: "was \(BrewReceipt.describe(before.binary) ?? before.binary)")
         } catch {
             Agent.promptEnd(id, approved: false)
             throw error
@@ -414,25 +376,19 @@ enum SecretCLI {
 
     // MARK: Unlocking
 
+    /// `keyling unlock <id>`: approves this caller now, with the pin check, broker and Touch ID
+    /// its first request would get.
     private static func unlockCommand(_ id: String) throws {
-        let minutes = try unlockWindow(id, asker: nil) { FileHandle.standardError.write(Data("keyling: \($0)\n".utf8)) }
-        print("ok: \(id) is unlocked for \(minutes) idle min")
-    }
-
-    /// `keyling unlock <id>`, also behind the app's Unlock buttons: the same pin check, broker
-    /// and Touch ID. `asker` replaces the caller chain in the prompt (the app has none worth naming).
-    /// Returns the idle minutes the window stays open.
-    static func unlockWindow(_ id: String, asker: String?, reminder: (String) -> Void = { _ in }) throws -> Int {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
         guard pinHolds(policy) else { throw changed(policy.requestedPath, id: id) }
-        if let text = try Expiry.check(record, id: id) { reminder(text) }
-        _ = try unlock(id, record: record, policy: policy, action: "unlock", asker: asker) { Agent.isOpen(id, digest: record.digest) }
-        return policy.windowSeconds / 60
+        if let text = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("keyling: \(text)\n".utf8)) }
+        _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
+        print("ok: \(id) is unlocked for this caller")
     }
 
     /// Waits for the broker's go (one prompt at a time, spaced, with backoff after denials),
-    /// unless `satisfied` turns true meanwhile because another caller's prompt opened the window.
+    /// unless `satisfied` turns true meanwhile because a parallel call of the same caller got approved.
     private static func admitPrompt(_ id: String, satisfied: () -> Bool = { false }) throws {
         let deadline = Date().addingTimeInterval(PromptBroker.pendingTimeout + PromptBroker.spacing)
         var told = false
@@ -462,9 +418,9 @@ enum SecretCLI {
         return out.st_dev == err.st_dev && out.st_ino == err.st_ino && isatty(2) == 0
     }
 
-    /// One Touch ID in this process, then the window is kept in the agent. Returns the value,
-    /// or nil when another caller's prompt opened the window first.
-    private static func unlock(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String, asker: String? = nil,
+    /// One Touch ID in this process, then the agent keeps a grant for this caller. Returns the
+    /// value, or nil when another prompt of the same caller opened the grant first.
+    private static func unlock(_ id: String, record: SecretRecord, policy: SecretPolicy, action: String,
                                satisfied: () -> Bool) throws -> String? {
         if satisfied() { return nil }
         do { try admitPrompt(id, satisfied: satisfied) } catch is AlreadyOpen { return nil }
@@ -473,8 +429,9 @@ enum SecretCLI {
             return nil
         }
         let callers = Callers.describe(pid: getpid())
-        let reason = PromptText.touchID("use \(PromptText.subject(id: id, profile: policy.profile))", window: policy.windowSeconds,
-                                        by: asker ?? callers.who ?? callers.label, context: action == "unlock" ? nil : action)
+        let (what, window) = Grantee.of(callers, pid: getpid())?.approval("use \(PromptText.subject(id: id, profile: policy.profile))",
+                                                                           policy: policy, caller: callers) ?? ("use \(id)", 0)
+        let reason = PromptText.touchID(what, window: window, by: callers.who ?? callers.label, context: action == "unlock" ? nil : action)
         let value: String
         do {
             value = try Secrets.open(record, reason: reason)
@@ -484,10 +441,10 @@ enum SecretCLI {
             throw (error as? CLIError)?.kind == nil ? CLIError(String(describing: error), kind: .needsUser) : error
         }
         do {
-            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(asker ?? callers.label)")
+            try Agent.remember(id, digest: record.digest, value: value, note: "Asked by: \(callers.label)")
         } catch {
             Agent.promptEnd(id, approved: true)
-            FileHandle.standardError.write(Data("keyling: window not kept (\(error))\n".utf8))
+            FileHandle.standardError.write(Data("keyling: approval not kept (\(error))\n".utf8))
         }
         return value
     }

@@ -20,7 +20,7 @@ final class ProcessTests: XCTestCase {
 
     private func session(_ pid: pid_t) -> SessionTable.Session {
         SessionTable.Session(pid: pid, id: "gh", digest: "d", capability: "c", noPrompt: false,
-                             caller: CallerInfo(callerClass: .human, label: "test"),
+                             caller: CallerInfo(callerClass: .human, label: "test"), grantee: Grantee(callerClass: .human, pid: 1, started: 1),
                              policy: SecretPolicy(id: "gh", requestedPath: "/x", binary: "/x", binarySHA256: "", envVar: "GH_TOKEN", windowSeconds: 900),
                              record: SecretRecord(policy: Data(), enclaveKey: Data(), ephemeralPublicKey: Data(), sealed: Data()))
     }

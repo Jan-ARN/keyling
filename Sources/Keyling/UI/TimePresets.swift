@@ -58,7 +58,7 @@ struct WindowPresetPicker: View {
     @State private var custom = false
 
     static let presets = [15, 60, 240, 480]
-    /// The agent closes every window after 8 h anyway (WindowStore.hardCap).
+    /// Every grant ends after 8 h anyway (GrantStore.hardCap).
     static let maxMinutes = 480
 
     private var selected: Choice {

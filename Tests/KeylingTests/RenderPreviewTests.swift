@@ -139,11 +139,14 @@ final class MascotLayoutTests: XCTestCase {
 final class MenuBarSummaryTests: XCTestCase {
     func testTitles() {
         let now = Date()
-        XCTAssertEqual(MenuBarLock.summary([:], now: now).title, "")
-        XCTAssertEqual(MenuBarLock.summary(["gh": now.addingTimeInterval(14 * 60 - 5)], now: now).title, "14m")
-        let several: [String: Date?] = ["gh": now.addingTimeInterval(30 * 60), "posthog": now.addingTimeInterval(9 * 60), "x": nil]
-        XCTAssertEqual(MenuBarLock.summary(several, now: now).title, "3 · 9m")
-        XCTAssertEqual(MenuBarLock.summary(["gh": now.addingTimeInterval(7 * 3600 + 50 * 60)], now: now).title, "7h")
+        func grant(_ id: String, _ caller: String, _ left: TimeInterval) -> GrantInfo {
+            GrantInfo(id: id, grantee: caller, label: caller, since: now, until: now.addingTimeInterval(left))
+        }
+        XCTAssertEqual(MenuBarLock.summary([], now: now).title, "")
+        XCTAssertEqual(MenuBarLock.summary([grant("gh", "a", 14 * 60 - 5)], now: now).title, "14m")
+        let several = [grant("gh", "a", 30 * 60), grant("gh", "b", 9 * 60), grant("posthog", "a", 8 * 3600)]
+        XCTAssertEqual(MenuBarLock.summary(several, now: now).title, "3 · 9m", "one per grant: two sessions on gh count twice")
+        XCTAssertEqual(MenuBarLock.summary([grant("gh", "a", 7 * 3600 + 50 * 60)], now: now).title, "7h")
         XCTAssertEqual(MenuBarLock.long(3 * 3600), "3 h")
         XCTAssertEqual(MenuBarLock.long(90 * 60), "1 h 30 min")
     }

@@ -18,6 +18,18 @@ enum PolicyDecision: Equatable {
     case unknownHost
 }
 
+/// Where an allowed write goes, for "the first write to a repo in a grant asks once".
+enum WriteTarget: Equatable {
+    /// A read, or a profile that has no repos.
+    case none
+    /// "owner/repo", lower case.
+    case repos(Set<String>)
+    /// GraphQL node ids; GitHub names their repos.
+    case nodes(Set<String>)
+    /// A write Keyling can't place in a repo: it asks every time. The text names it in the prompt.
+    case unknown(String)
+}
+
 /// One request as the policy sees it: lowercased host, method, and the path without the query.
 struct ProxyRequest {
     var method: String
@@ -157,6 +169,7 @@ struct ProxyProfile {
     var isFollowUp: (ProxyRequest) -> Bool = { _ in false }
     /// Why an extra rule could never take effect (a hard deny covers it), or nil.
     var shadowsExtra: (RoutePattern) -> String? = { _ in nil }
+    var writeTarget: (ProxyRequest) -> WriteTarget = { _ in .none }
     /// A refusal for the client's request head before anything else (the browser-origin guard), or nil.
     var admit: (HTTPRequestHead, SecretPolicy) -> String? = { _, _ in nil }
     /// The target sent upstream: the client's, or one with the secret in it (Discord).

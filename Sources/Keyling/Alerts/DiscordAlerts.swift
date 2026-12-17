@@ -180,11 +180,16 @@ final class AlertCenter {
 
     var isIdle: Bool { tracker.isEmpty && away.isEmpty }
 
-    /// Every few seconds: drops events whose secret is unlocked now, then posts the due ones in one
-    /// message when the user is away and the limits allow. Events that wait for the limit go out together later.
-    func tick(unlocked: Set<String>) {
-        tracker.unlocked(unlocked)
-        away.unlocked(unlocked)
+    /// A grant of `secretId` opened: someone answered, so the absence is over, and the caller that
+    /// waited for it (`stuckKey`) no longer waits. Other callers waiting for their own grant still do.
+    func granted(_ secretId: String, stuckKey: String) {
+        away.unlocked([secretId])
+        tracker.end(stuckKey, approved: true, idleSeconds: probe.idleSeconds())
+    }
+
+    /// Every few seconds: posts the due events in one message when the user is away and the limits
+    /// allow. Events that wait for the limit go out together later.
+    func tick() {
         let settings = settings()
         guard settings.isReady else { return }
         let due = tracker.due(minutes: settings.minutes)

@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 /// The app keeps running after its window closes, as Keyling in the menu bar: a solid shield while
-/// everything is locked, an outline (with the minutes left) while a window is open. Only the app
+/// everything is locked, an outline (with the time left) while any caller holds a grant. Only the app
 /// registers with LaunchServices; the agent never does, so Launchpad and the Dock always reach
 /// this process.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -56,7 +56,7 @@ enum LoginLaunch {
 
 final class MenuBarLock: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private var windows: [String: Date?] = [:]
+    private var grants: [GrantInfo] = []
     private var timer: Timer?
     private var watchSink: AnyCancellable?
 
@@ -75,9 +75,9 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
     /// Asks the agent off the main thread; no agent means nothing is unlocked.
     private func poll() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let latest = Agent.unlockedWindows()
+            let latest = Agent.grants()
             DispatchQueue.main.async { [weak self] in
-                self?.windows = latest
+                self?.grants = latest
                 self?.show()
             }
         }
@@ -85,8 +85,8 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     private func show() {
         let alarm = WatchCenter.shared.needsAttention
-        let summary = MenuBarLock.summary(windows)
-        let image = MenuBarLock.icon(awake: !windows.isEmpty, alert: alarm)
+        let summary = MenuBarLock.summary(grants)
+        let image = MenuBarLock.icon(awake: !grants.isEmpty, alert: alarm)
         image.accessibilityDescription = summary.spoken + (alarm ? ", Watch has warnings" : "")
         guard let button = item.button else { return }
         button.image = image
@@ -98,20 +98,17 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         button.title = summary.title
     }
 
-    /// What the menu bar says next to the icon: nothing while locked, the soonest close time
-    /// for one secret ("14m"), and the count in front for several ("3 · 9m").
-    static func summary(_ windows: [String: Date?], now: Date = Date()) -> (title: String, spoken: String) {
-        guard !windows.isEmpty else { return ("", "Keyling: locked") }
-        let soonest = windows.values.compactMap { $0 }.min()
-        let time = soonest.map { short($0.timeIntervalSince(now)) }
-        let count = windows.count > 1 ? "\(windows.count)" : nil
-        let title = [count, time].compactMap { $0 }.joined(separator: " · ")
-        var spoken = "Keyling: \(windows.count) unlocked"
-        if let soonest { spoken += ", next locks in \(long(soonest.timeIntervalSince(now)))" }
+    /// What the menu bar says next to the icon: nothing while locked, the soonest end for one
+    /// grant ("14m"), and the count in front for several ("3 · 9m").
+    static func summary(_ grants: [GrantInfo], now: Date = Date()) -> (title: String, spoken: String) {
+        guard let soonest = grants.map(\.until).min() else { return ("", "Keyling: locked") }
+        let count = grants.count > 1 ? "\(grants.count)" : nil
+        let title = [count, short(soonest.timeIntervalSince(now))].compactMap { $0 }.joined(separator: " · ")
+        let spoken = "Keyling: \(grants.count) unlocked, next locks in \(long(soonest.timeIntervalSince(now))) at most"
         return (title, spoken)
     }
 
-    /// "14m" under an hour, "7h" above (proxy windows of tier B and C last 8 h).
+    /// "14m" under an hour, "7h" above (agents' grants last up to 8 h).
     static func short(_ seconds: TimeInterval) -> String {
         let minutes = max(1, Int(ceil(seconds / 60)))
         return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
@@ -151,26 +148,21 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if windows.isEmpty {
+        if grants.isEmpty {
             let locked = disabled("All Locked")
-            locked.subtitle = "The next use asks for Touch ID"
+            locked.subtitle = "Each caller's first use asks for Touch ID"
             locked.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             menu.addItem(locked)
         } else {
             menu.addItem(.sectionHeader(title: "Unlocked"))
-            let time = DateFormatter()
-            time.timeStyle = .short
-            let sorted = windows.sorted { UnlockMenu.closesFirst(($0.value, $0.key), ($1.value, $1.key)) }
-            for (id, closes) in sorted {
-                let lock = action("Lock \(id)", #selector(lockOne(_:)))
-                lock.representedObject = id
+            for grant in grants {
+                let lock = action("Lock \(grant.id) · \(grant.label)", #selector(lockOne(_:)))
+                lock.representedObject = grant
                 lock.image = NSImage(systemSymbolName: "lock.open", accessibilityDescription: nil)
-                lock.subtitle = closes.map {
-                    "\(MenuBarLock.long($0.timeIntervalSinceNow)) left if unused · until \(time.string(from: $0))"
-                } ?? "Open"
+                lock.subtitle = MenuBarLock.grantLine(grant)
                 menu.addItem(lock)
             }
-            if windows.count > 1 {
+            if grants.count > 1 {
                 let all = action("Lock All", #selector(lockNow))
                 all.image = NSImage(systemSymbolName: "lock", accessibilityDescription: nil)
                 menu.addItem(all)
@@ -206,10 +198,17 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         return item
     }
 
+    /// "since 10:42 · ends by 18:42 at the latest".
+    static func grantLine(_ grant: GrantInfo) -> String {
+        let time = DateFormatter()
+        time.timeStyle = .short
+        return "since \(time.string(from: grant.since)) · ends by \(time.string(from: grant.until)) at the latest"
+    }
+
     @objc private func lockOne(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
+        guard let grant = sender.representedObject as? GrantInfo else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            Agent.lock(id: id)
+            Agent.lock(id: grant.id, grantee: grant.grantee)
             self?.poll()
         }
     }

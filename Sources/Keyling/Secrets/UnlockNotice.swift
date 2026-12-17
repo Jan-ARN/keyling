@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// "A new app is using an open unlock". The agent notes it in a small inbox file; the app's
+/// "A new program is using an open grant": a program in the grantee's tree other than the one
+/// that opened it (npm under a Claude Code session). The agent notes it in a small inbox file; the app's
 /// Watcher reads the file every 2 s, records an info event and posts the notification. The agent
 /// itself never touches NSApplication, and never writes watch-events.json (the app owns that).
 enum UnlockNotice {
@@ -38,11 +39,11 @@ enum UnlockNotice {
 
     // MARK: Agent side
 
-    /// Called after a request was served from an open window. Notes the caller and, the first time
-    /// it uses this window, adds a line. Runs off the request's path.
-    static func noteUse(_ key: WindowStore.Key, caller: CallerInfo, pid: pid_t? = nil, windows: WindowStore = AgentServer.windows,
+    /// Called after a request was served from an open grant. Notes the caller and, the first time
+    /// it uses this grant, adds a line. Runs off the request's path.
+    static func noteUse(_ key: GrantStore.Key, caller: CallerInfo, pid: pid_t? = nil, grants: GrantStore = AgentServer.grants,
                         folder: String = Support.folder.path) {
-        guard windows.noteCaller(key, caller.group) else { return }
+        guard grants.noteCaller(key, caller.group) else { return }
         let settings = WatchFiles.load(WatchSettings.self, from: folder + "/watch-settings.json") ?? WatchSettings()
         guard settings.isOn(.unlockUse) else { return }
         let program = pid.flatMap(programName)
