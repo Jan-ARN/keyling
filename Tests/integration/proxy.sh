@@ -321,7 +321,8 @@ rm "$S/debug-deny"
 expect "a denied first write answers the parallel ones waiting for it" "$(( $(prompts) - p0 ))" '^1$'
 expect "…each is refused with the denial" "$(cat "$T"/deny.* | grep -c 'Touch ID was denied')" '^3$'
 
-if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
+if grep -qE "REALFAKE${CAP:+|$CAP}" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token${CAP:+ or capability}"; fi
+[[ -n $CAP ]] || echo "skip  proxy.log holds no capability (the capability wasn't read: ps not permitted here)"
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 
 echo
