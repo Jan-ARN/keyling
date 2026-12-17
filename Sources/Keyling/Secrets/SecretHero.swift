@@ -33,20 +33,16 @@ struct SecretHero: View {
         .padding(.trailing, 16)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { LivingField(mood: secret.unlocked ? .unlocked : .locked, lens: lens, lensHeight: artSide * 0.62) }
-        .card()
+        .heroPanel(radius: Theme.cardRadius)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .animation(Motion.change, value: secret.unlocked)
     }
 
     /// The room the lens sits in.
     private var art: some View {
-        Color.clear.frame(width: artSide, height: artSide)
-    }
-
-    private var lens: UnitPoint {
-        let w = max(size.width, 1), h = max(size.height, 1)
-        return narrow ? UnitPoint(x: 0.5, y: (18 + artSide / 2) / h) : UnitPoint(x: 1 - (16 + artSide / 2) / w, y: 0.5)
+        Color.clear.frame(width: artSide, height: artSide).overlay {
+            Color.clear.frame(width: artSide * 0.62, height: artSide * 0.62).fieldLens(secret.unlocked ? .unlocked : .locked)
+        }
     }
 
     private var text: some View {

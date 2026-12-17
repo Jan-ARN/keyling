@@ -27,31 +27,30 @@ struct HomeView: View {
     static let gap: CGFloat = 14
 
     var body: some View {
-        GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: Self.gap) {
-                    // Waiting actions come first; once none waits, their results move below the picture.
-                    if queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
-                    hero(height: Self.heroHeight(geo.size.height), width: min(geo.size.width, 1180) - 40)
-                    if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
-                    HStack(alignment: .top, spacing: Self.gap) {
-                        HomeSecretsCard(secrets: secrets, onLock: onLock, onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
-                        HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    HStack(alignment: .top, spacing: Self.gap) {
-                        ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
-                        HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+        ScrollView {
+            VStack(spacing: Self.gap) {
+                // Waiting actions come first; once none waits, their results move below the hero.
+                if queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
+                hero
+                if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
+                HStack(alignment: .top, spacing: Self.gap) {
+                    ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
+                    HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
                 }
-                .padding(20)
-                .frame(maxWidth: 1180)
-                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: Self.gap) {
+                    HomeSecretsCard(secrets: secrets, onLock: onLock, onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
+                    HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 22)
+            .frame(maxWidth: 1180)
+            .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
         .task {
             while !Task.isCancelled {
                 let latest = QueueFile.load().entries
@@ -63,48 +62,40 @@ struct HomeView: View {
 
     // MARK: Hero
 
-    /// Big enough to be the page's picture, small enough that the cards still peek in below.
-    static func heroHeight(_ available: CGFloat) -> CGFloat {
-        min(max(available * 0.62, 300), 520)
-    }
+    /// The mockup's hero: 206 points, the text at the bottom left, the window's field showing
+    /// through with its keyhole lens on the right.
+    static let heroHeight: CGFloat = 206
 
-    /// How far right the art moves so the text at the bottom left does not sit on it. The field's
-    /// outer eighth is faded out, so text may overlap that.
-    static func artShift(width: CGFloat, art: CGFloat) -> CGFloat {
-        let left = (width - art) / 2 + art * 0.12
-        return min(max(0, textWidth - left), max(0, (width - art) / 2 - 12))
-    }
-
-    private static let textWidth: CGFloat = 370
-
-    private func hero(height: CGFloat, width: CGFloat) -> some View {
-        let side = min(480, height - 24)
-        let shift = Self.artShift(width: width, art: side)
-        return ZStack(alignment: .bottomLeading) {
-            LivingField(mood: mood, lens: UnitPoint(x: 0.5 + shift / max(width, 1), y: 0.45), lensHeight: side * 0.42)
-            LinearGradient(colors: [Theme.background.opacity(0.6), Theme.background.opacity(0)],
-                           startPoint: .bottomLeading, endPoint: UnitPoint(x: 0.55, y: 0.35))
-            VStack(alignment: .leading, spacing: 6) {
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear
+            VStack(alignment: .leading, spacing: 0) {
                 Eyebrow(text: "Right now")
                 Text(headline)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 32, weight: .bold))
+                    .tracking(-0.6)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .contentTransition(.opacity)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
                 sentence
-                    .font(.system(size: 14).monospacedDigit())
-                    .foregroundStyle(Theme.muted)
+                    .font(.system(size: 15).monospacedDigit())
+                    .foregroundStyle(Color(red: 0.72, green: 0.75, blue: 0.78))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                actions.padding(.top, 10)
+                actions.padding(.top, 14)
             }
-            .frame(maxWidth: Self.textWidth - 26, alignment: .leading)
-            .padding(.horizontal, 26)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 26)
         }
-        .frame(height: height)
+        .frame(height: Self.heroHeight)
         .frame(maxWidth: .infinity)
-        .card()
+        // The lens: 99 points tall, 258 in from the hero's right edge, as in the mockup's 1080-point window.
+        .overlay(alignment: .topTrailing) {
+            Color.clear.frame(width: 99, height: 99).fieldLens(mood).padding(.top, 56.5).padding(.trailing, 208.5)
+        }
+        .heroPanel()
         .animation(Motion.fade, value: headline)
     }
 

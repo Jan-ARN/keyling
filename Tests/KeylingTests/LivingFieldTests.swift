@@ -7,60 +7,96 @@ final class LivingFieldTests: XCTestCase {
     func testMoodsReachTheirLevels() {
         XCTAssertEqual(FieldLevels(.locked), FieldLevels())
         XCTAssertEqual(FieldLevels(.unlocked).lensOpen, 1)
+        XCTAssertEqual(FieldLevels(.success), FieldLevels(.unlocked))
         XCTAssertGreaterThan(FieldLevels(.working, progress: 1).gather, FieldLevels(.working, progress: 0).gather)
         XCTAssertEqual(FieldLevels(.alert).alert, 1)
-        let start = Date()
-        let eased = FieldLevels.ease(from: FieldLevels(), to: FieldLevels(.unlocked), since: start, now: start.addingTimeInterval(3))
-        XCTAssertEqual(eased.lensOpen, 1, accuracy: 0.01)
+        let engine = FieldEngine()
+        engine.start(.locked, progress: 0, now: 0)
+        engine.set(.unlocked, from: .locked, progress: 0, now: 0)
+        let frame = run(engine, seconds: 3)
+        XCTAssertEqual(frame.levels.lensOpen, 1, accuracy: 0.01)
     }
 
-    /// Only a change that means something sets off a one-shot, and every one dies out before the
-    /// field settles (MotionGate holds ambient motion still after 8 s).
-    func testOneShotsDieOutBeforeTheFieldSettles() {
-        let now = Date()
-        XCTAssertNil(Kick(from: .unlocked, to: .locked, at: now))
-        XCTAssertNil(Kick(from: .locked, to: .working, at: now))
-        XCTAssertNil(Kick(from: .unlocked, to: .unlocked, at: now))
-        for mood in [LivingField.Mood.success, .alert, .failure, .unlocked] {
-            let kick = Kick(from: .locked, to: mood, at: now)
-            XCTAssertNotNil(kick?.effect(age: 0.1), "\(mood)")
-            XCTAssertNil(kick?.effect(age: 4), "\(mood)")
-        }
-        XCTAssertFalse(LivingField.Mood.working.isAmbient)
-        XCTAssertTrue(LivingField.Mood.allCases.filter { $0 != .working }.allSatisfy(\.isAmbient))
-    }
-
-    /// The lines drift: from frame to frame (30 a second) no line turns by more than a few degrees,
-    /// in any mood, while the field eases into it and while a build's progress creeps up. A line
-    /// that starts over (round an edge, a new gather, joining or leaving the gather) is a new line.
-    func testLinesDriftWithoutSpinning() {
-        let size = CGSize(width: 540, height: 420), lens = CGPoint(x: 470, y: 63)
-        let start = Date(timeIntervalSinceReferenceDate: 0)
+    /// As in the mockup: a resting mood holds for its few seconds, the drift dies out and the
+    /// field halts, so the timeline can pause; work never halts.
+    func testRestingMoodsHaltAndWorkDoesNot() {
         for mood in LivingField.Mood.allCases {
-            var worst = 0.0
-            var last: [Int: (CGPoint, Double, Bool)] = [:]
-            for f in 0..<300 {
-                let t = 500 + Double(f) / 30
-                let now = start.addingTimeInterval(Double(f) / 30)
-                let p = FieldLevels.ease(from: FieldLevels(), to: FieldLevels(mood, progress: 0.3 + Double(f) / 1000), since: start, now: now)
-                for i in 0..<220 {
-                    guard let (point, step) = LivingField.dash(i, t: t, size: size, lens: lens, p: p) else { last[i] = nil; continue }
-                    let heading = atan2(step.dy, step.dx)
-                    let gathers = LivingField.gathers(i, p)
-                    if let (was, previous, gathered) = last[i], gathered == gathers, hypot(point.x - was.x, point.y - was.y) < 4 {
-                        // A dash is drawn both ways from its point, so it turns modulo half a turn.
-                        worst = max(worst, abs(remainder(heading - previous, .pi)))
-                    }
-                    last[i] = (point, heading, gathers)
-                }
-            }
-            XCTAssertLessThan(worst * 180 / .pi, 6, "\(mood)")
+            let engine = FieldEngine()
+            engine.start(mood, progress: 0.5, now: 0)
+            let early = run(engine, seconds: 2)
+            XCTAssertFalse(early.halted, "\(mood)")
+            let late = run(engine, seconds: 14, from: 2)
+            XCTAssertEqual(late.halted, mood.hold != nil, "\(mood)")
         }
+    }
+
+    /// Each change that means something sets off its one-shot, and every one dies out.
+    func testOneShotsFireAndDieOut() {
+        let engine = FieldEngine()
+        engine.start(.working, progress: 0.8, now: 0)
+        _ = run(engine, seconds: 1)
+        engine.set(.success, from: .working, progress: 1, now: 1)
+        let shot = run(engine, seconds: 0.2, from: 1)
+        XCTAssertGreaterThan(shot.bloom, 0.5)
+        XCTAssertGreaterThan(shot.okFlash, 0.5)
+        XCTAssertGreaterThanOrEqual(shot.rippleAge, 0)
+        let later = run(engine, seconds: 8, from: 1.2)
+        XCTAssertLessThan(later.rippleAge, 0)
+        XCTAssertEqual(later.bloom, 0)
+
+        for (mood, amp) in [(LivingField.Mood.alert, 1.2), (.failure, 0.6)] {
+            let e = FieldEngine()
+            e.start(.locked, progress: 0, now: 0)
+            e.set(mood, from: .locked, progress: 0, now: 0)
+            let f = run(e, seconds: 0.1)
+            XCTAssertEqual(f.rippleAmp, amp, "\(mood)")
+        }
+        let quiet = FieldEngine()
+        quiet.start(.unlocked, progress: 0, now: 0)
+        quiet.set(.locked, from: .unlocked, progress: 0, now: 0)
+        let f = run(quiet, seconds: 0.1)
+        XCTAssertLessThan(f.rippleAge, 0)
+        XCTAssertEqual(f.bloom, 0)
+        quiet.pulse(FieldPulse(id: 1, tone: .green, amp: 0.7), now: 0.1)
+        XCTAssertEqual(run(quiet, seconds: 0.1, from: 0.1).rippleAmp, 0.7)
+    }
+
+    /// The lines stay in the field (they wrap round its edges) in every mood.
+    func testLinesStayInTheField() {
+        let size = CGSize(width: 540, height: 420)
+        for mood in LivingField.Mood.allCases {
+            let engine = FieldEngine()
+            engine.start(mood, progress: 0.7, now: 0)
+            let frame = run(engine, seconds: 6, size: size)
+            XCTAssertFalse(frame.particles.isEmpty)
+            for p in frame.particles {
+                XCTAssert((-10...size.width + 10).contains(p.x) && (-10...size.height + 10).contains(p.y), "\(mood) \(p)")
+            }
+        }
+    }
+
+    private func run(_ engine: FieldEngine, seconds: Double, from start: Double = 0,
+                     size: CGSize = CGSize(width: 900, height: 600)) -> FieldFrame {
+        var frame = FieldFrame()
+        var t = start
+        while t <= start + seconds {
+            frame = engine.advance(to: t, size: size, lens: CGPoint(x: 700, y: 160), unit: 80)
+            t += 1 / 30
+        }
+        return frame
     }
 
     /// Without the metallib every field would fall back to its SwiftUI drawing, quietly.
     func testTheShaderLibraryLoads() {
         XCTAssertNotNil(FieldShader.library)
+    }
+
+    /// Inside the app only Contents/Resources/default.metallib counts, which build.sh copies there.
+    func testTheAppLoadsItsOwnLibrary() {
+        let app = URL(fileURLWithPath: "/Applications/Keyling.app")
+        let urls = FieldShader.candidates(main: app, resources: app.appendingPathComponent("Contents/Resources"),
+                                          anchor: URL(fileURLWithPath: "/tmp/x/keyling"))
+        XCTAssertEqual(urls.map(\.path), ["/Applications/Keyling.app/Contents/Resources/default.metallib"])
     }
 
     /// The shader tells inside from outside with the outline's segments, by the even-odd rule, so

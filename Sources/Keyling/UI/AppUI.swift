@@ -187,12 +187,6 @@ struct ContentView: View {
         search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
     }
 
-    private var backdropTint: Color? {
-        if page == .newLogin || page == .newSecret { return nil }
-        if let selectedSecret { return selectedSecret.unlocked ? Theme.accent : nil }
-        return selected?.meta.environment.tint
-    }
-
     private var selected: Account? { store.accounts.first { $0.id == selection } }
     private var selectedSecret: SecretOps.Info? { store.secrets.first { $0.tag == selection } }
 
@@ -209,13 +203,17 @@ struct ContentView: View {
                     if space.hasList && page != .help { list }
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background { Backdrop(tint: backdropTint) }
                 }
             }
         }
         // The rail and the strip run up to the window's top edge; the traffic lights sit on the rail.
         .ignoresSafeArea(.container, edges: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .coordinateSpace(.named(WindowField.space))
+        .backgroundPreferenceValue(FieldSceneKey.self) { scene in
+            WindowField(scene: scene, mood: watch.snapshot.unseenAlerts > 0 ? .alert
+                        : store.secrets.contains(where: \.unlocked) ? .unlocked : .locked)
+        }
         .background(Theme.background)
         .background { shortcuts }
         .onChange(of: selection) { _, new in

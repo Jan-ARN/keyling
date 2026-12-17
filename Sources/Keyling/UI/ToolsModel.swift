@@ -68,27 +68,36 @@ struct BusyDot: View {
     private var dot: some View { Circle().fill(Theme.accent).frame(width: 8, height: 8) }
 }
 
-/// The Tools space: large tabs over the picked tool's page. The tabs pick by selection tag, so
-/// ⌘K, Home and the menu bar open a tool the same way.
+/// The Tools space, as the Living Field mockup draws it: a TOOLS column beside the rail with one
+/// row per tool (its icon, its name and its live status line), and the picked tool's page beside
+/// it. The rows pick by selection tag, so ⌘K, Home and the menu bar open a tool the same way.
 struct ToolsSpace: View {
     let tool: Tool
     let toast: (String) -> Void
     let onPick: (Tool) -> Void
 
+    static let columnWidth: CGFloat = 212
+
     var body: some View {
-        VStack(spacing: 0) {
-            if Tool.tabOrder.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(Tool.tabOrder) { item in
-                        ToolTab(tool: item, selected: item.id == tool.id) { onPick(item) }
-                    }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Eyebrow(text: "Tools")
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                ForEach(Tool.tabOrder) { item in
+                    ToolRow(tool: item, selected: item.id == tool.id) { onPick(item) }
                 }
-                .padding(.horizontal, Theme.pagePadding)
-                .padding(.top, 16)
-                .frame(maxWidth: Theme.widePageWidth)
-                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .frame(width: Self.columnWidth)
+            .frame(maxHeight: .infinity, alignment: .top)
+            // The mockup's rgba(13,15,18,.6) column over the window's field.
+            .background(Theme.sidebar.opacity(0.6))
+            .overlay(alignment: .trailing) { Rectangle().fill(Theme.stroke).frame(width: 1) }
             tool.page(toast)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .id(tool.tag)
                 .transition(.opacity)
@@ -96,7 +105,7 @@ struct ToolsSpace: View {
     }
 }
 
-private struct ToolTab: View {
+private struct ToolRow: View {
     let tool: Tool
     let selected: Bool
     let action: () -> Void
@@ -110,26 +119,29 @@ private struct ToolTab: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: tool.symbol)
-                    .font(.system(size: 16))
-                    .foregroundStyle(selected ? Theme.accent : Theme.muted)
-                    .frame(width: 20)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.accentFill.opacity(0.12), in: .rect(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tool.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(status.text).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if status.running { ProgressView().controlSize(.mini) }
+                        Text(status.text).lineLimit(1)
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(selected ? Theme.tint(Theme.accentFill) : hovering ? Theme.hover : .clear)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.07) : hovering ? Theme.hover : .clear)
             }
-            .overlay(alignment: .topTrailing) {
-                if status.running { BusyDot().padding(8) }
-            }
-            .contentShape(.rect(cornerRadius: 12))
+            .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .help(status.text)

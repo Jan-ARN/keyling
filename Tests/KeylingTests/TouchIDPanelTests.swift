@@ -58,7 +58,7 @@ final class TouchIDPanelTests: XCTestCase {
     }
 
     func testStatesPickTheirMood() {
-        XCTAssertEqual(TouchIDPanelState.waiting.mood, .locked)
+        XCTAssertEqual(TouchIDPanelState.waiting.mood, .scanning)
         XCTAssertEqual(TouchIDPanelState.approved.mood, .success)
         XCTAssertEqual(TouchIDPanelState.refused("Denied").mood, .failure)
         XCTAssertEqual(TouchIDPanelState.timedOut.mood, .failure)
