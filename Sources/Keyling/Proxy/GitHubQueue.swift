@@ -66,6 +66,8 @@ final class GitHubQueue {
     static let maxWaiting = 30
 
     private let lock = NSLock()
+    /// Ids being sent now: a second approval (the menu and the CLI at once) can't send them again.
+    private var running: Set<Int> = []
     private let path: String
     private let now: () -> Date
     private let log: (QueueEntry, QueueEntry.Outcome.Kind, _ status: Int) -> Void
@@ -142,12 +144,24 @@ final class GitHubQueue {
             }
             guard !current.isEmpty else { continue }
             let authorization = try runner.unlock(record, PromptText.touchID("approve " + Self.reason(current), by: who))
-            for entry in current {
+            // The prompt may have stood open a while: what was rejected or run meanwhile stays as it is.
+            let claimed = claim(current.map(\.id))
+            defer { lock.withLock { running.subtract(claimed) } }
+            for entry in current where claimed.contains(entry.id) {
                 let (kind, text, status) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
                 self.record(entry.id, kind, text, status: status)
             }
         }
         return entries.filter { ids.contains($0.id) }
+    }
+
+    private func claim(_ ids: [Int]) -> Set<Int> {
+        lock.withLock {
+            let waiting = Set(QueueFile.load(from: path, now: now()).waiting.map(\.id))
+            let claimed = Set(ids).intersection(waiting).subtracting(running)
+            running.formUnion(claimed)
+            return claimed
+        }
     }
 
     static func reason(_ entries: [QueueEntry]) -> String {

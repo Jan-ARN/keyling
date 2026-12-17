@@ -224,6 +224,23 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(q.entries[0].isWaiting)
     }
 
+    func testWhatEndedDuringThePromptIsNotSent() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        let calls = Calls()
+        var inner = runner(calls)
+        inner.unlock = { _, _ in "token T" }
+        var outer = runner(calls)
+        outer.unlock = { _, _ in
+            q.reject([1])
+            _ = try q.approve([2], by: "Keyling", runner: inner)
+            return "token T"
+        }
+        _ = try q.approve([1, 2], by: "Keyling", runner: outer)
+        XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"], "a rejected entry isn't sent, an approved one only once")
+    }
+
     func testRejectNeedsNoPromptAndSendsNothing() {
         let q = queue()
         _ = add(q, comment)
