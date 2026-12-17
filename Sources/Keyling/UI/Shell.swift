@@ -23,7 +23,7 @@ enum Space: String, CaseIterable, Identifiable {
         case .logins: "person.crop.circle"
         case .secrets: "key"
         case .watch: "shield.lefthalf.filled"
-        case .tools: "hammer"
+        case .tools: "square.grid.2x2"
         }
     }
 
