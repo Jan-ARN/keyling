@@ -76,3 +76,10 @@ if locked), and it is sent upstream over TLS with the real token. Redirects are 
 
 Other profiles (PostHog and Discord webhooks, and any an [add-on](../add-ons.md) brings) follow
 the same pattern with their own short allowlists, in `*Policy.swift`.
+
+One exception, chosen on purpose: the webhook Keyling's own [alerts](../alerts.md) post to is
+also kept, outside its sealed record, as a login-keychain item (`keyling-discord-alert`) that only
+Keyling reads without a dialog. The sealed record can't be opened while the screen is locked,
+which is when alerts are needed, and a webhook only lets its holder post to that channel. The copy
+is made the first time an alert or test message is sent with the screen unlocked, and is opened
+again from the record whenever the record changes.

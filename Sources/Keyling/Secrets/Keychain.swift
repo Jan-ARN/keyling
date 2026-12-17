@@ -142,9 +142,11 @@ enum Keychain {
     /// Any process running as the user can add an item under `ownedService`. With a team, a copy counts
     /// only when its partition list names that team, so a planted item can't stand in for a login
     /// (or catch a new password in update). Prompt-free. Without a team there is nothing to check.
-    private static func isTrustedCopy(_ id: String) -> Bool {
+    private static func isTrustedCopy(_ id: String) -> Bool { isFromThisTeam(id, service: ownedService) }
+
+    static func isFromThisTeam(_ id: String, service: String) -> Bool {
         guard let team = ownTeam else { return true }
-        guard let partitions = (try? partitions(of: id, service: ownedService)) ?? nil else { return false }
+        guard let partitions = (try? partitions(of: id, service: service)) ?? nil else { return false }
         return partitions.contains("teamid:" + team)
     }
 

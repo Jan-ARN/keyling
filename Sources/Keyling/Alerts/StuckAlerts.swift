@@ -135,6 +135,67 @@ final class StuckTracker {
     }
 }
 
+/// Secrets whose Touch ID prompt went unanswered while nobody was at the Mac. For `quiet` after
+/// that, agents asking for one are refused at once instead of raising another prompt; then one
+/// prompt may try again. The user is told once per absence: the entry stays until they are back
+/// (any typing or clicking since it began, screen unlocked) or the secret is unlocked.
+final class AwayLocks {
+    static let quiet: TimeInterval = 30 * 60
+
+    private struct Absence {
+        var since: Date
+        var quietUntil: Date
+    }
+
+    private let lock = NSLock()
+    private var absences: [String: Absence] = [:]
+    private let now: () -> Date
+    private let probe: AwayProbe
+
+    init(now: @escaping () -> Date = Date.init, probe: AwayProbe) {
+        self.now = now
+        self.probe = probe
+    }
+
+    /// A prompt for `secretId` that opened at `asked` failed. Returns true when this starts an
+    /// absence: nobody touched the Mac while it was up, and none was open yet.
+    func promptFailed(_ secretId: String, asked: Date) -> Bool {
+        lock.withLock {
+            prune()
+            let t = now()
+            let open = t.timeIntervalSince(asked)
+            // A prompt that failed at once (no Touch ID with the lid closed) says nothing about who is there.
+            guard probe.screenLocked() || (open >= 30 && probe.idleSeconds() >= open) else { return false }
+            if absences[secretId] != nil {
+                absences[secretId]?.quietUntil = t.addingTimeInterval(Self.quiet)
+                return false
+            }
+            absences[secretId] = Absence(since: t, quietUntil: t.addingTimeInterval(Self.quiet))
+            return true
+        }
+    }
+
+    func isQuiet(_ secretId: String) -> Bool {
+        lock.withLock {
+            prune()
+            return absences[secretId].map { now() < $0.quietUntil } ?? false
+        }
+    }
+
+    /// The user was already told about this absence.
+    func isNotified(_ secretId: String) -> Bool { lock.withLock { prune(); return absences[secretId] != nil } }
+
+    func unlocked(_ ids: Set<String>) { lock.withLock { for id in ids { absences[id] = nil } } }
+
+    var isEmpty: Bool { lock.withLock { prune(); return absences.isEmpty } }
+
+    private func prune() {
+        guard !absences.isEmpty, !probe.screenLocked() else { return }
+        let idle = probe.idleSeconds(), t = now()
+        absences = absences.filter { idle >= t.timeIntervalSince($0.value.since) }
+    }
+}
+
 /// What went to Discord in the last hour. The agent keeps it on disk, so a restart does not reset
 /// the limits. (Deleting the file does: same-user code can, which makes this a brake, not a wall.)
 struct AlertLedger: Codable, Equatable {
@@ -226,6 +287,10 @@ enum AlertText {
 
     static func agentMessage(_ text: String, who: String, repo: String?, mac: String) -> String {
         "Keyling on \(label(mac)): \(whereFrom(who: who, repo: repo)) says: \(text)"
+    }
+
+    static func awayLocked(_ secretId: String) -> String {
+        "Nobody answered Touch ID for \(label(secretId, cap: 30)). Agents that need it are told to stop and wait until you are back."
     }
 
     static func test(mac: String) -> String {

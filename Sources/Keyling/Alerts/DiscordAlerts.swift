@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Posts Keyling's own alerts to the user's Discord webhook. Keyling opens the sealed record itself;
 /// nothing an agent runs ever holds the webhook URL.
@@ -36,14 +37,28 @@ enum DiscordAlertPoster {
         return pair
     }
 
-    static func post(_ text: String, settings: DiscordAlertSettings) throws {
+    /// The chosen webhook's `id/token`: the kept copy while the record is unchanged, else from the
+    /// sealed record, which is then kept for next time.
+    static func webhookPair(_ settings: DiscordAlertSettings, store: DiscordWebhookStore = .keychain,
+                            load: (String) throws -> SecretRecord = Secrets.load,
+                            open: (SecretRecord) throws -> String = { try Secrets.open($0, reason: "post a Keyling alert") }) throws -> String {
         guard let id = settings.secretId, let event = settings.event else { throw CLIError("no Discord webhook chosen") }
-        let record = try Secrets.load(id)
+        let record = try load(id)
         let policy = try record.decodedPolicy()
         guard policy.profile == ProxyProfile.discord.name, policy.tierValue == .c else {
             throw CLIError("\(id) is not a Discord webhook that opens without Touch ID")
         }
-        let pair = try pair(in: try Secrets.open(record, reason: "post a Keyling alert"), event: event)
+        let account = id + "/" + event
+        if let kept = store.read(account), kept.digest == record.digest { return kept.pair }
+        let pair = try pair(in: try open(record), event: event)
+        do { try store.write(account, pair, record.digest) } catch {
+            AgentNotify.log("Discord webhook not kept for alerts while the screen is locked: \(error)")
+        }
+        return pair
+    }
+
+    static func post(_ text: String, settings: DiscordAlertSettings) throws {
+        let pair = try webhookPair(settings)
         let body = body(text)
         let upstream = try Upstream(host: DiscordPolicy.host)
         try upstream.connect()
@@ -52,6 +67,53 @@ enum DiscordAlertPoster {
         while response.count < 16, let chunk = try upstream.receive(timeout: 20) { response += chunk }
         let status = Int(String(decoding: response.dropFirst(9).prefix(3), as: UTF8.self)) ?? 0
         guard (200..<300).contains(status) else { throw CLIError("Discord answered \(status == 0 ? "nothing" : String(status))") }
+    }
+}
+
+/// The alert webhook's `id/token`, kept in the login keychain where only Keyling reads it without a
+/// dialog. The sealed record's Secure Enclave key can't be used while the screen is locked, which
+/// is exactly when alerts are needed. A deliberate trade-off: the webhook only lets its holder post
+/// to that channel. Kept with the record's digest, so a changed record is opened again.
+struct DiscordWebhookStore {
+    var read: (_ account: String) -> (pair: String, digest: String)?
+    var write: (_ account: String, _ pair: String, _ digest: String) throws -> Void
+
+    static let service = "keyling-discord-alert"
+
+    static let keychain = DiscordWebhookStore(
+        read: { account in
+            // Any process of the user's can add an item under this service; only this team's counts. Checked
+            // first: reading another signature's item makes macOS ask for the keychain password.
+            guard !DebugSeams.harness, Keychain.isFromThisTeam(account, service: service),
+                  var q = try? LoginKeychain.pinned(query(account)) else { return nil }
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            q[kSecReturnData as String] = true
+            q[kSecReturnAttributes as String] = true
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let item = result as? [String: Any], let data = item[kSecValueData as String] as? Data,
+                  let digest = item[kSecAttrGeneric as String] as? Data else { return nil }
+            return (String(decoding: data, as: UTF8.self), String(decoding: digest, as: UTF8.self))
+        },
+        write: { account, pair, digest in
+            guard !DebugSeams.harness else { return }
+            // One webhook carries alerts: a copy for another choice goes.
+            let removed = SecItemDelete(try LoginKeychain.pinned(query(nil)) as CFDictionary)
+            if removed == errSecInvalidOwnerEdit {
+                throw KeychainError(message: "another program's item is in the way: delete \"\(service)\" in Keychain Access")
+            }
+            guard removed == errSecSuccess || removed == errSecItemNotFound else { throw KeychainError(removed) }
+            var q = try LoginKeychain.forAdding(query(account))
+            q[kSecAttrLabel as String] = "Keyling: Discord alert webhook"
+            q[kSecValueData as String] = Data(pair.utf8)
+            q[kSecAttrGeneric as String] = Data(digest.utf8)
+            let status = SecItemAdd(q as CFDictionary, nil)
+            guard status == errSecSuccess else { throw KeychainError(status) }
+        })
+
+    private static func query(_ account: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let account { q[kSecAttrAccount as String] = account }
+        return q
     }
 }
 
@@ -65,6 +127,7 @@ final class AlertCenter {
     }
 
     let tracker: StuckTracker
+    let away: AwayLocks
     private var ledger: AlertLedger
     private let lock = NSLock()
     private let now: () -> Date
@@ -93,23 +156,35 @@ final class AlertCenter {
         self.mac = mac
         self.background = background
         tracker = StuckTracker(now: now)
+        away = AwayLocks(now: now, probe: probe)
     }
 
     static var macName: String { Host.current().localizedName ?? "this Mac" }
 
     /// Only agents: a dev server or the user's own terminal waiting on a locked secret is not news.
+    /// Nor a secret the user was already told about during this absence.
     func begin(_ key: String, kind: StuckKind, secretId: String? = nil, caller: CallerInfo, pid: pid_t) {
-        guard caller.callerClass != .human else { return }
+        guard caller.callerClass != .human, !(kind == .locked && secretId.map(away.isNotified) == true) else { return }
         let (who, repo) = Self.origin(caller: caller, pid: pid)
         tracker.begin(key, kind: kind, secretId: secretId, who: who, repo: repo)
     }
 
     func end(_ key: String, approved: Bool) { tracker.end(key, approved: approved, idleSeconds: probe.idleSeconds()) }
 
+    /// The unlock prompt for `secretId`, open since `asked`, failed. When nobody was at the Mac
+    /// this tells the user once on the Mac; the stuck event already open goes to Discord as usual.
+    func unlockPromptFailed(_ secretId: String, asked: Date) {
+        guard away.promptFailed(secretId, asked: asked) else { return }
+        local("\(AlertText.label(secretId, cap: 30)) is locked", AlertText.awayLocked(secretId))
+    }
+
+    var isIdle: Bool { tracker.isEmpty && away.isEmpty }
+
     /// Every few seconds: drops events whose secret is unlocked now, then posts the due ones in one
     /// message when the user is away and the limits allow. Events that wait for the limit go out together later.
     func tick(unlocked: Set<String>) {
         tracker.unlocked(unlocked)
+        away.unlocked(unlocked)
         let settings = settings()
         guard settings.isReady else { return }
         let due = tracker.due(minutes: settings.minutes)
