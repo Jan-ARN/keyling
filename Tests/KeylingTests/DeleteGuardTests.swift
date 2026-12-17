@@ -422,11 +422,14 @@ final class DeleteGuardTests: XCTestCase {
         try committedRepo()
         let app = home + "/workspace/app"
         try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
-        try FileManager.default.createDirectory(atPath: app + "/.claude/worktrees/w", withIntermediateDirectories: true)
-        try "work".write(toFile: app + "/.claude/worktrees/w/x", atomically: false, encoding: .utf8)
+        git("worktree", "add", "-q", "-b", "w", ".claude/worktrees/w")
+        git("worktree", "add", "-q", "-b", "dirty", ".claude/worktrees/dirty")
+        try "work".write(toFile: app + "/.claude/worktrees/dirty/x", atomically: false, encoding: .utf8)
         for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -rf .claude/worktrees/w"] {
             XCTAssertFalse(asks(command), command)
         }
+        XCTAssertTrue(asks("rm -rf .claude/worktrees/dirty"), "its uncommitted work exists only there")
+        XCTAssertTrue(asks("rm -rf .claude/worktrees/dirty", sandboxed: true))
     }
 
     /// Sandboxed, a delete that loses nothing gets its pass without a popup. Alone it is allowed;
