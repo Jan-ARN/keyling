@@ -97,6 +97,22 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual((chainedJSON?["hookSpecificOutput"] as? [String: Any])?["permissionDecision"] as? String, "allow")
     }
 
+    /// A forced checkout asks for the safety file and for the changes it discards, and one pass carries both.
+    func testADiscardingCheckoutAsksForBothInOnePass() throws {
+        try repoWithMCPBranch()
+        let app = DeleteGuard.canonical(home + "/workspace/app")
+        try "mine".write(toFile: app + "/main.rs", atomically: false, encoding: .utf8)
+        var asked: [DeleteGuard.Ask] = []
+        var paths: [String]?
+        var writes: [String]?
+        let result = decide(input("git checkout -f two"), confirm: { asked.append($0) }, issued: { paths = $1 }, wrote: { writes = $0 })
+        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(paths, [app + "/main.rs"])
+        XCTAssertEqual(writes, [app + "/.mcp.json"])
+        XCTAssertTrue(asks("git checkout .", sandboxed: false), "popup-only asks too")
+    }
+
     func testAMergeOfOrdinaryFilesDoesNotAsk() throws {
         try repoWithMCPBranch()
         for command in ["git merge --no-edit plain", "git checkout plain", "git merge --abort", "git checkout -b new"] {

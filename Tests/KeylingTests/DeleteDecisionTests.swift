@@ -124,12 +124,83 @@ final class DeleteDecisionTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(chained.asked).body.contains("also runs other steps"))
     }
 
+    func testDiscardsCountAsDeletes() {
+        for command in ["git checkout .", "git checkout -f main", "git checkout main -- src", "git switch --discard-changes main",
+                        "git switch -f main", "git rm -f src/a.rs", "git -C app rm x", "git stash drop", "git stash -q clear",
+                        "git --no-pager reset --hard"] {
+            XCTAssertTrue(DeleteGuard.looksLikeDelete(command), command)
+        }
+        for command in ["git log --grep clean", "git branch -d clean-up", "git switch -c x", "git stash list"] {
+            XCTAssertFalse(DeleteGuard.looksLikeDelete(command), command)
+        }
+    }
+
+    /// The preview's stubs, run without sandbox-exec (it can't nest here) in a throwaway repo.
+    private func stubPreview(_ command: String) throws -> (targets: [String], reached: Bool) {
+        let bin = URL(fileURLWithPath: root + "/bin"), log = root + "/log"
+        try DeleteGuard.writeStubs(to: bin)
+        try? FileManager.default.removeItem(atPath: log)
+        try? FileManager.default.removeItem(atPath: log + ".reached")
+        FileManager.default.createFile(atPath: log, contents: nil)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-f", "-c", command]
+        p.currentDirectoryURL = URL(fileURLWithPath: app)
+        p.environment = ["PATH": bin.path + ":/usr/bin:/bin", "KEYLING_REAL_PATH": "/usr/bin:/bin", "KEYLING_DELETE_LOG": log, "HOME": home]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        let targets = DeleteGuard.parseLog(try Data(contentsOf: URL(fileURLWithPath: log))).map(\.path)
+        return (targets.map { String($0.dropFirst(app.count + 1)) }, FileManager.default.fileExists(atPath: log + ".reached"))
+    }
+
+    private func git(_ args: String...) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", app, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try! p.run()
+        p.waitUntilExit()
+    }
+
+    func testThePreviewListsWhatADiscardLoses() throws {
+        try FileManager.default.removeItem(atPath: app + "/.git")
+        try "b".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        try "changed".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+        for command in ["git checkout .", "git checkout -f main", "git switch --discard-changes main", "git checkout main src",
+                        "git checkout -- src/a.rs", "git reset --hard"] {
+            XCTAssertEqual(try stubPreview(command).targets, ["src/a.rs"], command)
+        }
+        XCTAssertEqual(try stubPreview("git rm -rf src").targets.sorted(), ["src/a.rs", "src/b.rs"], "restorable ones go silently later")
+        XCTAssertEqual(try stubPreview("git rm --cached src/a.rs").targets, [])
+        let branch = try stubPreview("git checkout -b fix main")
+        XCTAssertEqual(branch.targets, [])
+        XCTAssertTrue(branch.reached, "it ran and lost nothing")
+        XCTAssertEqual(try stubPreview("git stash drop").targets, [], "nothing stashed")
+        git("stash", "-q")
+        XCTAssertEqual(try stubPreview("git stash -q drop").targets, [".git/refs/stash"])
+        XCTAssertEqual(try stubPreview("false && rm -rf src").reached, false)
+    }
+
+    func testDroppingAStashAsks() {
+        for sandboxed in [true, false] {
+            let outcome = decide("git stash drop", sandboxed: sandboxed, preview: reached(app + "/.git/refs/stash"))
+            XCTAssertEqual(outcome.asked?.items.first?.warning?.contains("git stash saved"), true, "sandboxed: \(sandboxed)")
+        }
+    }
+
     func testLiteralDeleteTargets() {
         let targets = { (command: String) in DeleteGuard.literalDeleteTargets(command, cwd: self.app, home: self.home)?.map(\.path) }
         XCTAssertEqual(targets("touch m && rm -rf ~/Documents/x"), [home + "/Documents/x"])
         XCTAssertEqual(targets("cd src && rm -f -- a.rs -b"), [app + "/src/a.rs", app + "/src/-b"])
         XCTAssertEqual(targets("make 2>&1 | tail -3 && rmdir ../y"), [home + "/workspace/y"])
         XCTAssertEqual(targets("npm test"), [])
+        XCTAssertEqual(targets("git commit -m rm && git push"), [], "git deletes only through its own commands")
         for command in [#"rm -rf "$DIR""#, "rm *.o", "touch m && git clean -fdx", "make && find . -delete", "sudo rm x",
                         "make > log && rm x", "rm $(cat list)", "xargs rm < list"] {
             XCTAssertNil(targets(command), command)

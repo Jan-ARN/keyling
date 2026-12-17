@@ -28,12 +28,17 @@ enum DeleteGuard {
         try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
     }
 
-    static let deletePatterns: [NSRegularExpression] = [
+    /// git and its global options, up to the subcommand.
+    private static let gitSubcommand = #"\bgit\s+((-C|-c)\s+\S+\s+|-\S+\s+)*"#
+
+    static let gitDeletePatterns: [NSRegularExpression] = [
+        gitSubcommand + #"(clean|worktree\s+remove|restore|checkout|rm(?![^\n;&|]*\s--cached\b))\b"#,
+        gitSubcommand + #"(reset\s[^\n;&|]*--hard|switch\s([^\n;&|]*\s)?(-f|--force|--discard-changes)\b|stash\s+(-\S+\s+)*(drop|clear)\b)"#,
+    ].map(regex)
+
+    static let deletePatterns: [NSRegularExpression] = gitDeletePatterns + [
         #"(^|[\s;&|(`$'"])(sudo\s+|command\s+|exec\s+|env\s+|xargs\s+(-\S+\s+)*|\\)?(/usr)?(/bin/)?(?<!git\s)(rm|rmdir|unlink|shred|srm)(\s|$|;|\))"#,
         #"\bfind\b[^\n;&|]*\s-delete\b"#,
-        #"\bgit\b[^\n;&|]*\bclean\b"#,
-        #"\bgit\b[^\n;&|]*\bworktree\s+remove\b"#,
-        #"\bgit\b[^\n;&|]*\b(restore|reset\s[^\n;&|]*--hard|checkout\s[^\n;&|]*--(\s|$))"#,
         #"\brsync\b[^\n;&|]*--delete"#,
         #"\bmv\b[^\n;&|]*\s/dev/null\b"#,
         #"\bdiskutil\s+(erase|zero|secureErase|reformat)"#,
@@ -354,17 +359,48 @@ enum DeleteGuard {
       done
       exit 0
     fi
+    top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
+    discard=0; paths=(); dashes=0; words=(); skip=0; action=
+    if [[ $sub == rm && " ${rest[*]} " != *" --cached "* ]]; then
+      for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; elif [[ $a != -* ]]; then paths+=("$a"); fi; done
+      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" ls-files -z --full-name -- "${paths[@]}") 2>/dev/null | while IFS= read -r -d '' p; do
+        printf 'git rm\t%s\t%s\0' "$top" "$p" >> "$KEYLING_DELETE_LOG"
+      done
+      exit 0
+    fi
+    if [[ $sub == stash ]]; then
+      for a in "${rest[@]}"; do [[ $a != -* ]] && { action=$a; break; }; done
+      if [[ $action == drop || $action == clear ]] && (cd "$dir" && "$real" rev-parse -q --verify refs/stash) >/dev/null 2>&1; then
+        common=$(cd "$dir" && "$real" rev-parse --path-format=absolute --git-common-dir)
+        printf 'git stash %s\t%s\t%s\0' "$action" "$common" "$common/refs/stash" >> "$KEYLING_DELETE_LOG"
+        exit 0
+      fi
+    fi
     # Discards: the changed files they would overwrite with the committed version.
-    discard=0; paths=(); dashes=0
     case $sub in
       reset) for a in "${rest[@]}"; do [[ $a == --hard ]] && discard=1; done;;
       restore) discard=1
         for a in "${rest[@]}"; do case $a in --staged|-S) discard=0;; esac; done
         for a in "${rest[@]}"; do case $a in --worktree|-W) discard=1;; -*) ;; *) paths+=("$a");; esac; done;;
-      checkout) for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; discard=1; fi; done;;
+      checkout|switch)
+        for a in "${rest[@]}"; do
+          if (( skip )); then skip=0; continue; fi
+          if (( dashes )); then paths+=("$a"); continue; fi
+          case $a in
+            --) dashes=1; discard=1;;
+            -f|--force|--discard-changes) discard=1;;
+            -b|-B|-c|-C|--orphan) skip=1;;
+            -*) ;;
+            *) words+=("$a");;
+          esac
+        done
+        # git's own rule: the first word is a commit if it names one; what follows are paths.
+        if [[ $sub == checkout ]] && (( ! dashes && ${#words[@]} )); then
+          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && words=("${words[@]:1}")
+          (( ${#words[@]} )) && { paths=("${words[@]}"); discard=1; }
+        fi;;
     esac
     if (( discard )); then
-      top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
       (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only HEAD -- "${paths[@]}") 2>/dev/null | while IFS= read -r p; do
         printf 'git %s\t%s\t%s\0' "$sub" "$top" "$p" >> "$KEYLING_DELETE_LOG"
       done
@@ -450,6 +486,15 @@ enum DeleteGuard {
         shell.hasSuffix("zsh") ? ["/bin/zsh", "-f", "-c", command] : ["/bin/bash", "--noprofile", "--norc", "-c", command]
     }
 
+    static func writeStubs(to bin: URL) throws {
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        for (name, body) in stubs {
+            let path = bin.appendingPathComponent(name).path
+            try body.write(toFile: path, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        }
+    }
+
     static func preview(command: String, cwd: String, shell: String, environment: [String: String]) -> Preview {
         var out = Preview()
         let scripted = matches(scriptPatterns, withoutDataHeredocs(command))
@@ -461,12 +506,7 @@ enum DeleteGuard {
         let bin = dir.appendingPathComponent("bin")
         do {
             try Support.ensureFolder()
-            try fm.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            for (name, body) in stubs {
-                let path = bin.appendingPathComponent(name).path
-                try body.write(toFile: path, atomically: true, encoding: .utf8)
-                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
-            }
+            try writeStubs(to: bin)
         } catch {
             out.notes.append("The preview could not start (\(error)).")
             out.finished = false
@@ -553,6 +593,7 @@ enum DeleteGuard {
     /// A plain sentence for the popup when a target is far bigger than a delete usually is.
     static func warning(for path: String, home: String, cwd: String) -> String? {
         if path.isEmpty { return "The name came out empty, so the command is probably broken." }
+        if path.hasSuffix("/refs/stash") { return "These are the changes git stash saved. Normal git commands can't bring them back." }
         if path == "/" { return "This is your whole disk." }
         let h = home.hasSuffix("/") ? String(home.dropLast()) : home
         if path == h { return "This is your whole home folder." }
@@ -838,6 +879,8 @@ enum DeleteGuard {
         if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), inCodeFolder {
             return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
         }
+        // A checkout that discards changes also needs the delete pass below, so the approval goes into one pass.
+        var gitWrites: [String] = []
         if sandboxed, input.tool == "Bash",
            let git = GitSafetyChanges.predict(input.command, cwd: canonical(input.cwd), home: home, support: canonical(support)) {
             let question = GitSafetyChanges.ask(git.changes, repo: git.repo, home: home)
@@ -853,8 +896,11 @@ enum DeleteGuard {
                 \(question.body)
                 """, log: "refused git change\n" + log)
             }
-            return withPass(input, deletes: [], writes: git.changes.map(\.path), reason: "The user approved these changes in Keyling",
-                            log: "approved git change\n" + log, issuePass: issuePass)
+            gitWrites = git.changes.map(\.path)
+            guard looksLikeDelete(input.command) else {
+                return withPass(input, deletes: [], writes: gitWrites, reason: "The user approved these changes in Keyling",
+                                log: "approved git change\n" + log, issuePass: issuePass)
+            }
         }
         guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
 
@@ -896,10 +942,14 @@ enum DeleteGuard {
                 || matches(scriptPatterns, withoutDataHeredocs(input.command)))
         // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
         if sandboxed && guarded.isEmpty && !passed.isEmpty {
-            return withPass(input, deletes: passed, writes: [], reason: "Keyling checked that git or this session can restore these files",
+            return withPass(input, deletes: passed, writes: gitWrites, reason: "Keyling checked that git or this session can restore these files",
                             log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(withoutLeadingCd(input.command)), issuePass: issuePass)
         }
         guard !guarded.isEmpty || script else {
+            guard gitWrites.isEmpty else {
+                return withPass(input, deletes: [], writes: gitWrites, reason: "The user approved these changes in Keyling",
+                                log: "approved git change\n" + summary, issuePass: issuePass)
+            }
             return Decision(code: 0, log: "free\n" + summary)
         }
         // Nothing to name, so a popup could only show the command; it runs, and the user hears of it.
@@ -937,7 +987,7 @@ enum DeleteGuard {
             """, log: "refused\n" + log)
         }
         guard sandboxed else { return approvedWithoutPass(log: "approved\n" + log) }
-        return withPass(input, deletes: passed, writes: [], reason: "The user approved this delete in Keyling",
+        return withPass(input, deletes: passed, writes: gitWrites, reason: "The user approved this delete in Keyling",
                         log: "approved\n" + log, issuePass: issuePass)
     }
 
@@ -1031,7 +1081,8 @@ enum DeleteGuard {
                     let path = ShellSandbox.resolve(word, from: dir, home: home)
                     targets.append(Target(tool: tool, path: word.isEmpty ? "" : URL(fileURLWithPath: path).standardized.path))
                 }
-            } else if looksLikeDelete(words.joined(separator: " ")) {
+            } else if words.first == "git" ? matches(gitDeletePatterns, words.joined(separator: " "))
+                        : looksLikeDelete(words.joined(separator: " ")) {
                 return nil
             }
         }
