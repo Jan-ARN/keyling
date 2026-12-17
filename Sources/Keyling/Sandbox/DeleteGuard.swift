@@ -794,7 +794,10 @@ enum DeleteGuard {
         }
         // Without keyling-shell this popup is the whole protection: no passes, no git rules.
         let sandboxed = environment["CLAUDE_CODE_SHELL_PREFIX"]?.hasSuffix("keyling-shell") == true
-        if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), canonical(input.cwd).hasPrefix(home + "/") {
+        let codeFolders = CodeFolders.load(from: URL(fileURLWithPath: support).appendingPathComponent(CodeFolders.fileName))
+        let roots = ShellSandbox.guardedRoots(home: home, codeFolders: codeFolders)
+        let inCodeFolder = roots.contains { canonical(input.cwd) == $0 || canonical(input.cwd).hasPrefix($0 + "/") }
+        if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), inCodeFolder {
             return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
         }
         if sandboxed, input.tool == "Bash",
@@ -820,13 +823,15 @@ enum DeleteGuard {
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
         let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
+        let allowedNames = sandboxed ? SandboxCLI.loadAllowed(support: support) : []
         var guarded = preview.targets.map { canonical($0.path) }
-            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home) }
-        // Sandboxed, these still need a pass, and a pass needs the user.
-        if !sandboxed && !guarded.isEmpty {
-            let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(),
-                                                    deadline: Date().addingTimeInterval(factsBudget))
-            guarded.removeAll { restorable.contains($0) }
+            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: sandboxed ? codeFolders : nil,
+                                                                  allowedNames: allowedNames) }
+        let passed = guarded
+        if !guarded.isEmpty {
+            let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(), deadline: Date().addingTimeInterval(factsBudget),
+                                                    maxEntries: sandboxed ? RestorableDeletes.maxSilentEntries : RestorableDeletes.maxEntries)
+            guarded.removeAll { restorable.contains($0) || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
@@ -834,6 +839,11 @@ enum DeleteGuard {
         let script = !sandboxed && guarded.isEmpty
             && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command))
                 || matches(scriptPatterns, withoutDataHeredocs(input.command)))
+        // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
+        if sandboxed && guarded.isEmpty && !passed.isEmpty {
+            return withPass(input, deletes: passed, writes: [], reason: "Keyling checked that git or this session can restore these files",
+                            log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(input.command), issuePass: issuePass)
+        }
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
         }
@@ -880,28 +890,37 @@ enum DeleteGuard {
             let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
             return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
         }
-        return withPass(input, deletes: guarded, writes: [], reason: "The user approved this delete in Keyling",
+        return withPass(input, deletes: passed, writes: [], reason: "The user approved this delete in Keyling",
                         log: "approved\n" + log, issuePass: issuePass)
     }
 
     /// The command with a one-time pass in front, for keyling-shell.
+    /// `silent`: nobody approved the command, so Claude Code's own permission check still decides
+    /// it; `allow` would skip that check for whatever else is chained to the delete.
     private static func withPass(_ input: Input, deletes: [String], writes: [String], reason: String, log: String,
-                                 issuePass: (String, [String], [String]) throws -> String) -> Decision {
+                                 silent: Bool = false, issuePass: (String, [String], [String]) throws -> String) -> Decision {
         do {
             let token = try issuePass(input.command, deletes, writes)
             var fields = input.fields
             fields["command"] = ShellSandbox.marker(token) + " " + input.command
-            let output: [String: Any] = ["hookSpecificOutput": [
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
-                "permissionDecisionReason": reason,
-                "updatedInput": fields,
-            ]]
+            var decision: [String: Any] = ["hookEventName": "PreToolUse", "updatedInput": fields]
+            if !silent {
+                decision["permissionDecision"] = "allow"
+                decision["permissionDecisionReason"] = reason
+            }
+            let output: [String: Any] = ["hookSpecificOutput": decision]
             let json = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
             return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: log)
         } catch {
             return Decision(code: 2, message: "Keyling could not store the user's approval (\(error)). Tell the user.", log: "pass failed\n" + log)
         }
+    }
+
+    /// A path that isn't there yet can only be made by this command, so deleting it loses nothing.
+    /// Only a folder the command can create counts: not the home folder or a code folder's direct child.
+    static func missingTarget(_ path: String, home: String, cwd: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) != 0 && errno == ENOENT && warning(for: path, home: home, cwd: cwd) == nil
     }
 
     static func runsMoreThanTheDelete(_ command: String) -> Bool {

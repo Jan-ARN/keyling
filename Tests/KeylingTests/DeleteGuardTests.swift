@@ -411,7 +411,62 @@ final class DeleteGuardTests: XCTestCase {
         for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -rf .claude/worktrees/w"] {
             XCTAssertFalse(asks(command), command)
         }
-        XCTAssertTrue(asks("rm src/a.rs", sandboxed: true), "sandboxed, the delete needs a pass, and a pass needs the user")
+    }
+
+    /// Sandboxed, a delete that loses nothing gets its pass without a popup. Alone it is allowed;
+    /// chained, Claude Code's own permission check still sees the rest.
+    func testSandboxedDeletesThatLoseNothingGetASilentPass() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
+        for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -f never-made.txt", "cd src && rm a.rs"] {
+            var paths: [String]?
+            let result = decide(input(command), confirm: { _ in XCTFail("asked: " + command) }, issued: { paths = $1 })
+            XCTAssertEqual(result.code, 0, command)
+            XCTAssertFalse(paths?.isEmpty ?? true, command)
+            XCTAssertTrue(result.log?.hasPrefix("silent pass\n") == true, command)
+            let specific = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])?["hookSpecificOutput"] as? [String: Any])
+            XCTAssertNotNil(specific["updatedInput"], command)
+            XCTAssertEqual(specific["permissionDecision"] as? String, command.contains("&&") ? nil : "allow", command)
+        }
+    }
+
+    func testSandboxedDeletesThatLoseWorkStillAsk() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "changed".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
+        try "secret".write(toFile: app + "/.env", atomically: false, encoding: .utf8)
+        try "old".write(toFile: app + "/old.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/old.txt")
+        try FileManager.default.createDirectory(atPath: app + "/big", withIntermediateDirectories: true)
+        for i in 0...RestorableDeletes.maxSilentEntries { FileManager.default.createFile(atPath: app + "/big/f\(i)", contents: nil) }
+        git("add", "big")
+        git("commit", "-qm", "big")
+        for command in ["rm src/b.rs", "rm -rf src", "rm .env", "rm old.txt", "rm -rf .git", "rm -rf " + app, "rm -rf big",
+                        "rm -rf " + home + "/workspace", "rm -rf " + home + "/Documents", "rm -rf ~"] {
+            XCTAssertTrue(asks(command, sandboxed: true), command)
+        }
+    }
+
+    /// Outside the code folders the kernel doesn't guard deletes, so the hook doesn't hand out passes there.
+    func testSandboxedDeletesOutsideTheCodeFoldersAreFree() throws {
+        try FileManager.default.createDirectory(atPath: home + "/Library/Developer/CoreSimulator/Devices/x", withIntermediateDirectories: true)
+        let result = decide(input("rm -rf " + home + "/Library/Developer/CoreSimulator/Devices/x")) { _ in XCTFail("asked") }
+        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(result.output, "")
+    }
+
+    func testAFolderNameTheUserAllowedGoesFree() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try FileManager.default.createDirectory(atPath: app + "/src/generated", withIntermediateDirectories: true)
+        try "old".write(toFile: app + "/src/generated/x.ts", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/src/generated/x.ts")
+        XCTAssertTrue(asks("rm -rf src/generated", sandboxed: true))
+        let support = root.appendingPathComponent("support").path
+        try FileManager.default.createDirectory(atPath: support, withIntermediateDirectories: true)
+        try SandboxCLI.saveAllowed(["src/generated"], support: support)
+        XCTAssertFalse(asks("rm -rf src/generated", sandboxed: true))
     }
 
     func testDeletesThatLoseWorkStillAsk() throws {
