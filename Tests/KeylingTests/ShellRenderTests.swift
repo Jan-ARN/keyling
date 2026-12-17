@@ -36,6 +36,10 @@ final class ShellRenderTests: XCTestCase {
             var s = secret
             s.unlocked = ids.contains(s.id)
             s.unlockedUntil = s.unlocked ? now.addingTimeInterval(Double(13 * 60 + 20 + index * 1500)) : nil
+            s.grants = s.unlockedUntil.map { until in
+                secret.grants.isEmpty ? [GrantInfo(id: s.id, grantee: "claude:\(index)", label: "Claude Code session in ~/workspace/keyling",
+                                                   since: now.addingTimeInterval(-300), until: until)] : secret.grants
+            } ?? []
             return s
         }
     }
