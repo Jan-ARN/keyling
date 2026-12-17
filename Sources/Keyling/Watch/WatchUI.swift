@@ -487,7 +487,9 @@ struct WatchLogRow: View, Equatable {
                         .help("Adds a precise exception to the allowlist")
                     }
                 }
-                if target != nil {
+                // Only an alert's process, and only while it still runs: stopping an info event's
+                // program, or one that already exited, is never the answer.
+                if event.severity == .alert, target?.isRunning == true {
                     Button("Stop it…", role: .destructive) { confirmStop = true }
                 }
                 if let frozen = event.frozen {
