@@ -36,6 +36,14 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   skill stays quiet when every file in it is as committed in HEAD and the commit that last changed
   it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
   loader files and token-monitor LaunchAgents get a specific warning.
+- **npm and AI-agent worms.** What install-script worms start, by their arguments in the same
+  process scan: Shai-Hulud 2.0's Bun loader (`setup_bun.js`, `bun_environment.js`) or a Bun
+  download from inside a package install; a secret scanner (trufflehog, gitleaks, ...) that no
+  terminal started; a GitHub Actions runner starting or registering (`Runner.Listener`,
+  `config.sh --url --token`); and an AI coding agent (claude, gemini, q, codex, ...) started with
+  its permission checks off (`--dangerously-skip-permissions`, `--yolo`, `--trust-all-tools`, ...)
+  by something other than a terminal, as s1ngularity's postinstall did. Inside a package install
+  these break through paused banners. Keyling's own Ask Claude is skipped.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.

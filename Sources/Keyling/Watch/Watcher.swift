@@ -258,7 +258,7 @@ final class Watcher {
 
     // MARK: Scans
 
-    static let processDetectors: [WatchDetector] = [.keychain, .scanners, .cookies, .installs, .decoys]
+    static let processDetectors: [WatchDetector] = [.keychain, .scanners, .cookies, .installs, .decoys, .worms]
 
     /// Process table and windows, every 2 s (and in short bursts after a watched script forks).
     func scanProcesses() {
@@ -624,6 +624,7 @@ final class Watcher {
         case .installs: return "Something was installed. If it wasn't you, open Keyling."
         case .decoys: return e.frozen == nil ? "A program read one of Keyling's decoy secrets. Open Keyling to see which."
             : "Keyling paused a program that read a decoy secret. Open Keyling to stop or resume it."
+        case .worms: return "A program did what npm worms do. If you didn't start it, open Keyling."
         }
     }
 

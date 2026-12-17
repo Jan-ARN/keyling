@@ -401,7 +401,8 @@ final class WatchScannerTests: XCTestCase {
         f.add(402, parent: 401, th, [th, "filesystem", "--no-verification"])
         f.add(500, parent: 102, "/opt/homebrew/bin/node", ["node", "/tmp/x/index.js"])
         f.add(501, parent: 500, th, [th, "filesystem", "/Users/me"])
-        let pids = scanner.scan(enabled: { _ in true }).filter { $0.detector == .scanners }.map(\.process.pid)
+        // The worm check reports a scanner no terminal started, so the scanner check doesn't repeat it.
+        let pids = scanner.scan(enabled: { _ in true }).filter { [.scanners, .worms].contains($0.detector) }.map(\.process.pid)
         XCTAssertEqual(pids, [501])
     }
 
