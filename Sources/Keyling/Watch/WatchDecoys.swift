@@ -45,7 +45,7 @@ enum WatchDecoys {
     static let catalog: [Decoy] = {
         let support = "Library/Application Support/"
         let chromiumProfile = support + "Vivaldi/Default/"
-        let brave = support + "BraveSoftware/Brave-Browser/"
+        let brave = support + "BraveSoftware/Brave-Browser"
         // Firefox opens only the profiles profiles.ini lists, so an unlisted one is safe beside a
         // real install; stealers take every folder under Profiles.
         let firefoxProfile = support + "Firefox/Profiles/q7m2x9ka.default-release/"
@@ -60,8 +60,8 @@ enum WatchDecoys {
             Decoy(path: chromiumProfile + "Local Extension Settings/nkbihfbeogaeaoehlefnkodbefgpgknn/000003.log", app: support + "Vivaldi") {
                 #"{"vault":"{\"data\":\""# + randomText(.base64, 600) + #"\",\"iv\":\""# + randomText(.base64, 24) + #"\"}"}"#
             },
-            Decoy(path: brave + "Default/Login Data", app: brave) { "SQLite format 3\n" + randomText(.base64, 2000) },
-            Decoy(path: brave + "Default/Local Extension Settings/bfnaelmomeimhlpmgjnjophhpkkoljpa/000003.log", app: brave) {
+            Decoy(path: brave + "/Default/Login Data", app: brave) { "SQLite format 3\n" + randomText(.base64, 2000) },
+            Decoy(path: brave + "/Default/Local Extension Settings/bfnaelmomeimhlpmgjnjophhpkkoljpa/000003.log", app: brave) {
                 #"{"encryptedMnemonic":""# + randomText(.base64, 600) + #"","salt":""# + randomText(.base64, 24) + #""}"#
             },
             Decoy(path: firefoxProfile + "logins.json") {

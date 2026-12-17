@@ -37,6 +37,19 @@ final class WatchDecoysTests: XCTestCase {
                        "an unlisted profile is planted beside a real Firefox, which never opens it")
     }
 
+    /// Each decoy's own folders must not read as "the real app arrived", or it removes itself.
+    func testTheWholeCatalogPlantsAndStays() throws {
+        let home = NSTemporaryDirectory() + "decoys-all-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let planted = WatchDecoys.plant(home: home)
+        XCTAssertEqual(planted.count, WatchDecoys.catalog.count)
+        XCTAssertEqual(WatchDecoys.takenOver(planted, home: home), [])
+        for d in WatchDecoys.catalog { XCTAssertFalse(d.app?.hasSuffix("/") ?? false, d.path) }
+        WatchDecoys.remove(planted, home: home)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home), [])
+    }
+
     func testATripNeedsARecentReadOfTheSameFile() {
         let p = planted(".npmrc.bak")
         XCTAssertFalse(WatchDecoys.isTripped(p, inode: 7, accessTime: WatchDecoys.armedAccessTime))
