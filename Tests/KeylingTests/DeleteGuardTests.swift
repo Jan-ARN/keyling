@@ -375,4 +375,47 @@ final class DeleteGuardTests: XCTestCase {
         }
         XCTAssertFalse(DeleteGuard.deletesOutsideQuotes("git commit -m 'rm the old key from ~/.ssh' && ls deploy.sh"))
     }
+
+    /// A repo at ~/workspace/app with committed `src/a.rs`, `src/b.rs` and `.gitignore` (ignores `.env`).
+    private func committedRepo() throws {
+        let app = home + "/workspace/app"
+        try FileManager.default.removeItem(atPath: app + "/.git")
+        try FileManager.default.createDirectory(atPath: app + "/src", withIntermediateDirectories: true)
+        for (name, text) in [("src/a.rs", "a"), ("src/b.rs", "b"), (".gitignore", ".env\n")] {
+            try text.write(toFile: app + "/" + name, atomically: false, encoding: .utf8)
+        }
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+    }
+
+    private func asks(_ command: String, sandboxed: Bool = false) -> Bool {
+        var asked = false
+        _ = decide(input(command), sandboxed: sandboxed) { _ in asked = true; throw CLIError("no") }
+        return asked
+    }
+
+    func testDeletesGitOrTheSessionCanUndoDontAsk() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: app + "/.claude/worktrees/w", withIntermediateDirectories: true)
+        try "work".write(toFile: app + "/.claude/worktrees/w/x", atomically: false, encoding: .utf8)
+        for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -rf .claude/worktrees/w"] {
+            XCTAssertFalse(asks(command), command)
+        }
+        XCTAssertTrue(asks("rm src/a.rs", sandboxed: true), "sandboxed, the delete needs a pass, and a pass needs the user")
+    }
+
+    func testDeletesThatLoseWorkStillAsk() throws {
+        try committedRepo()
+        let app = home + "/workspace/app"
+        try "changed".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
+        try "secret".write(toFile: app + "/.env", atomically: false, encoding: .utf8)
+        try "old".write(toFile: app + "/old.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/old.txt")
+        for command in ["rm src/b.rs", "rm -rf src", "rm .env", "rm old.txt", "rm -rf .git", "rm -rf " + app, "rm -f missing.txt"] {
+            XCTAssertTrue(asks(command), command)
+        }
+    }
 }

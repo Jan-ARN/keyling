@@ -15,7 +15,8 @@ import UserNotifications
 /// A crash, timeout or refusal here costs nothing: without a pass the sandbox still refuses.
 ///
 /// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
-/// delete just runs and git is not limited, and one the preview can't list runs with a notification.
+/// delete just runs and git is not limited. A delete git can restore, or of a file Claude just made,
+/// goes without asking (`RestorableDeletes`), and one the preview can't list runs with a notification.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -799,8 +800,14 @@ enum DeleteGuard {
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
         let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
-        let guarded = preview.targets.map { canonical($0.path) }
+        var guarded = preview.targets.map { canonical($0.path) }
             .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home) }
+        // Sandboxed, these still need a pass, and a pass needs the user.
+        if !sandboxed && !guarded.isEmpty {
+            let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(),
+                                                    deadline: Date().addingTimeInterval(factsBudget))
+            guarded.removeAll { restorable.contains($0) }
+        }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.

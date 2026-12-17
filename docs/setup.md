@@ -47,9 +47,13 @@ Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `P
 Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
 
 **Popup only.** Leave out the `env` line and `keyling-shell` is off: no sandbox, git works as
-usual, and `delete-guard` still asks before every delete it can see (`rm`, `find -delete`,
-`git clean`, `reset --hard`, scripts that delete). It can't stop a delete hidden in a program it
-doesn't recognise; the sandbox can.
+usual, and `delete-guard` still asks before a delete whose files its preview can list (`rm`,
+`find -delete`, `git clean`, `reset --hard`). It doesn't ask when git can restore every file
+(tracked and unchanged), when the files are new and untracked (made in the last 24 hours, while
+Claude Code runs), or for anything under `.claude/worktrees/`. A delete it can't list, such as a
+script that deletes, runs: it is logged as `allowed-unknown` in `delete-guard.log`, with at most
+one notification a minute. It can't stop a delete hidden in a program it doesn't recognise; the
+sandbox can.
 
 To tell your agent what to do when Keyling blocks it, see [For agents](agents.md).
 
