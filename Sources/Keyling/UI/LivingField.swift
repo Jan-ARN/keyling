@@ -30,6 +30,8 @@ struct LivingField: View {
     var progress: Double = 0
     /// At rest the light takes this colour instead of the accent (Watch rests in green).
     var restingHue: Color?
+    /// Away from the lens a veil calms the field, for text that sits on it rather than on a card.
+    var veiled = false
     /// A fixed moment, for render tests: the mood is drawn settled at this time, without a timeline.
     /// A mood with a one-shot effect shows it 0.7 s in.
     var still: TimeInterval?
@@ -111,11 +113,17 @@ struct LivingField: View {
                     Self.drawLines(in: &context, size: size, lens: center, lensHeight: lensHeight, p: p, t: t, shot: shot, palette: palette)
                     Self.drawLight(in: &context, size: size, lens: center, lensHeight: lensHeight, path: lensPath, p: p, shot: shot, palette: palette)
                 }
-                if dark {
+                if veiled {
+                    RadialGradient(colors: [Color(palette.base).opacity(0), Color(palette.base).opacity(0.6)], center: lens,
+                                   startRadius: lensHeight * 0.7, endRadius: lensHeight * 3)
+                } else if dark {
                     RadialGradient(colors: [.clear, Color(palette.base).opacity(0.45)], center: .center,
                                    startRadius: min(size.width, size.height) * 0.3, endRadius: max(size.width, size.height) * 0.8)
                 }
             }
+            // One Metal pass for the whole frame: a Canvas this big drawn by Core Graphics cost a
+            // full core while the field moved.
+            .drawingGroup()
         }
     }
 
@@ -386,7 +394,7 @@ enum BannerLens {
 
 extension View {
     /// Content on a living field, in a card's shape: the field shows through, the content stays
-    /// crisp. Away from the lens a veil calms the field, so text over it stays readable.
+    /// crisp.
     func fieldBanner(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, lens: BannerLens = .trailing(64),
                      lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil) -> some View {
         background {
@@ -394,9 +402,7 @@ extension View {
                 ZStack {
                     Theme.background
                     LivingField(mood: mood, shape: shape, lens: lens.point(in: geo.size), lensHeight: lensHeight, progress: progress,
-                                restingHue: restingHue)
-                    RadialGradient(colors: [Theme.background.opacity(0), Theme.background.opacity(0.55)], center: lens.point(in: geo.size),
-                                   startRadius: lensHeight * 0.7, endRadius: lensHeight * 3)
+                                restingHue: restingHue, veiled: true)
                 }
             }
         }
