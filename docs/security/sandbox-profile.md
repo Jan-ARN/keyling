@@ -10,7 +10,7 @@ What `keyling-shell` allows and refuses for every Bash call Claude Code makes. T
 ## Deletes
 
 - In the code folders (`~/workspace` unless you pick others), `/Applications` and `/Volumes`
-  nothing may be unlinked or renamed, by any program (`rm`, `mv`, python, `sed -i`). Elsewhere in
+  nothing may be unlinked or renamed, by any program (`rm`, `mv`, python, `perl -i`). Elsewhere in
   home, only safety files, the folders above them and the folders above the code folders are kept.
 - Exceptions: rebuildable folders below a project (`node_modules`, `build`, `DerivedData`, caches),
   folder names you free with `keyling sandbox allow`, temp files, files tools replace by renaming

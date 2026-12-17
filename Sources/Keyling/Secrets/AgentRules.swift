@@ -31,17 +31,21 @@ enum AgentRules {
                  title: "Deleting or moving files in the code folders",
                  blocked: "Inside Claude Code's Bash calls nothing in the code folders (" + CodeFolders.load().map { "~/" + $0 }.joined(separator: ", ")
                      + "), /Applications or /Volumes may be deleted or renamed, by any program, except build and cache folders, "
-                     + "temp files and git's own bookkeeping. sed -i and saves that rename a new copy over a file count as deletes.",
+                     + "temp files and git's own bookkeeping. Saves that rename a new copy over a file count as deletes; `sed -i` on an existing file goes through.",
                  allowed: "Run a plain `rm` (or `git clean`, `find -delete`) with the real paths in its own Bash call. Files git can restore "
                      + "and files made this session go through without asking; otherwise Keyling shows the user a popup, and if they approve "
                      + "with Touch ID that exact command runs once (the pass lasts \(Int(sandbox.passLifetime)) s). If nobody answers "
-                     + "within \(Int(DeleteGuard.popupTimeout)) s the answer is no. Do not retry or delete another way: tell the user what and why, "
-                     + "and wait. Edit files with the Edit tool or in place. A folder a tool regenerates: the user can run "
-                     + "`keyling sandbox allow <folder name>`.",
-                 recognise: "\"Keyling blocked this command: it deletes files\", or \"Operation not permitted\" from rm, mv, sed -i or a script.",
+                     + "within \(Int(DeleteGuard.popupTimeout)) s the answer is no. After a refusal don't repeat the same command and don't "
+                     + "delete another way: do it as below, or tell the user what and why, and wait.",
+                 recognise: "\"Keyling blocked this command: it deletes files\", or \"Operation not permitted\" from rm, mv, perl -i or a script.",
                  details: ["Free to delete: folders named " + sandbox.rebuildableNames.joined(separator: ", "),
                            "Free to delete under ~: " + sandbox.rebuildableHomePaths.joined(separator: ", "),
-                           "Never, even with approval: git objects, refs and logs."]),
+                           "Never, even with approval: git objects, refs and logs.",
+                           "Delete in a chain, script or variable: run the rm with the real paths alone in its own Bash call.",
+                           "perl -pi, swift format -i, --write tools that rename, mv over a file: use the Edit tool or write the file in place.",
+                           "swift build / swift test: add --disable-sandbox (sandboxes can't nest).",
+                           "xcodebuild: not possible inside the sandbox; ask the user to run it in their terminal.",
+                           "A tool deletes a folder it generates: ask the user to run `keyling sandbox allow <folder name>`."]),
             Rule(id: "git",
                  title: "git commands that rewrite the working tree",
                  blocked: "A git command that changes checked-out files may only delete what git can restore, and only as a plain git call.",
