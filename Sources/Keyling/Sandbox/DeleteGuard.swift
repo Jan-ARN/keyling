@@ -289,12 +289,16 @@ enum DeleteGuard {
         var notes: [String] = []
         /// False when the preview didn't start or was stopped: then finding nothing says nothing.
         var finished = true
+        /// A stub that deletes ran. If none did, a step before the delete failed in the preview
+        /// (it refuses every write), a branch skipped it, or the preview didn't run at all.
+        var reached = false
     }
 
     /// `rm` and the other deleters record each operand (after `--`, or not starting with a dash).
     private static let recorder = #"""
     #!/bin/bash
     tool=${0##*/}
+    : >> "$KEYLING_DELETE_LOG.reached"
     end=0
     for a in "$@"; do
       if (( ! end )) && [[ $a == -- ]]; then end=1; continue; fi
@@ -309,6 +313,7 @@ enum DeleteGuard {
     args=(); del=0
     for a in "$@"; do if [[ $a == -delete ]]; then args+=(-print); del=1; else args+=("$a"); fi; done
     if (( del )); then
+      : >> "$KEYLING_DELETE_LOG.reached"
       /usr/bin/find "${args[@]}" 2>/dev/null | while IFS= read -r p; do
         printf 'find -delete\t%s\t%s\0' "$(pwd -P)" "$p" >> "$KEYLING_DELETE_LOG"
       done
@@ -330,6 +335,7 @@ enum DeleteGuard {
       [[ -n $sub ]] && rest+=("$a")
       i=$((i+1))
     done
+    case $sub in clean|worktree|reset|restore|checkout|switch|rm|stash) : >> "$KEYLING_DELETE_LOG.reached";; esac
     if [[ $sub == clean ]]; then
       keep=()
       for a in "${rest[@]}"; do
@@ -372,6 +378,7 @@ enum DeleteGuard {
     real=$(PATH="$KEYLING_REAL_PATH" command -v rsync)
     case " $* " in
       *" --delete"*)
+        : >> "$KEYLING_DELETE_LOG.reached"
         "$real" -n "$@" 2>/dev/null | sed -n 's/^deleting //p' | while IFS= read -r p; do
           printf 'rsync --delete\t%s\t%s\0' "$(pwd -P)" "${@: -1}/$p" >> "$KEYLING_DELETE_LOG"
         done
@@ -402,6 +409,7 @@ enum DeleteGuard {
     """#
 
     private static let quietStub = "#!/bin/sh\nexit 0\n"
+    private static let reachedStub = "#!/bin/sh\n: >> \"$KEYLING_DELETE_LOG.reached\"\nexit 0\n"
     private static let refuseStub = "#!/bin/sh\nexit 1\n"
 
     private static let stubs: [String: String] = {
@@ -409,7 +417,8 @@ enum DeleteGuard {
         for tool in ["rm", "rmdir", "unlink", "shred", "srm"] { s[tool] = recorder }
         for tool in ["open", "osascript", "say", "afplay", "pbcopy", "launchctl", "killall", "pkill", "kill",
                      "curl", "wget", "ssh", "scp", "gh", "keyling", "claude", "npm", "npx", "pnpm", "yarn", "bun",
-                     "diskutil", "dd", "mv", "trash"] { s[tool] = quietStub }
+                     "trash"] { s[tool] = quietStub }
+        for tool in ["diskutil", "dd", "mv"] { s[tool] = reachedStub }
         for tool in ["sudo", "shutdown", "reboot", "halt"] { s[tool] = refuseStub }
         return s
     }()
@@ -499,6 +508,7 @@ enum DeleteGuard {
             out.finished = false
         }
         out.targets = parseLog((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data())
+        out.reached = fm.fileExists(atPath: log + ".reached")
         if out.targets.isEmpty && !scripted {
             out.notes.append("The preview found nothing to delete. The real run can still differ, e.g. if an earlier step that writes files fails in the preview.")
         }
@@ -799,7 +809,8 @@ enum DeleteGuard {
                        confirm: (Ask) throws -> Void,
                        issuePass: (String, [String], [String]) throws -> String = {
                            try ShellSandbox.issue(command: $0, paths: $1, writes: $2)
-                       }) -> Decision {
+                       },
+                       previewing: ((_ command: String, _ cwd: String) -> Preview)? = nil) -> Decision {
         let home = canonical(home)
         guard let input = parse(data) else {
             // Unreadable input: the sandbox still refuses the delete, so nothing is lost by passing.
@@ -849,7 +860,13 @@ enum DeleteGuard {
 
         let cwd = canonical(input.cwd)
         let shell = environment["SHELL"] ?? "/bin/zsh"
-        let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
+        var preview = previewing?(input.command, cwd) ?? preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
+        // The preview refuses every write, so a step before the delete can fail there and skip it.
+        if let literal = literalDeleteTargets(input.command, cwd: cwd, home: home) {
+            preview.targets += literal.filter { !preview.targets.contains($0) }
+        } else if !(preview.reached && preview.finished) && deletesOutsideQuotes(input.command) {
+            return unlisted(input, sandboxed: sandboxed, cwd: cwd, home: home, confirm: confirm)
+        }
         let allowedNames = sandboxed ? SandboxCLI.loadAllowed(support: support) : []
         // Outside the code folders the kernel lets deletes through, so there the popup-only rules decide.
         let inRoots = { (path: String) in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
@@ -919,17 +936,44 @@ enum DeleteGuard {
             \(question.body)
             """, log: "refused\n" + log)
         }
-        guard sandboxed else {
-            let output: [String: Any] = ["hookSpecificOutput": [
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
-                "permissionDecisionReason": "The user approved this delete in Keyling",
-            ]]
-            let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
-            return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
-        }
+        guard sandboxed else { return approvedWithoutPass(log: "approved\n" + log) }
         return withPass(input, deletes: passed, writes: [], reason: "The user approved this delete in Keyling",
                         log: "approved\n" + log, issuePass: issuePass)
+    }
+
+    static let unlistedRefusal = """
+        Keyling stopped this before it ran: it deletes files, and Keyling couldn't list which (the paths are in variables, \
+        globs or $(), or a step before the delete changes files first). Run the rm with the real paths alone in its own \
+        Bash call: then it goes through, or the user is asked.
+        """ + AgentRules.hint
+
+    /// A delete the preview couldn't list. Sandboxed, the agent can split it so the paths show;
+    /// popup-only, the popup can show only the command.
+    private static func unlisted(_ input: Input, sandboxed: Bool, cwd: String, home: String, confirm: (Ask) throws -> Void) -> Decision {
+        guard !sandboxed else { return Decision(code: 2, message: unlistedRefusal, log: "unlisted\nCommand: \(input.command)") }
+        let shown = input.command.count > 300 ? String(input.command.prefix(300)) + "…" : input.command
+        let closing = ["Keyling couldn't list what this command deletes. It runs in \(display(cwd, home: home)):\n" + shown, footer]
+        let question = Ask(title: "Claude wants to run a delete Keyling couldn't preview", body: closing.joined(separator: "\n\n"),
+                           closing: closing)
+        do {
+            try confirm(question)
+        } catch {
+            return Decision(code: 2, message: """
+            Keyling blocked this command: it deletes files Keyling couldn't list and the user did not approve it (\(error)).
+            Run the rm with the real paths alone in its own Bash call, or tell the user what you wanted to delete and wait.\(AgentRules.hint)
+            """, log: "refused unlisted\nCommand: \(input.command)")
+        }
+        return approvedWithoutPass(log: "approved unlisted\nCommand: \(input.command)")
+    }
+
+    private static func approvedWithoutPass(log: String) -> Decision {
+        let output: [String: Any] = ["hookSpecificOutput": [
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason": "The user approved this delete in Keyling",
+        ]]
+        let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
+        return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: log)
     }
 
     /// The command with a one-time pass in front, for keyling-shell.
@@ -964,6 +1008,34 @@ enum DeleteGuard {
     static func missingTarget(_ path: String, home: String, cwd: String) -> Bool {
         var info = stat()
         return lstat(path, &info) != 0 && errno == ENOENT && warning(for: path, home: home, cwd: cwd) == nil
+    }
+
+    static let deleteTools: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm"]
+
+    /// Each `rm`'s operands as written, for the deletes the preview didn't reach. Nil when the
+    /// paths aren't plain words (variables, globs, `$(…)`, redirects) or something else deletes too.
+    static func literalDeleteTargets(_ command: String, cwd: String, home: String) -> [Target]? {
+        guard let segments = ShellSandbox.gitSegments(command) else { return nil }
+        var dir = cwd
+        var targets: [Target] = []
+        for segment in segments {
+            let words = segment.words
+            if words.first == "cd" {
+                guard segment.movesTheRest else { return nil }
+                dir = ShellSandbox.resolve(words[1], from: dir, home: home)
+            } else if let tool = words.first, deleteTools.contains(tool) {
+                var end = false
+                for word in words.dropFirst() {
+                    if !end && word == "--" { end = true; continue }
+                    if !end && word.count > 1 && word.hasPrefix("-") { continue }
+                    let path = ShellSandbox.resolve(word, from: dir, home: home)
+                    targets.append(Target(tool: tool, path: word.isEmpty ? "" : URL(fileURLWithPath: path).standardized.path))
+                }
+            } else if looksLikeDelete(words.joined(separator: " ")) {
+                return nil
+            }
+        }
+        return targets
     }
 
     /// `cd <dir> && rm x` is still just the delete.

@@ -1,0 +1,98 @@
+import XCTest
+@testable import Keyling
+
+/// `DeleteGuard.decide` with the preview handed in, so these run where sandbox-exec can't nest
+/// (CI, or inside Keyling's own sandbox). git checks that need sandbox-exec find nothing there, so
+/// these tests only claim what holds either way.
+final class DeleteDecisionTests: XCTestCase {
+    private var root: String!
+    private var home: String!
+    private var app: String { home + "/workspace/app" }
+
+    override func setUpWithError() throws {
+        let tmp = realpath(NSTemporaryDirectory(), nil).map { defer { free($0) }; return String(cString: $0) }!
+        root = tmp + "/delete-decision-\(UUID().uuidString)"
+        home = root + "/home"
+        for dir in ["/workspace/app/.git", "/workspace/app/src", "/Documents/x"] {
+            try FileManager.default.createDirectory(atPath: home + dir, withIntermediateDirectories: true)
+        }
+        try "x".write(toFile: app + "/src/a.rs", atomically: false, encoding: .utf8)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    private struct Outcome {
+        var decision: DeleteGuard.Decision
+        var asked: DeleteGuard.Ask?
+        var passed: [String]?
+    }
+
+    private func decide(_ command: String, sandboxed: Bool = true, cwd: String? = nil, preview: DeleteGuard.Preview,
+                        approve: Bool = false) -> Outcome {
+        var environment = ["PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh", "HOME": home!]
+        if sandboxed { environment["CLAUDE_CODE_SHELL_PREFIX"] = "/Users/x/.local/bin/keyling-shell" }
+        let data = try! JSONSerialization.data(withJSONObject: [
+            "tool_name": "Bash", "tool_input": ["command": command], "cwd": cwd ?? app,
+        ])
+        var outcome = Outcome(decision: DeleteGuard.Decision(code: -1))
+        outcome.decision = DeleteGuard.decide(data, environment: environment, home: home, support: root + "/support",
+                                              confirm: { ask in
+                                                  outcome.asked = ask
+                                                  if !approve { throw CLIError("no") }
+                                              },
+                                              issuePass: { _, paths, _ in
+                                                  outcome.passed = paths
+                                                  return String(repeating: "a", count: 32)
+                                              },
+                                              previewing: { _, _ in preview })
+        return outcome
+    }
+
+    /// The preview refuses every write, so `touch m && rm …` never reaches its rm there.
+    func testAFailedStepBeforeTheDeleteStillShowsWhatItDeletes() {
+        let notReached = DeleteGuard.Preview()
+        for sandboxed in [true, false] {
+            let outcome = decide("touch m && rm -rf ~/Documents/x", sandboxed: sandboxed, preview: notReached)
+            XCTAssertEqual(outcome.asked?.items.first?.path, "~/Documents/x", "sandboxed: \(sandboxed)")
+            XCTAssertEqual(outcome.decision.code, 2)
+        }
+    }
+
+    func testADeleteThePreviewCouldNotListIsNeverFree() {
+        let notReached = DeleteGuard.Preview()
+        let sandboxed = decide(#"touch m && rm -rf "$DIR""#, preview: notReached)
+        XCTAssertEqual(sandboxed.decision.code, 2, "refused before it runs")
+        XCTAssertNil(sandboxed.asked)
+        XCTAssertTrue(sandboxed.decision.message.contains("alone in its own Bash call"))
+        let popupOnly = decide(#"touch m && rm -rf "$DIR""#, sandboxed: false, preview: notReached)
+        XCTAssertNotNil(popupOnly.asked)
+        XCTAssertEqual(popupOnly.decision.code, 2)
+        var reached = DeleteGuard.Preview()
+        reached.reached = true
+        XCTAssertEqual(decide(#"rm -rf "$DIR""#, preview: reached).decision.code, 0, "it ran and found nothing")
+        XCTAssertEqual(decide("git checkout main", sandboxed: false, preview: reached).decision.code, 0)
+        var stopped = reached
+        stopped.finished = false
+        XCTAssertEqual(decide(#"find . -name "*.o" -delete"#, preview: stopped).decision.code, 2, "a stopped preview lists nothing for sure")
+    }
+
+    func testABuildBeforeDeletingItsOutputStaysFree() {
+        let outcome = decide("cargo build && rm -rf target/debug/x", preview: DeleteGuard.Preview())
+        XCTAssertNil(outcome.asked)
+        XCTAssertEqual(outcome.decision.code, 0)
+    }
+
+    func testLiteralDeleteTargets() {
+        let targets = { (command: String) in DeleteGuard.literalDeleteTargets(command, cwd: self.app, home: self.home)?.map(\.path) }
+        XCTAssertEqual(targets("touch m && rm -rf ~/Documents/x"), [home + "/Documents/x"])
+        XCTAssertEqual(targets("cd src && rm -f -- a.rs -b"), [app + "/src/a.rs", app + "/src/-b"])
+        XCTAssertEqual(targets("make 2>&1 | tail -3 && rmdir ../y"), [home + "/workspace/y"])
+        XCTAssertEqual(targets("npm test"), [])
+        for command in [#"rm -rf "$DIR""#, "rm *.o", "touch m && git clean -fdx", "make && find . -delete", "sudo rm x",
+                        "make > log && rm x", "rm $(cat list)", "xargs rm < list"] {
+            XCTAssertNil(targets(command), command)
+        }
+    }
+}

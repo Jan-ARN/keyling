@@ -503,10 +503,10 @@ enum ShellSandbox {
         }
     }
 
-    private static func resolve(_ word: String, from dir: String) -> String {
+    static func resolve(_ word: String, from dir: String, home: String = Home.url.path) -> String {
         let target = word.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         if target.hasPrefix("/") { return target }
-        if target == "~" || target.hasPrefix("~/") { return Home.url.path + target.dropFirst() }
+        if target == "~" || target.hasPrefix("~/") { return home + target.dropFirst() }
         return dir + "/" + target
     }
 
