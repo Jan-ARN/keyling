@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A gh action that waits for the user, and what became of it.
@@ -26,11 +27,23 @@ struct QueueEntry: Codable, Equatable, Identifiable {
     }
 
     var isWaiting: Bool { outcome == nil }
+
+    /// What running it depends on: the action, and the secret and caller it runs as.
+    var fingerprint: Data {
+        struct Running: Encodable {
+            var intent: GitHubIntent, secretId: String, digest: String, caller: CallerClass
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let bytes = (try? encoder.encode(Running(intent: intent, secretId: secretId, digest: digest, caller: caller))) ?? Data()
+        return Data(SHA256.hash(data: bytes))
+    }
 }
 
 /// The queue file, `<support>/github-queue.json` (0600). Only the agent writes it; the app reads it.
 /// With the sandbox on, agents can't write it, so an entry can't change between the user seeing it
-/// and approving it. Ids are never reused.
+/// and approving it; with it off, an entry that no longer matches what the agent queued is skipped.
+/// Ids are never reused.
 struct QueueFile: Codable, Equatable {
     var nextId = 1
     var entries: [QueueEntry] = []
@@ -82,6 +95,9 @@ final class GitHubQueue {
     private let lock = NSLock()
     /// Ids being sent now: a second approval (the menu and the CLI at once) can't send them again.
     private var running: Set<Int> = []
+    /// Each entry this agent queued, as it queued it. With the sandbox off any of the user's
+    /// processes can write the file, so what runs must match this, not merely what the file says.
+    private var queued: [Int: Data] = [:]
     /// The next id as far as this agent knows, so a file that went missing or unreadable can't hand out a number again.
     private var nextId = 1
     private let path: String
@@ -111,7 +127,7 @@ final class GitHubQueue {
             do { file = try QueueFile.read(from: path, now: now()) } catch {
                 file = keepUnreadable(error)
             }
-            file.nextId = max(file.nextId, nextId)
+            file.nextId = max(file.nextId, nextId, (file.entries.map(\.id).max() ?? 0) + 1)
             let result = body(&file)
             nextId = file.nextId
             do { try file.save(to: path) } catch { AgentNotify.log("the GitHub queue was not saved: \(error)") }
@@ -137,13 +153,19 @@ final class GitHubQueue {
     /// retry never queues it twice. nil when the queue is full.
     func add(_ intent: GitHubIntent, secretId: String, digest: String, caller: CallerClass, askedBy: String) -> Int? {
         change { file in
-            if let same = file.waiting.first(where: { $0.intent == intent && $0.secretId == secretId }) { return same.id }
+            var entry = QueueEntry(id: file.nextId, intent: intent, secretId: secretId, digest: digest, caller: caller,
+                                   askedBy: askedBy, asked: now())
+            // Asked again (after a restart too): the agent vouches for it as it is asked now.
+            if let same = file.waiting.first(where: { $0.intent == intent && $0.secretId == secretId }) {
+                entry.id = same.id
+                queued[same.id] = entry.fingerprint
+                return same.id
+            }
             guard file.waiting.count < Self.maxWaiting else { return nil }
-            let id = file.nextId
             file.nextId += 1
-            file.entries.append(QueueEntry(id: id, intent: intent, secretId: secretId, digest: digest, caller: caller,
-                                           askedBy: askedBy, asked: now()))
-            return id
+            file.entries.append(entry)
+            queued[entry.id] = entry.fingerprint
+            return entry.id
         }
     }
 
@@ -155,6 +177,7 @@ final class GitHubQueue {
         let recorded: QueueEntry? = change { file in
             guard let i = file.entries.firstIndex(where: { $0.id == id && $0.isWaiting }) else { return nil }
             file.entries[i].outcome = .init(kind: kind, text: text, at: now())
+            queued[id] = nil
             return file.entries[i]
         }
         if let recorded { log(recorded, kind, status) }
@@ -164,8 +187,14 @@ final class GitHubQueue {
     /// entries with their outcomes.
     /// `who`: the caller that sent the approval, named in the prompt.
     func approve(_ ids: Set<Int>, by who: String, runner: QueueRunner = .live) throws -> [QueueEntry] {
-        let chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
+        var chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
         guard !chosen.isEmpty else { throw CLIError("nothing waiting under \(ids.sorted().map { "#\($0)" }.joined(separator: ", "))", kind: .usage) }
+        let known = lock.withLock { queued }
+        for entry in chosen where known[entry.id] != entry.fingerprint {
+            record(entry.id, .skipped, known[entry.id] == nil ? "Keyling has no record of queueing it (it restarted, or something else wrote the entry)"
+                : "it changed in the queue file since Keyling queued it")
+        }
+        chosen.removeAll { known[$0.id] != $0.fingerprint }
         for (secretId, group) in Dictionary(grouping: chosen, by: \.secretId).sorted(by: { $0.key < $1.key }) {
             let record: SecretRecord, policy: SecretPolicy
             do { (record, policy) = try runner.load(secretId) } catch {
