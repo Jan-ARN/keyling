@@ -26,6 +26,9 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: swift --version
+      # The living field's shader (LivingField.metal) needs Apple's Metal Toolchain, a separate download.
+      - name: Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
       - name: Build
         run: swift build --build-tests
       - name: Test

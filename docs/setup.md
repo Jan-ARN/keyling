@@ -4,7 +4,7 @@
 
 ## Install
 
-You need macOS 26, Xcode (built and tested with Xcode 27.2) and an Apple Development signing identity. Keyling signs itself with it,
+You need macOS 26, Xcode (built and tested with Xcode 27.2) with its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`) and an Apple Development signing identity. Keyling signs itself with it,
 so keychain grants survive updates.
 
 1. Find the identity's SHA-1 with `security find-identity -v -p codesigning`. Set

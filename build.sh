@@ -285,6 +285,9 @@ else
         PRODUCTS=$SCRATCH/release
         SWIFT_ARGS+=(--scratch-path "$SCRATCH")
     fi
+    # SwiftPM compiles the living field's shader with it; without it the build fails deep in the log.
+    xcrun metal --version >/dev/null 2>&1 \
+        || fail "The Metal Toolchain is missing. Install it once with: xcodebuild -downloadComponent MetalToolchain"
     stage building
     step "Building…"
     if [[ $MODE == update ]]; then
@@ -299,6 +302,10 @@ else
     rm -rf "$APP" build/DevLogin.app
     mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
     cp "$PRODUCTS/keyling" "$APP/Contents/MacOS/"
+    # The field's shader, from SwiftPM's resource bundle; the app loads it as its default library.
+    METALLIB=$PRODUCTS/keyling_Keyling.bundle/Contents/Resources/default.metallib
+    [[ -f $METALLIB ]] || METALLIB=$PRODUCTS/keyling_Keyling.bundle/default.metallib
+    cp "$METALLIB" "$APP/Contents/Resources/" 2>>"$LOG" || fail "The build has no field shader (default.metallib)"
     rm -rf build/AppIcon.iconset
     "$PRODUCTS/keyling" __render-icon build/AppIcon.iconset >>"$LOG" 2>&1 || fail "Icon failed"
     iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 || fail "Icon failed"

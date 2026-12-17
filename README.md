@@ -59,7 +59,7 @@ The full threat model: [SECURITY.md](SECURITY.md).
 
 ## Install
 
-You need macOS 26, Xcode (built and tested with Xcode 27.2) and an Apple Development signing identity. Keyling signs itself with it.
+You need macOS 26, Xcode (built and tested with Xcode 27.2) with its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`) and an Apple Development signing identity. Keyling signs itself with it.
 
 ```sh
 export KEYLING_SIGN_IDENTITY=<SHA-1 of the identity>   # put this in ~/.zshrc too
