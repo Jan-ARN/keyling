@@ -336,4 +336,40 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual(decide(input("git stash list | cat")) { _ in XCTFail("asked") }.code, 0)
         XCTAssertEqual(decide(input(#"git commit -qam "fix(x): y" && git merge x 2>&1 | tail -5"#)) { _ in XCTFail("asked") }.code, 0)
     }
+
+    func testDataHeredocsAreNotCode() {
+        for command in ["cat > deploy.sh <<'EOF'\nrm -rf /srv/old\nshutil.rmtree(p)\nEOF",
+                        "cd x && git add -A && git commit -q -F - <<'EOF'\nDon't rm the hooks\nEOF",
+                        "git commit -m \"$(cat <<'EOF'\nIt's fine: rm -rf build\nEOF\n)\" && git push",
+                        "tee -a notes.md <<-EOF\n\trm -rf ~/x\n\tEOF",
+                        "cat >> a.txt <<\\EOF\nrm x\nEOF\ncat > b.txt << \"END\"\nos.remove(y)\nEND"] {
+            XCTAssertFalse(DeleteGuard.deletesOutsideQuotes(command), command)
+            XCTAssertFalse(DeleteGuard.matches(DeleteGuard.scriptPatterns, DeleteGuard.withoutDataHeredocs(command)), command)
+        }
+        for command in ["python3 - <<'EOF'\nimport shutil; shutil.rmtree('x')\nEOF",
+                        "bash <<EOF\nrm -rf ~/x\nEOF", "ssh host <<'EOF'\nrm -rf /srv\nEOF",
+                        "timeout 5 zsh <<'EOF'\nrm -rf ~/x\nEOF", "sudo -u x sh <<'EOF'\nrm -rf ~/x\nEOF",
+                        "cat > f <<EOF\n$(rm -rf ~/x)\nEOF", "cat > f <<EOF\n`rm -rf ~/x`\nEOF",
+                        "cat <<'EOF'\nrm -rf ~/x", "cat > x.sh <<'EOF'\nrm -rf ~/x\nEOF\nbash x.sh",
+                        "echo '<<EOF'\nrm -rf ~/x\nEOF", "x=$((1<<2))\nrm -rf ~/x\n2",
+                        "echo hi # <<EOF\nrm -rf ~/x\nEOF"] {
+            let code = DeleteGuard.withoutDataHeredocs(command)
+            XCTAssertTrue(DeleteGuard.deletesOutsideQuotes(command)
+                          || DeleteGuard.matches(DeleteGuard.scriptPatterns, code), command)
+        }
+    }
+
+    func testOnlyAProgramInCommandPositionRunsQuotedText() {
+        let runs = { (command: String) in DeleteGuard.matches([DeleteGuard.runsQuotedText], command) }
+        for command in ["ls | sh", "bash -c x", "cd x && sh y", "find . -exec sh -c 'rm -rf \"$1\"' _ {} \\;",
+                        "ls | xargs -0 rm", "echo $(bash x)", "env A=1 bash x", "timeout 5 zsh x", "if true; then sh x; fi",
+                        "/bin/sh x", "\"bash\" x", "nice -n 5 bash x", "a\nsource env.sh", "ssh ovh 'rm x'", "python3 -c 'x'"] {
+            XCTAssertTrue(runs(command), command)
+        }
+        for command in ["cat deploy.sh", "ls ~/.ssh/config", "./x.sh", "chmod +x deploy.sh && ./deploy.sh",
+                        "grep -rn bash src", "echo source", "cd ~/.ssh && ls", "git push 2>&1 | tail"] {
+            XCTAssertFalse(runs(command), command)
+        }
+        XCTAssertFalse(DeleteGuard.deletesOutsideQuotes("git commit -m 'rm the old key from ~/.ssh' && ls deploy.sh"))
+    }
 }

@@ -53,12 +53,161 @@ enum DeleteGuard {
         matches(deletePatterns, command) || matches(scriptPatterns, command)
     }
 
-    /// Commands that run quoted text as code; their quotes can't be skipped.
-    private static let runsQuotedText = regex(#"\b(eval|sh|bash|zsh|ssh|xargs|osascript|source)\b|\s-c\s"#)
+    static let interpreters = #"eval|source|\.|sh|bash|zsh|dash|ksh|fish|csh|tcsh|pwsh|ssh|su|sudo|xargs|parallel|osascript|"#
+        + #"python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|tsx|ts-node|ruby|irb|perl|php|lua|luajit|swift|Rscript|tclsh|"#
+        + #"expect|awk|gawk|crontab|at"#
 
-    /// A delete word outside quoted literals, e.g. not one in `gh pr create --body "… rm …"`.
+    /// Commands that run quoted text or stdin as code; their quotes and heredocs can't be skipped.
+    /// Only a program in command position counts, so `deploy.sh` and `~/.ssh` don't.
+    static let runsQuotedText = regex(
+        #"(?:^|[;&|(`{\n]|\$\(|(?<![\w-])(?:then|do|else|elif|if|while|until|-exec|-execdir|-ok|-okdir)\s)\s*"#
+            + #"(?:(?:env|command|exec|builtin|nohup|time|nice|caffeinate|!)(?:\s+-\S+(?:\s+\d+)?)*\s+"#
+            + #"|g?timeout\s+(?:-\S+\s+)*\S+\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"#
+            + #"["']?(?:\S*/)?(?:"# + interpreters + #")(?=["']?(?:\s|$|;|\)|&|\|))|\s-c\s"#)
+
+    /// The command with heredoc bodies blanked, as data rather than code (`cat > f <<'EOF'`,
+    /// `git commit -F - <<'EOF'`). `$(…)` and backticks in a body with an unquoted delimiter still run,
+    /// so they stay. Unchanged when the command runs an interpreter, which could be fed that data, or
+    /// when a heredoc can't be read with certainty.
+    static func withoutDataHeredocs(_ command: String) -> String {
+        guard command.contains("<<"), let masked = blankingHeredocBodies(command) else { return command }
+        return matches([runsQuotedText], masked) ? command : masked
+    }
+
+    private enum Frame { case code(parens: Int, arithmetic: Bool), single, double }
+
+    /// Nil when a heredoc has no end line or its delimiter can't be read.
+    private static func blankingHeredocBodies(_ command: String) -> String? {
+        let c = Array(command)
+        var out = c
+        var stack: [Frame] = [.code(parens: 0, arithmetic: false)]
+        var pending: [(delimiter: String, stripTabs: Bool, expands: Bool)] = []
+        var i = 0
+        func at(_ k: Int) -> Character? { k < c.count ? c[k] : nil }
+        while i < c.count {
+            let ch = c[i]
+            switch stack[stack.count - 1] {
+            case .single:
+                if ch == "'" { stack.removeLast() }
+                i += 1
+            case .double:
+                if ch == "\\" { i += 2; continue }
+                if ch == "\"" { stack.removeLast() } else if ch == "$" && at(i + 1) == "(" {
+                    let arithmetic = at(i + 2) == "("
+                    stack.append(.code(parens: 0, arithmetic: arithmetic))
+                    i += arithmetic ? 3 : 2
+                    continue
+                }
+                i += 1
+            case .code(let parens, let arithmetic):
+                if ch == "\\" { i += 2; continue }
+                if ch == "'" { stack.append(.single); i += 1; continue }
+                if ch == "\"" { stack.append(.double); i += 1; continue }
+                if ch == "#" && !arithmetic && (i == 0 || " \t\n;&|(".contains(c[i - 1])) {
+                    while i < c.count && c[i] != "\n" { i += 1 }
+                    continue
+                }
+                if ch == "(" {
+                    let arith = at(i + 1) == "(" && !arithmetic
+                    if ch == "(" && (i > 0 && c[i - 1] == "$" || arith) {
+                        stack.append(.code(parens: 0, arithmetic: arith))
+                        i += arith ? 2 : 1
+                        continue
+                    }
+                    stack[stack.count - 1] = .code(parens: parens + 1, arithmetic: arithmetic)
+                    i += 1
+                    continue
+                }
+                if ch == ")" {
+                    if parens > 0 {
+                        stack[stack.count - 1] = .code(parens: parens - 1, arithmetic: arithmetic)
+                    } else if stack.count > 1 {
+                        stack.removeLast()
+                        if arithmetic && at(i + 1) == ")" { i += 1 }
+                    }
+                    i += 1
+                    continue
+                }
+                if ch == "<" && at(i + 1) == "<" && at(i + 2) != "<" && !arithmetic {
+                    var j = i + 2
+                    let stripTabs = at(j) == "-"
+                    if stripTabs { j += 1 }
+                    while let s = at(j), s == " " || s == "\t" { j += 1 }
+                    var delimiter = ""
+                    var expands = true
+                    var quote: Character?
+                    while let d = at(j) {
+                        if let q = quote {
+                            if d == q { quote = nil } else { delimiter.append(d) }
+                        } else if d == "'" || d == "\"" {
+                            quote = d; expands = false
+                        } else if d == "\\" {
+                            expands = false
+                            j += 1
+                            if let e = at(j) { delimiter.append(e) }
+                        } else if " \t\n;&|()<>".contains(d) {
+                            break
+                        } else {
+                            delimiter.append(d)
+                        }
+                        j += 1
+                    }
+                    guard quote == nil, !delimiter.isEmpty else { return nil }
+                    pending.append((delimiter, stripTabs, expands))
+                    i = j
+                    continue
+                }
+                if ch == "\n" && !pending.isEmpty {
+                    var line = i + 1
+                    for doc in pending {
+                        var found = false
+                        while line < c.count {
+                            var end = line
+                            while end < c.count && c[end] != "\n" { end += 1 }
+                            var text = String(c[line..<end])
+                            if doc.stripTabs { text = String(text.drop { $0 == "\t" }) }
+                            if text == doc.delimiter {
+                                line = end + 1
+                                found = true
+                                break
+                            }
+                            blank(&out, line..<end, keepingSubstitutions: doc.expands)
+                            line = end + 1
+                        }
+                        guard found else { return nil }
+                    }
+                    pending = []
+                    i = line
+                    continue
+                }
+                i += 1
+            }
+        }
+        return String(out)
+    }
+
+    /// Spaces for the body text; with `keepingSubstitutions`, `$(…)` and backticks stay as written.
+    private static func blank(_ out: inout [Character], _ range: Range<Int>, keepingSubstitutions: Bool) {
+        var depth = 0
+        var tick = false
+        var k = range.lowerBound
+        while k < range.upperBound {
+            let ch = out[k]
+            if keepingSubstitutions {
+                if ch == "`" { tick.toggle(); k += 1; continue }
+                if ch == "$" && k + 1 < range.upperBound && out[k + 1] == "(" { depth += 1; k += 2; continue }
+                if depth > 0 && ch == "(" { depth += 1 } else if depth > 0 && ch == ")" { depth -= 1; k += 1; continue }
+                if depth > 0 || tick { k += 1; continue }
+            }
+            out[k] = " "
+            k += 1
+        }
+    }
+
+    /// A delete word outside quoted literals and data heredocs, e.g. not one in `gh pr create --body "… rm …"`.
     /// `$(…)` and backticks inside double quotes still run, so they stay visible.
     static func deletesOutsideQuotes(_ command: String) -> Bool {
+        let command = withoutDataHeredocs(command)
         if matches([runsQuotedText], command) { return matches(deletePatterns, command) }
         var kept = ""
         var quote: Character?
@@ -235,7 +384,8 @@ enum DeleteGuard {
 
     static func preview(command: String, cwd: String, shell: String, environment: [String: String]) -> Preview {
         var out = Preview()
-        if matches(scriptPatterns, command) {
+        let scripted = matches(scriptPatterns, withoutDataHeredocs(command))
+        if scripted {
             out.notes.append("A script in this command deletes files itself; the preview can't list what.")
         }
         let fm = FileManager.default
@@ -287,7 +437,7 @@ enum DeleteGuard {
             out.notes.append("The preview stopped after \(Int(previewTimeout)) s; the list may be incomplete.")
         }
         out.targets = parseLog((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data())
-        if out.targets.isEmpty && !matches(scriptPatterns, command) {
+        if out.targets.isEmpty && !scripted {
             out.notes.append("The preview found nothing to delete. The real run can still differ, e.g. if an earlier step that writes files fails in the preview.")
         }
         return out
@@ -643,7 +793,8 @@ enum DeleteGuard {
         // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
         // No sandbox behind this popup: when the preview finds nothing to list, ask anyway.
         let script = !sandboxed && guarded.isEmpty
-            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command)) || matches(scriptPatterns, input.command))
+            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command))
+                || matches(scriptPatterns, withoutDataHeredocs(input.command)))
         guard !guarded.isEmpty || script else {
             return Decision(code: 0, log: "free\n" + summary)
         }
