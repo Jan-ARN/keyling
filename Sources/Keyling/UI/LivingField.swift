@@ -581,6 +581,8 @@ struct SeparateHosting<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> NSHostingView<AnyView> {
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
+        // Its own safe area would inset the field by the hidden title bar, leaving a flat strip above a hard edge.
+        host.safeAreaRegions = []
         return host
     }
 

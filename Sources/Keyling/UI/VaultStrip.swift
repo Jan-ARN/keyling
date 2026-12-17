@@ -64,7 +64,7 @@ struct VaultStrip: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.tint(Theme.accentFill))
                 Image(systemName: "lock.open.fill").foregroundStyle(Theme.accent)
             } else {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.surfaceRaised)
+                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.hover)
                 Image(systemName: "lock.fill").foregroundStyle(Theme.muted)
             }
         }
@@ -149,7 +149,7 @@ struct VaultStrip: View {
             .padding(.trailing, 8)
             .padding(.vertical, 6)
             .frame(width: wide ? 180 : nil)
-            .background(Theme.field, in: .rect(cornerRadius: 9))
+            .background(Theme.field.opacity(0.8), in: .rect(cornerRadius: 9))
             .contentShape(.rect(cornerRadius: 9))
         }
         .buttonStyle(.plain)
@@ -189,7 +189,8 @@ private struct VaultPill: View {
         .padding(.leading, 4)
         .padding(.trailing, 3)
         .padding(.vertical, 3)
-        .background(Theme.selection, in: Capsule())
+        .background(Theme.surfaceRaised.opacity(0.8), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.stroke))
         .help(compact ? secret.id : "")
     }
 }

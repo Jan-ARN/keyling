@@ -182,11 +182,11 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(add(queue(), comment), 7, "after a restart the numbers come from what is still readable in the file")
     }
 
-    func testAFullQueueRefuses() {
+    func testAFullQueueRefuses() throws {
         let q = queue()
         for n in 1...GitHubQueue.maxWaiting { XCTAssertNotNil(add(q, .comment(repo: "a/b", number: n, body: "x"))) }
         XCTAssertNil(add(q, .comment(repo: "a/b", number: 999, body: "x")))
-        q.reject([1])
+        try q.reject([1])
         XCTAssertNotNil(add(q, .comment(repo: "a/b", number: 999, body: "x")))
     }
 
@@ -256,7 +256,7 @@ final class GitHubQueueTests: XCTestCase {
         inner.unlock = { _, _ in "token T" }
         var outer = runner(calls)
         outer.unlock = { _, _ in
-            q.reject([1])
+            try q.reject([1])
             _ = try q.approve([2], by: "Keyling", runner: inner)
             return "token T"
         }
@@ -264,13 +264,43 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"], "a rejected entry isn't sent, an approved one only once")
     }
 
-    func testRejectNeedsNoPromptAndSendsNothing() {
+    func testRejectNeedsNoPromptAndSendsNothing() throws {
         let q = queue()
         _ = add(q, comment)
-        q.reject([1])
+        try q.reject([1])
         XCTAssertEqual(q.entries[0].outcome?.kind, .rejected)
         XCTAssertFalse(q.hasWaiting)
         XCTAssertEqual(logged, ["#1 rejected 0"])
+    }
+
+    func testARestartedAgentSavesWhatTheUserDecided() throws {
+        let before = queue()
+        _ = add(before, comment)
+        _ = add(before, merge)
+        let after = queue()
+        try after.reject([1])
+        let calls = Calls()
+        let done = try after.approve([2], by: "Keyling", runner: runner(calls))
+        XCTAssertEqual(calls.unlocks + calls.sent, [], "an entry Keyling can't vouch for isn't run")
+        XCTAssertEqual(done.first?.outcome?.text, GitHubQueue.queuedBeforeRestart)
+        let onDisk = QueueFile.load(from: path, now: clock)
+        XCTAssertEqual(onDisk.entries.map { $0.outcome?.kind }, [.rejected, .skipped])
+        XCTAssertEqual(onDisk.waiting, [])
+        XCTAssertEqual(logged, ["#1 rejected 0", "#2 skipped 0"])
+    }
+
+    func testAnOutcomeThatCantBeSavedFailsLoudly() throws {
+        _ = add(queue(), comment)
+        let q = queue()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        XCTAssertThrowsError(try q.reject([1]))
+        let calls = Calls()
+        XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls)))
+        XCTAssertEqual(calls.unlocks + calls.sent, [], "nothing is sent whose outcome can't be kept")
+        XCTAssertNil(add(q, merge), "the agent isn't told it queued what wasn't saved")
+        XCTAssertEqual(logged, [])
+        XCTAssertTrue(q.entries[0].isWaiting)
     }
 
     func testAnEntryChangedInTheFileIsSkippedNotRun() throws {
@@ -289,7 +319,7 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"])
         XCTAssertEqual(calls.unlocks, ["approve merge pull request a/b#12 · asked by Keyling"], "the prompt names only what runs")
 
-        XCTAssertEqual(done[2].outcome?.text, "Keyling has no record of queueing it (it restarted, or something else wrote the entry)")
+        XCTAssertEqual(done[2].outcome?.text, GitHubQueue.queuedBeforeRestart)
 
         _ = add(q, .comment(repo: "a/b", number: 4, body: "x"))
         let restarted = queue()

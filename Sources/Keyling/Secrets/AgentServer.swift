@@ -217,6 +217,8 @@ enum AgentServer {
             guard caller.callerClass != .claudeCode else {
                 throw CLIError("only the user approves or rejects queued GitHub actions", kind: .refused)
             }
+            // It inherits the sandbox of the command that started it, which may not write the queue file.
+            if Callers.isSandboxed(pid: getpid()) { throw CLIError(sandboxedQueue) }
             requestsRunning.enter()
             defer { requestsRunning.leave() }
             if request.op == "queue-reject" {
@@ -229,7 +231,7 @@ enum AgentServer {
                     throw CLIError("only the user rejects queued GitHub actions: in the Keyling menu or window, or with "
                         + "`keyling queue reject` in a terminal", kind: .refused)
                 }
-                queue.reject(Set(request.ids ?? []))
+                try queue.reject(Set(request.ids ?? []))
                 response.queue = queue.entries
             } else {
                 response.queue = try queue.approve(Set(request.ids ?? []), by: caller.who ?? caller.label)
@@ -246,6 +248,9 @@ enum AgentServer {
         }
         return response
     }
+
+    static let sandboxedQueue = "Keyling's background agent was started from inside the sandbox, so it can't change the GitHub queue; "
+        + "nothing ran. Run `keyling __stop-agent` in your own terminal, then try again: Keyling starts a new agent."
 
     /// `peerArguments`: the peer's argv. Keyling's binary is the app only without a command
     /// (main.swift), so an orphaned `keyling queue reject` re-parented to launchd isn't taken for it.

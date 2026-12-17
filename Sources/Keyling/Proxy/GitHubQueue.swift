@@ -121,8 +121,9 @@ final class GitHubQueue {
                              rule: "queue-\(kind.rawValue)", profile: ProxyProfile.github.name, id: entry.secretId))
     }
 
-    private func change<T>(_ body: (inout QueueFile) -> T) -> T {
-        lock.withLock {
+    /// Throws when the file could not be written: nothing changed then, whatever `body` did.
+    private func change<T>(_ body: (inout QueueFile) -> T) throws -> T {
+        try lock.withLock {
             var file: QueueFile
             do { file = try QueueFile.read(from: path, now: now()) } catch {
                 file = keepUnreadable(error)
@@ -130,7 +131,10 @@ final class GitHubQueue {
             file.nextId = max(file.nextId, nextId, (file.entries.map(\.id).max() ?? 0) + 1)
             let result = body(&file)
             nextId = file.nextId
-            do { try file.save(to: path) } catch { AgentNotify.log("the GitHub queue was not saved: \(error)") }
+            do { try file.save(to: path) } catch {
+                note("the GitHub queue was not saved: \(error)")
+                throw CLIError("the GitHub queue was not saved: \(error)")
+            }
             return result
         }
     }
@@ -150,9 +154,9 @@ final class GitHubQueue {
     var hasWaiting: Bool { entries.contains(where: \.isWaiting) }
 
     /// The entry's id. The same action from the same secret already waiting keeps its id, so a
-    /// retry never queues it twice. nil when the queue is full.
+    /// retry never queues it twice. nil when the queue is full or can't be saved.
     func add(_ intent: GitHubIntent, secretId: String, digest: String, caller: CallerClass, askedBy: String) -> Int? {
-        change { file in
+        (try? change { file in
             var entry = QueueEntry(id: file.nextId, intent: intent, secretId: secretId, digest: digest, caller: caller,
                                    askedBy: askedBy, asked: now())
             // Asked again (after a restart too): the agent vouches for it as it is asked now.
@@ -166,15 +170,15 @@ final class GitHubQueue {
             file.entries.append(entry)
             queued[entry.id] = entry.fingerprint
             return entry.id
-        }
+        }) ?? nil
     }
 
-    func reject(_ ids: Set<Int>) {
-        for id in ids { record(id, .rejected, "rejected") }
+    func reject(_ ids: Set<Int>) throws {
+        for id in ids { try record(id, .rejected, "rejected") }
     }
 
-    func record(_ id: Int, _ kind: QueueEntry.Outcome.Kind, _ text: String, status: Int = 0) {
-        let recorded: QueueEntry? = change { file in
+    func record(_ id: Int, _ kind: QueueEntry.Outcome.Kind, _ text: String, status: Int = 0) throws {
+        let recorded: QueueEntry? = try change { file in
             guard let i = file.entries.firstIndex(where: { $0.id == id && $0.isWaiting }) else { return nil }
             file.entries[i].outcome = .init(kind: kind, text: text, at: now())
             queued[id] = nil
@@ -189,21 +193,23 @@ final class GitHubQueue {
     func approve(_ ids: Set<Int>, by who: String, runner: QueueRunner = .live) throws -> [QueueEntry] {
         var chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
         guard !chosen.isEmpty else { throw CLIError("nothing waiting under \(ids.sorted().map { "#\($0)" }.joined(separator: ", "))", kind: .usage) }
+        // An outcome that can't be saved would leave a sent action waiting, to be sent again.
+        try change { _ in }
         let known = lock.withLock { queued }
         for entry in chosen where known[entry.id] != entry.fingerprint {
-            record(entry.id, .skipped, known[entry.id] == nil ? "Keyling has no record of queueing it (it restarted, or something else wrote the entry)"
+            try record(entry.id, .skipped, known[entry.id] == nil ? Self.queuedBeforeRestart
                 : "it changed in the queue file since Keyling queued it")
         }
         chosen.removeAll { known[$0.id] != $0.fingerprint }
         for (secretId, group) in Dictionary(grouping: chosen, by: \.secretId).sorted(by: { $0.key < $1.key }) {
             let record: SecretRecord, policy: SecretPolicy
             do { (record, policy) = try runner.load(secretId) } catch {
-                for entry in group { self.record(entry.id, .skipped, "\(secretId) can't be read: \(error)") }
+                for entry in group { try self.record(entry.id, .skipped, "\(secretId) can't be read: \(error)") }
                 continue
             }
             let current = group.filter { $0.digest == record.digest }
             for entry in group where entry.digest != record.digest {
-                self.record(entry.id, .skipped, "\(secretId) changed since it was queued (a new token or policy)")
+                try self.record(entry.id, .skipped, "\(secretId) changed since it was queued (a new token or policy)")
             }
             guard !current.isEmpty else { continue }
             let authorization = try runner.unlock(record, PromptText.touchID("approve " + Self.reason(current), by: who))
@@ -212,11 +218,15 @@ final class GitHubQueue {
             defer { lock.withLock { running.subtract(claimed) } }
             for entry in current where claimed.contains(entry.id) {
                 let (kind, text, status) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
-                self.record(entry.id, kind, text, status: status)
+                try self.record(entry.id, kind, text, status: status)
             }
         }
         return entries.filter { ids.contains($0.id) }
     }
+
+    /// With the sandbox off any of the user's processes can write the file, and the digest and head
+    /// commit it holds with it, so an entry this agent didn't queue can't be told from a forged one.
+    static let queuedBeforeRestart = "queued before Keyling restarted (or written by something else): ask the agent to queue it again"
 
     private func claim(_ ids: [Int]) -> Set<Int> {
         lock.withLock {
