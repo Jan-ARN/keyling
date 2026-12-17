@@ -307,7 +307,7 @@ enum AlertText {
 
     /// An agent's own words, made safe for the user's channel: one line, no links, no mentions, no
     /// key-shaped strings, at most 200 characters. Markdown that could hide text is flattened.
-    static func cleanAgentText(_ raw: String) -> String {
+    static func cleanAgentText(_ raw: String, markdown: Bool = true) -> String {
         var text = PromptText.clean(raw, cap: 2000)
         for (_, regex) in PromptGuard.patterns { text = replace(regex, in: text, with: "[key removed]") }
         text = replace(try! NSRegularExpression(pattern: #"(kl|dl)cap_[A-Za-z0-9]+"#), in: text, with: "[key removed]")
@@ -318,7 +318,7 @@ enum AlertText {
         }
         text = text.replacingOccurrences(of: "@", with: "(at)").trimmingCharacters(in: .whitespaces)
         if text.count > maxMessage { text = String(text.prefix(maxMessage - 1)) + "…" }
-        return escapeMarkdown(text)
+        return markdown ? escapeMarkdown(text) : text
     }
 
     /// Discord reads these as inline formatting; escaped, they show as typed. The text never starts

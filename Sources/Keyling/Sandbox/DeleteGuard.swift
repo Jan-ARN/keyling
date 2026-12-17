@@ -1000,21 +1000,15 @@ enum DeleteGuard {
         let stamp = Support.path("delete-guard-notice")
         let last = (try? FileManager.default.attributesOfItem(atPath: stamp)[.modificationDate]) as? Date ?? .distantPast
         guard Date().timeIntervalSince(last) >= noticeInterval else { return }
-        FileManager.default.createFile(atPath: stamp, contents: nil)
-        let title = "Claude ran a delete Keyling couldn't check"
-        let body = AlertText.cleanAgentText(notice) + "\nAll of them are in delete-guard.log."
-        guard SystemWatchNotifier.bundled else { return AgentNotify.log("\(title): \(body)") }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.threadIdentifier = "delete-guard-unlisted"
-        // The hook exits right after; without the wait the request can be lost.
-        let done = DispatchSemaphore(value: 0)
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { _ in
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + 1)
+        try? FileManager.default.removeItem(atPath: stamp)
+        FileManager.default.createFile(atPath: stamp, contents: nil, attributes: [.posixPermissions: 0o600])
+        let body = AlertText.cleanAgentText(notice, markdown: false) + "\nAll of them are in delete-guard.log."
+        // The hook runs as the bare CLI, which has no app bundle and so can't post a banner itself.
+        guard !Agent.deleteNotice(body) else { return }
+        AgentNotify.log("\(deleteNoticeTitle): \(body)")
     }
+
+    static let deleteNoticeTitle = "Claude ran a delete Keyling couldn't check"
 
     static func main() -> Int32 {
         let data = FileHandle.standardInput.readDataToEndOfFile()
