@@ -22,8 +22,11 @@ enum DebugSeams {
     /// Turns on the harness: records live as files, sealing uses a software key, nothing prompts.
     static let fakeToken: String? = KeylingEnv.value("DEBUG_FAKE_TOKEN", in: env)
     static let supportDir: String? = KeylingEnv.value("DEBUG_SUPPORT_DIR", in: env)
-    /// What a would-be Touch ID prompt answers in the harness: approve (default) or deny.
-    static let promptApproves = KeylingEnv.value("DEBUG_PROMPT", in: env) != "deny"
+    /// What a would-be Touch ID prompt answers in the harness: approve (default) or deny, which
+    /// `<support>/debug-deny` also turns on for an agent already running.
+    static var promptApproves: Bool {
+        KeylingEnv.value("DEBUG_PROMPT", in: env) != "deny" && !(harness && FileManager.default.fileExists(atPath: Support.path("debug-deny")))
+    }
     /// Skips the CLI's static cdhash check, so the agent's own check can be tested.
     static let skipStaticPin = KeylingEnv.value("DEBUG_SKIP_STATIC_PIN", in: env) == "1"
     /// Stands in for /opt/homebrew/Cellar, so the harness can fake a gh upgrade.

@@ -168,6 +168,20 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(add(queue(), comment), 2)
     }
 
+    func testAnUnreadableFileIsKeptAsideAndNumbersAreNotReused() throws {
+        var notes: [String] = []
+        let q = GitHubQueue(path: path, now: { self.clock }, log: { _, _, _ in }, note: { notes.append($0) })
+        for n in 1...5 { XCTAssertEqual(add(q, .comment(repo: "a/b", number: n, body: "x")), n) }
+        let good = try Data(contentsOf: URL(fileURLWithPath: path))
+        try Data(good.prefix(good.count / 2)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(q, comment), 6, "the agent remembers the numbers it gave out")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path + ".bad")), good.prefix(good.count / 2))
+        XCTAssertEqual(notes.count, 1, notes.description)
+
+        try (Data(contentsOf: URL(fileURLWithPath: path)) + Data("}".utf8)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(queue(), comment), 7, "after a restart the numbers come from what is still readable in the file")
+    }
+
     func testAFullQueueRefuses() {
         let q = queue()
         for n in 1...GitHubQueue.maxWaiting { XCTAssertNotNil(add(q, .comment(repo: "a/b", number: n, body: "x"))) }
@@ -259,6 +273,31 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(logged, ["#1 rejected 0"])
     }
 
+    func testAnEntryChangedInTheFileIsSkippedNotRun() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        var file = QueueFile.load(from: path, now: clock)
+        file.entries[0].intent = .comment(repo: "a/b", number: 1, body: "something else")
+        file.entries.append(QueueEntry(id: 3, intent: comment, secretId: "gh", digest: record.digest, caller: .claudeCode,
+                                       askedBy: "forged", asked: clock))
+        try file.save(to: path)
+        let calls = Calls()
+        let done = try q.approve([1, 2, 3], by: "Keyling", runner: runner(calls))
+        XCTAssertEqual(done.map { $0.outcome?.kind }, [.skipped, .done, .skipped])
+        XCTAssertEqual(done[0].outcome?.text, "it changed in the queue file since Keyling queued it")
+        XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"])
+        XCTAssertEqual(calls.unlocks, ["approve merge pull request a/b#12 · asked by Keyling"], "the prompt names only what runs")
+
+        XCTAssertEqual(done[2].outcome?.text, "Keyling has no record of queueing it (it restarted, or something else wrote the entry)")
+
+        _ = add(q, .comment(repo: "a/b", number: 4, body: "x"))
+        let restarted = queue()
+        _ = add(restarted, .comment(repo: "a/b", number: 5, body: "x"))
+        XCTAssertEqual(try restarted.approve([4, 5], by: "Keyling", runner: runner(calls)).map { $0.outcome?.kind }, [.skipped, .done],
+                       "after a restart only what the agent asked for again runs")
+    }
+
     func testTargetsAreCheckedAgainWhenTheyRun() throws {
         let calls = Calls()
         var q = queue()
@@ -288,6 +327,19 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(text.contains(" · waiting\n    \"Fix it\"\n"), text)
         XCTAssertEqual(QueueText.list([]), "Nothing queued.\n")
         XCTAssertEqual(MenuBarGlyph.describe(grants: [], waiting: 1, hasAlert: false, pausedUntil: nil), "Keyling: locked, 1 GitHub action waiting for you")
+    }
+}
+
+final class QueueRejectCallerTests: XCTestCase {
+    func testOnlyTheUserOrTheAppRejects() {
+        let app = ["/Applications/Keyling.app/Contents/MacOS/keyling"]
+        XCTAssertTrue(AgentServer.mayRejectQueued(.human, peerArguments: ["/x/keyling", "queue", "reject", "1"]))
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app), "the menu bar app, started by launchd")
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["-psn_0_12345"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["queue", "reject", "1"]), "an orphaned agent process")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: ["/x/keyling-shell"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: nil), "arguments it can't read")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.claudeCode, peerArguments: app))
     }
 }
 

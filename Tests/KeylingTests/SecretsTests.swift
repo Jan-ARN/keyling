@@ -138,3 +138,13 @@ final class MemoryRecordStore: RecordStore {
     func save(_ data: Data, id: String) throws { records[id] = data }
     func delete(_ id: String) throws { records[id] = nil }
 }
+
+final class UnlockCallerTests: XCTestCase {
+    func testAnUnlockKeylingCanNotTraceIsRefusedNotWasted() throws {
+        let refusal = try XCTUnwrap(SecretCLI.unlockRefusal(.unknown, id: "gh"))
+        XCTAssertEqual(refusal.kind, .refused)
+        XCTAssertTrue(refusal.description.contains("keyling exec gh --"), refusal.description)
+        XCTAssertNil(SecretCLI.unlockRefusal(.human, id: "gh"))
+        XCTAssertNil(SecretCLI.unlockRefusal(.claudeCode, id: "gh"))
+    }
+}

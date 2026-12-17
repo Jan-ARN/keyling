@@ -26,7 +26,7 @@ enum WriteTarget: Equatable {
     case repos(Set<String>)
     /// GraphQL node ids; GitHub names their repos.
     case nodes(Set<String>)
-    /// A write Keyling can't place in a repo: it asks every time. The text names it in the prompt.
+    /// A write Keyling can't place in a repo: it asks every time, with this text as the prompt's words.
     case unknown(String)
 }
 

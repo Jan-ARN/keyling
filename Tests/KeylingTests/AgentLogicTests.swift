@@ -401,10 +401,20 @@ final class PromptTextTests: XCTestCase {
 
 extension PromptTextTests {
     func testAnUnlockThatApprovesAWriteSaysHowFarItReaches() {
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .claudeCode),
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .repos(["a/b"]), callerClass: .claudeCode),
                        "use GitHub and write to a/b (all Claude Code sessions, 12 h)")
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: ["a/b"], callerClass: .human), "use GitHub and write to a/b")
-        XCTAssertEqual(Proxy.unlockAction("GitHub", repos: nil, callerClass: .claudeCode), "use GitHub")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .repos(["a/b"]), callerClass: .human), "use GitHub and write to a/b")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: nil, callerClass: .claudeCode), "use GitHub")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: WriteTarget.none, callerClass: .claudeCode), "use GitHub")
+    }
+
+    /// A locked session's first write that Keyling can only place once unlocked is named in the
+    /// one unlock prompt, for this request alone: no second prompt right after it.
+    func testAnUnlockNamesAWriteItCanPlaceOnlyLater() {
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .nodes(["I_1"]), callerClass: .claudeCode),
+                       "use GitHub and make this one GraphQL write")
+        XCTAssertEqual(Proxy.unlockAction("GitHub", writes: .unknown("create repository notes (private)"), callerClass: .claudeCode),
+                       "use GitHub and create repository notes (private)")
     }
 }
 
@@ -478,6 +488,55 @@ final class FollowUpTests: XCTestCase {
         XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(6)), "used up")
         table.grantFollowUp(pid: me, now: t)
         XCTAssertFalse(table.takeFollowUp(pid: me, now: t.addingTimeInterval(SessionTable.followUpWindow + 1)), "stale")
+    }
+}
+
+final class BrokerAnswerTests: XCTestCase {
+    func testAWaiterStopsWhenTheUserTurnsOutToBeAway() {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        XCTAssertEqual(broker.begin("first"), .go)
+        var away = false
+        var asked = false
+        XCTAssertThrowsError(try broker.run("second", stop: { away ? CLIError("the user is away") : nil },
+                                            sleep: { _ in clock.advance(0.25); away = true }) { asked = true }) {
+            XCTAssertEqual("\($0)", "the user is away")
+        }
+        XCTAssertFalse(asked, "it neither raises a prompt of its own nor runs into the timeout")
+    }
+
+    func testADenialAnswersEveryoneWaitingForTheSameQuestion() {
+        let broker = PromptBroker()
+        let lock = NSLock()
+        var prompts = 0
+        var errors: [String] = []
+        let group = DispatchGroup()
+        for n in 0..<3 {
+            DispatchQueue.global().async(group: group) {
+                do {
+                    try broker.run("write-\(n)", topic: "first-write a/b", sleep: { usleep(UInt32($0 * 100_000)) }) {
+                        lock.withLock { prompts += 1 }
+                        usleep(200_000)
+                        throw CLIError("Touch ID was denied", kind: .needsUser)
+                    }
+                } catch {
+                    lock.withLock { errors.append("\(error)") }
+                }
+            }
+        }
+        group.wait()
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(errors, Array(repeating: "Touch ID was denied", count: 3))
+    }
+
+    func testOnlyThoseAlreadyWaitingTakeTheDenial() throws {
+        let clock = FakeClock()
+        let broker = PromptBroker(now: { clock.now })
+        XCTAssertThrowsError(try broker.run("first", topic: "first-write a/b") { throw CLIError("Touch ID was denied") })
+        clock.advance(PromptBroker.spacing)
+        var asked = false
+        try broker.run("later", topic: "first-write a/b") { asked = true }
+        XCTAssertTrue(asked, "a request after the denial gets its own prompt")
     }
 }
 

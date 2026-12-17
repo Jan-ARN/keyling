@@ -19,6 +19,11 @@ if arguments.first == FillTools.clearLaterCommand {
 if arguments.first == WebFill.helperCommand {
     exit(WebFill.helperMain(Array(arguments.dropFirst())))
 }
+// Help never runs anything: `keyling scan --help` must not start a scan.
+if let help = CLIHelp.answer(arguments, isTerminal: isatty(0) == 1) {
+    print(help)
+    exit(0)
+}
 // Claude Code's prompt hook: answered before anything else starts, so it adds only milliseconds.
 if arguments.first == PromptGuard.command {
     exit(PromptGuard.main())
@@ -39,11 +44,6 @@ if arguments.first == Agent.command {
     AgentServer.main()
 }
 if let first = arguments.first, cliCommands.contains(first) {
-    // Help never runs anything: `keyling scan --help` must not start a scan.
-    if let words = CLIHelp.request(arguments) {
-        print(CLIHelp.text(for: words))
-        exit(0)
-    }
     switch first {
     case "version", "--version":
         print(BuildStamp.current.versionText())

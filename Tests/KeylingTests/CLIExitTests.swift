@@ -183,6 +183,19 @@ final class ExitKindPathTests: XCTestCase {
     }
 }
 
+final class UsersTerminalTests: XCTestCase {
+    func testConfirmReadsTheAnswerOnlyFromATerminal() throws {
+        XCTAssertThrowsError(try UsersTerminal.confirm("Write?", yes: false, isTerminal: false, read: { XCTFail("read a pipe"); return "y" })) {
+            XCTAssertTrue("\($0)".contains("--yes"), "\($0)")
+            XCTAssertEqual(ExitKind.of($0), .usage)
+        }
+        XCTAssertTrue(try UsersTerminal.confirm("Write?", yes: true, isTerminal: false, read: { XCTFail("asked despite --yes"); return nil }))
+        XCTAssertTrue(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { "Y" }))
+        XCTAssertFalse(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { "" }))
+        XCTAssertFalse(try UsersTerminal.confirm("Write?", yes: false, isTerminal: true, read: { nil }))
+    }
+}
+
 final class CLIHelpTests: XCTestCase {
     func testHelpIsOnlyBeforeDoubleDash() {
         XCTAssertEqual(CLIHelp.request(["scan", "--help"]), ["scan"])
@@ -193,6 +206,17 @@ final class CLIHelpTests: XCTestCase {
         XCTAssertEqual(CLIHelp.request(["secret", "repin", "--help"]), ["repin"], "secret repin is an alias of repin")
         XCTAssertNil(CLIHelp.request(["exec", "gh", "--", "pr", "view", "--help"]), "gh's own --help reaches gh")
         XCTAssertNil(CLIHelp.request(["scan", "--redact"]))
+    }
+
+    func testHooksAnswerHelpAtATerminal() throws {
+        for hook in Doctor.hookCommands {
+            let text = try XCTUnwrap(CLIHelp.answer([hook, "--help"], isTerminal: true), hook)
+            XCTAssertTrue(text.contains("keyling prompt-check | sandbox-hint | delete-guard"), text)
+            XCTAssertNil(CLIHelp.answer([hook], isTerminal: true), "a plain hook call runs the hook")
+            XCTAssertNil(CLIHelp.answer([hook, "--help"], isTerminal: false), "a hook entry with a stray --help keeps guarding")
+        }
+        XCTAssertNotNil(CLIHelp.answer(["scan", "--help"], isTerminal: false))
+        XCTAssertNil(CLIHelp.answer(["nope", "--help"], isTerminal: true))
     }
 
     func testEveryCommandHasItsOwnUsage() {

@@ -405,9 +405,19 @@ enum SecretCLI {
         let record = try Secrets.load(id)
         let policy = try record.decodedPolicy()
         guard pinHolds(policy) else { throw changed(policy.requestedPath, id: id) }
+        if let refusal = unlockRefusal(Callers.describe(pid: getpid()).callerClass, id: id) { throw refusal }
         if let text = try Expiry.check(record, id: id) { FileHandle.standardError.write(Data("keyling: \(text)\n".utf8)) }
         _ = try unlock(id, record: record, policy: policy, action: "unlock") { Agent.isOpen(id, digest: record.digest) }
         print("ok: \(id) is unlocked for this caller")
+    }
+
+    /// A caller Keyling can't trace to a terminal or a Claude Code session gets a grant of its own
+    /// process, which for `keyling unlock` is this command: the approval would end as it exits.
+    static func unlockRefusal(_ caller: CallerClass, id: String) -> CLIError? {
+        guard caller == .unknown else { return nil }
+        return CLIError("keyling unlock: Keyling can't trace this call to your terminal or a Claude Code session, so the approval "
+            + "would end when this command exits. Run the program with `keyling exec \(id) -- …` instead; it asks when it needs to.",
+            kind: .refused)
     }
 
     /// Waits for the broker's go (one prompt at a time, spaced, with backoff after denials),

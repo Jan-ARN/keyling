@@ -382,18 +382,33 @@ extension GitHubPolicy {
         if segs == ["graphql"] { return graphqlTarget(r.body) }
         // `/repositories/{id}` becomes repo "_" (see segments): no name to show or remember.
         if segs.count >= 3, segs[0] == "repos", segs[2] != "_" { return .repos(["\(segs[1])/\(segs[2])"]) }
-        return .unknown(PromptText.quoted("\(r.method) \(r.path)"))
+        if r.method == "POST", segs == privateRepoRoute,
+           let input = (try? JSONSerialization.jsonObject(with: Data(r.body))) as? [String: Any], let name = input["name"] as? String {
+            return newRepo(name, visibility: input["visibility"] as? String ?? (isTrue(input["private"]) ? "private" : "public"))
+        }
+        return unplaced(PromptText.quoted("\(r.method) \(r.path)"))
+    }
+
+    private static func unplaced(_ what: String) -> WriteTarget { .unknown("write with \(what) to a repo Keyling can't name") }
+
+    private static func newRepo(_ name: String, visibility: String) -> WriteTarget {
+        .unknown("create repository \(PromptText.clean(name, cap: 60)) (\(PromptText.clean(visibility.lowercased(), cap: 20)))")
     }
 
     static func graphqlTarget(_ body: [UInt8]) -> WriteTarget {
         guard let object = (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any],
               let query = object["query"] as? String, let summary = try? GraphQLScan.scan(query)
-        else { return .unknown("GraphQL it cannot read") }
+        else { return unplaced("GraphQL it cannot read") }
         if summary.mutationFields.isEmpty { return .none }
-        let unknown = WriteTarget.unknown("GraphQL " + summary.mutationFields.sorted().joined(separator: ", "))
+        let unknown = unplaced("GraphQL " + summary.mutationFields.sorted().joined(separator: ", "))
         guard summary.operationCount == 1, !summary.mutationUsesFragments,
               summary.directMutationFields.count == summary.mutationFieldCount else { return unknown }
         let variables = object["variables"] as? [String: Any] ?? [:]
+        if summary.directMutationFields.count == 1, let field = summary.directMutationFields.first, field.name == graphqlCreateRepo,
+           field.arguments.count == 1, case .variable(let variable)? = field.arguments["input"],
+           let input = variables[variable] as? [String: Any], let name = input["name"] as? String, let visibility = input["visibility"] as? String {
+            return newRepo(name, visibility: visibility)
+        }
         var nodes: Set<String> = []
         for field in summary.directMutationFields {
             guard let key = mutationTarget[field.name], field.arguments.count == 1, case .variable(let variable)? = field.arguments["input"],

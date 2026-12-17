@@ -151,21 +151,45 @@ enum ClaudeReview {
             stdin.fileHandleForWriting.write(Data(input.utf8))
             try? stdin.fileHandleForWriting.close()
             let pid = process.processIdentifier
-            let timer = DispatchSource.makeTimerSource(queue: .global())
-            nonisolated(unsafe) var timedOut = false
-            timer.schedule(deadline: .now() + timeout)
-            timer.setEventHandler {
-                timedOut = true
-                kill(pid, SIGTERM)
-                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { kill(pid, SIGKILL) }
+            let deadline = Deadline(pid: pid, timeout: timeout) { pid, signal in
+                if process.isRunning { kill(pid, signal) }
             }
-            timer.resume()
             let data = stdout.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            timer.cancel()
-            if timedOut { return .failure(.timedOut) }
+            if deadline.processEnded() { return .failure(.timedOut) }
             return parse(data)
         }.value
+    }
+
+    /// SIGTERM after `timeout`, SIGKILL `grace` later. Once the process has ended neither is sent:
+    /// its pid may belong to another program by then.
+    final class Deadline: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "keyling.claude-review.deadline")
+        private let timer: DispatchSourceTimer
+        private var timedOut = false
+        private var ended = false
+
+        init(pid: pid_t, timeout: TimeInterval, grace: TimeInterval = 2, signal: @escaping @Sendable (pid_t, Int32) -> Void) {
+            timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler { [self] in
+                guard !ended else { return }
+                if timedOut { return signal(pid, SIGKILL) }
+                timedOut = true
+                signal(pid, SIGTERM)
+                timer.schedule(deadline: .now() + grace)
+            }
+            timer.resume()
+        }
+
+        /// Whether it timed out.
+        func processEnded() -> Bool {
+            queue.sync {
+                ended = true
+                timer.cancel()
+                return timedOut
+            }
+        }
     }
 
     private static func makeEmptyFolder() throws -> URL {

@@ -56,7 +56,7 @@ enum ClaudeSetup {
 
     /// The settings in `mode`. `data` nil is a missing file. Throws when the settings are not a JSON
     /// object, or hold a shell prefix that is not Keyling's and sandbox mode would replace it.
-    static func plan(_ data: Data?, mode: Mode, home: String) throws -> Plan {
+    static func plan(_ data: Data?, mode: Mode, home: String, resolve: @escaping (String) -> String? = Doctor.resolvedPath) throws -> Plan {
         let original = data ?? Data("{}\n".utf8)
         guard let object = Doctor.settingsObject(original) else { throw CLIError("~/.claude/settings.json is not a JSON object") }
         let wanted = hooks(mode)
@@ -71,7 +71,9 @@ enum ClaudeSetup {
             },
             hook: { event, matcher, hook in
                 guard let command = ClaudeSettings.hookCommand(hook), let name = Doctor.keylingHook(command) else { return false }
-                return !wanted.contains { $0.event == event && $0.command == name && conforms(command, matcher: matcher, to: $0) }
+                return !wanted.contains { wanted in
+                    wanted.event == event && wanted.command == name && conforms(command, matcher: matcher, to: wanted, home: home, resolve: resolve)
+                }
             })
         var changes = removals(object, selection: selection)
         var bytes = [UInt8](original)
@@ -95,10 +97,11 @@ enum ClaudeSetup {
         return Plan(edited: edited, changes: changes)
     }
 
-    /// A full path to the program and a matcher that covers every tool the hook guards.
-    static func conforms(_ command: String, matcher: String?, to hook: Hook) -> Bool {
-        let program = Doctor.hookWords(command)[0]
-        return (program.hasPrefix("/") || program.hasPrefix("~/")) && hook.tools.allSatisfy { Doctor.matches(matcher, tool: $0) }
+    /// A full path that leads to the installed app, and a matcher that covers every tool the hook guards.
+    static func conforms(_ command: String, matcher: String?, to hook: Hook, home: String, resolve: (String) -> String?) -> Bool {
+        let path = Doctor.hookProgram(command, home: home)
+        return path.hasPrefix("/") && resolve(path) != nil && resolve(path) == resolve(Doctor.installedBinary(home: home))
+            && hook.tools.allSatisfy { Doctor.matches(matcher, tool: $0) }
     }
 
     private static func isFullPath(_ value: JSONSpan) -> Bool {
@@ -261,8 +264,9 @@ enum ClaudeSetup {
     // MARK: Files
 
     /// Reads the settings under `home` and plans `mode`. Refuses a settings file that is a link or
-    /// reached through one, and, unless the mode is off, an install the entries would not reach:
-    /// a shell prefix that leads nowhere breaks every Bash call.
+    /// reached through one (`main` passes the file a link leads to, after showing it), and, unless
+    /// the mode is off, an install the entries would not reach: a shell prefix that leads nowhere
+    /// breaks every Bash call.
     static func prepare(settings: String, home: String, mode: Mode) throws -> Plan {
         let kind = Uninstall.kind(settings)
         let folder = (settings as NSString).deletingLastPathComponent
@@ -272,7 +276,7 @@ enum ClaudeSetup {
                            kind: .needsUser)
         }
         if mode != .off {
-            let installed = Doctor.resolvedPath(home + "/Applications/Keyling.app/Contents/MacOS/keyling")
+            let installed = Doctor.resolvedPath(Doctor.installedBinary(home: home))
             let links = ["keyling"] + (mode == .sandbox ? [ShellSandbox.executableName] : [])
             for name in links where installed == nil || Doctor.resolvedPath(home + "/.local/bin/" + name) != installed {
                 throw CLIError("~/.local/bin/\(name) does not lead to the installed Keyling; run ./build.sh install first", kind: .needsUser)
@@ -290,38 +294,46 @@ enum ClaudeSetup {
     // MARK: Command
 
     static let usage = """
-          keyling setup claude [--mode sandbox|popup|off] [--yes]
+          keyling setup [claude] [--mode sandbox|popup|off] [--yes]
               Writes Keyling's entries into ~/.claude/settings.json and keeps the rest of the file as it is.
               sandbox (default): Bash runs in Keyling's sandbox, deletes in your code folders need a pass.
               popup: no sandbox; Keyling asks before deletes it can preview. off: removes Keyling's entries.
               Shows the changes and asks y/N. Only from the user's own terminal.
         """
 
-    static func main(_ args: CommandArgs) throws {
-        guard args.positional == ["claude"] else { throw CLIError("usage:\n" + usage, kind: .usage) }
+    /// Claude Code is the only target, so `keyling setup` alone means it.
+    static func mode(_ args: CommandArgs) throws -> Mode {
+        guard args.positional.isEmpty || args.positional == ["claude"] else { throw CLIError("usage:\n" + usage, kind: .usage) }
         guard let mode = Mode(rawValue: args.options["mode"] ?? Mode.sandbox.rawValue) else {
             throw CLIError("--mode is sandbox, popup or off", kind: .usage)
         }
+        return mode
+    }
+
+    static func main(_ args: CommandArgs) throws {
+        let mode = try mode(args)
         guard UsersTerminal.allows(yes: args.flags.contains("yes")) else {
             throw CLIError("keyling setup claude runs only from the user's own terminal, and --yes only where Keyling sees "
                 + "a terminal app; without --yes it asks y/N", kind: .needsUser)
         }
         let home = Doctor.resolvedPath(Home.path) ?? Home.path
-        let settings = home + "/.claude/settings.json"
+        let link = home + "/.claude/settings.json"
+        guard let settings = ClaudeSettings.editTarget(link) else {
+            throw CLIError("~/.claude/settings.json is a link that leads nowhere, or not a file; edit it by hand (docs/setup.md)",
+                           kind: .needsUser)
+        }
+        let shown = settings == link ? "~/.claude/settings.json" : Home.tilde(settings, home: home) + " (~/.claude/settings.json links to it)"
         let plan = try prepare(settings: settings, home: home, mode: mode)
         guard !plan.changes.isEmpty else {
-            print("Claude Code is already set up for \(mode.rawValue) mode in ~/.claude/settings.json.")
+            print("Claude Code is already set up for \(mode.rawValue) mode in \(shown).")
             return
         }
-        print("keyling setup claude --mode \(mode.rawValue) changes ~/.claude/settings.json:")
+        print("keyling setup claude --mode \(mode.rawValue) changes \(shown):")
         print(plan.changes.map { "  " + $0 }.joined(separator: "\n"))
         print("Everything else in the file stays as it is.")
-        if !args.flags.contains("yes") {
-            print("Write these changes? [y/N] ", terminator: "")
-            guard let answer = readLine(), ["y", "yes"].contains(answer.lowercased()) else {
-                print("Nothing changed.")
-                return
-            }
+        guard try UsersTerminal.confirm("Write these changes?", yes: args.flags.contains("yes")) else {
+            print("Nothing changed.")
+            return
         }
         try write(plan, settings: settings)
         print("Done. Restart open Claude Code sessions: running ones keep the old settings. `keyling doctor` checks the rest.")

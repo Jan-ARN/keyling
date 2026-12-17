@@ -284,6 +284,9 @@ expect "…and the user was told on the Mac" "$(cat "$S/notifications.log")" 'Gi
 rm "$S/debug-away"
 out=$("$BIN" queue reject 1 2>&1)
 expect "an agent can't approve or reject the queue" "$out" 'only the user approves or rejects'
+( (exec "$BIN" queue reject 1 >"$T/reject.out" 2>&1) & )
+for _ in $(seq 50); do [[ -s $T/reject.out ]] && break; sleep 0.1; done
+expect "…nor can a process Keyling can't trace to the user" "$(cat "$T/reject.out")" 'only the user rejects'
 # Approved by an orphan (not this Claude Code session), standing in for the user's app.
 p0=$(prompts)
 ( (sleep 0.3; exec "$BIN" queue approve 1 2 3 >"$T/approve.out" 2>&1) & )
@@ -296,7 +299,40 @@ expect "…the merge goes out as REST with the head it was queued on" "$(grep '/
 expect "…a closed pull request is skipped" "$out" 'skipped: the pull request is closed now'
 expect "…and each outcome logged" "$(grep -c 'queue-' "$S/proxy.log")" '^3$'
 
-if grep -qE "REALFAKE|$CAP" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token or capability"; fi
+# An unlock clears what an earlier absence left (the real Mac may be idle while this runs).
+fresh_unlock() { "$BIN" lock >/dev/null; "$BIN" unlock gh >/dev/null; }
+fresh_unlock
+"$BIN" lock >/dev/null
+p0=$(prompts)
+out=$("$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:lo/ck' -f 'input[body]=x' 2>&1)
+expect "locked: a first GraphQL write asks once" "$(( $(prompts) - p0 ))" '^1$'
+expect "…the unlock names the write" "$(tail -1 "$S/prompts.log")" '^use GitHub and make this one GraphQL write'
+expect "…and it is served" "$out" '"data"'
+"$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:lo/ck' -f 'input[body]=y' >/dev/null 2>&1
+expect "…a second write to that repo in the same grant asks nothing" "$(( $(prompts) - p0 ))" '^1$'
+
+fresh_unlock
+touch "$S/debug-away"
+p0=$(prompts)
+writers=()
+for n in 1 2 3; do "$BIN" exec gh -- api -X POST repos/aw/ay/issues/1/comments -f body=$n >"$T/away.$n" 2>&1 & writers+=($!); done
+wait "${writers[@]}"
+expect "away: parallel first writes to one repo raise one prompt" "$(( $(prompts) - p0 ))" '^1$'
+expect "…and every one of them is queued" "$(cat "$T"/away.* | grep -c 'Queued by Keyling')" '^3$'
+rm "$S/debug-away"
+
+fresh_unlock
+touch "$S/debug-deny"
+p0=$(prompts)
+writers=()
+for n in 1 2 3; do "$BIN" exec gh -- api -X POST repos/de/ny/issues/1/comments -f body=$n >"$T/deny.$n" 2>&1 & writers+=($!); done
+wait "${writers[@]}"
+rm "$S/debug-deny"
+expect "a denied first write answers the parallel ones waiting for it" "$(( $(prompts) - p0 ))" '^1$'
+expect "…each is refused with the denial" "$(cat "$T"/deny.* | grep -c 'Touch ID was denied')" '^3$'
+
+if grep -qE "REALFAKE${CAP:+|$CAP}" "$S/proxy.log"; then fail "proxy.log holds no token or capability"; else pass "proxy.log holds no token${CAP:+ or capability}"; fi
+[[ -n $CAP ]] || echo "skip  proxy.log holds no capability (the capability wasn't read: ps not permitted here)"
 if grep -q "Set-Cookie" <<<"$("$BIN" exec gh -- api -i user 2>&1)"; then fail "Set-Cookie stripped"; else pass "Set-Cookie stripped"; fi
 
 echo

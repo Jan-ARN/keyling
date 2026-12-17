@@ -60,6 +60,16 @@ enum UsersTerminal {
         let caller = Callers.describe(pid: getpid()).callerClass
         return caller == .human || (caller != .claudeCode && isatty(0) == 1 && !yes)
     }
+
+    /// Asks "`question` [y/N]". The answer comes only from a terminal: one read from a pipe could
+    /// be anyone's. `--yes` skips the question.
+    static func confirm(_ question: String, yes: Bool, isTerminal: Bool = isatty(0) == 1,
+                        read: () -> String? = { readLine() }) throws -> Bool {
+        if yes { return true }
+        guard isTerminal else { throw CLIError("no terminal to answer y/N in; pass --yes to go ahead without asking", kind: .usage) }
+        print(question + " [y/N] ", terminator: "")
+        return read().map { ["y", "yes"].contains($0.lowercased()) } ?? false
+    }
 }
 
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
@@ -78,6 +88,14 @@ enum CLIHelp {
         let words = own.filter { !$0.hasPrefix("-") }
         if first == "secret", words.dropFirst().first == "repin" { return ["repin"] } // an alias
         return groups.contains(first) && words.count > 1 ? Array(words.prefix(2)) : [first]
+    }
+
+    /// The help `args` asks for, or nil. A hook answers only at a terminal: Claude Code pipes it
+    /// the payload, so a settings entry with a stray `--help` still runs the hook.
+    static func answer(_ args: [String], isTerminal: Bool) -> String? {
+        guard let first = args.first, let words = request(args) else { return nil }
+        if Doctor.hookCommands.contains(first) { return isTerminal ? text(for: words) : nil }
+        return cliCommands.contains(first) ? text(for: words) : nil
     }
 
     /// The usage entries for `words` (a command, or a group and its subcommand), else the whole text.

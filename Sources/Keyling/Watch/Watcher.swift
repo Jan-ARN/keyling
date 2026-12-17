@@ -148,7 +148,11 @@ final class Watcher {
             claudeJSONStat = WatchStat.signature([WatchDevHooks.claudeJSON(home: home)])
             claudeJSONMCP = WatchDevHooks.mcpSignature(files.read(WatchDevHooks.claudeJSON(home: home)))
             // Before the first scan, so the shells it finds are watched from the start, not from the next tick.
-            forkWatch = WatchForkWatch(queue: queue) { [weak self] in self?.burst() }
+            forkWatch = WatchForkWatch(queue: queue) { [weak self] execed in
+                guard let self else { return }
+                for pid in execed { processScanner.forget(execed: pid) }
+                burst()
+            }
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             updateDecoyTimer()
@@ -209,9 +213,15 @@ final class Watcher {
     private func load() {
         log = WatchFiles.load(WatchEventLog.self, from: paths.events) ?? WatchEventLog()
         baseline = WatchFiles.load(WatchBaseline.self, from: paths.baseline) ?? WatchBaseline()
-        settings = WatchFiles.load(WatchSettings.self, from: paths.settings) ?? WatchSettings()
-        settingsSignature = WatchStat.signature([paths.settings])
         decoys = WatchFiles.load([WatchDecoys.Planted].self, from: paths.decoys) ?? []
+        if let saved = WatchFiles.load(WatchSettings.self, from: paths.settings) {
+            settings = saved
+        } else if FileManager.default.fileExists(atPath: paths.settings) {
+            // Decoys are planted only while they are on. Every other setting stays at its default, which watches more.
+            settings.decoysOn = decoys.isEmpty ? nil : true
+            reportUnreadableSettings()
+        }
+        settingsSignature = WatchStat.signature([paths.settings])
         if let saved = WatchFiles.load([WatchRule].self, from: paths.allowlist) {
             rules = saved
         } else {
@@ -306,7 +316,7 @@ final class Watcher {
     private var devHookSignature: [String] = []
 
     /// Every second while decoys are on: a read moved a decoy's access time.
-    private func checkDecoys() {
+    func checkDecoys() {
         guard settings.isOn(.decoys), !decoys.isEmpty else { return }
         let installed = WatchDecoys.takenOver(decoys, home: home)
         if !installed.isEmpty {
@@ -319,14 +329,16 @@ final class Watcher {
         guard !tripped.isEmpty else { return }
         defer { for d in tripped { WatchDecoys.arm(home + "/" + d.path) } }
         guard Date().timeIntervalSince(decoysPlanted) > WatchDecoys.settleSeconds else { return }
-        if let finding = processScanner.decoyReader(tripped) {
+        let unreported = processScanner.notReportedByScan(tripped)
+        guard !unreported.isEmpty else { return }
+        if let finding = processScanner.decoyReader(unreported) {
             record([finding])
         } else {
-            let names = tripped.map { "~/" + $0.path }
+            let names = unreported.map { "~/" + $0.path }
             record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
                               title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
                               detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could name it. Check what ran just now.",
-                              file: home + "/" + tripped[0].path, critical: true))
+                              file: home + "/" + unreported[0].path, critical: true))
         }
         flushBanners()
         push()
@@ -384,9 +396,30 @@ final class Watcher {
         guard now != settingsSignature else { return }
         let changed = !settingsSignature.isEmpty
         settingsSignature = now
-        guard changed, let saved = WatchFiles.load(WatchSettings.self, from: paths.settings), saved != settings else { return }
+        guard changed else { return }
+        guard let saved = WatchFiles.load(WatchSettings.self, from: paths.settings) else {
+            if FileManager.default.fileExists(atPath: paths.settings) {
+                reportUnreadableSettings()
+                push()
+            }
+            return
+        }
+        settingsUnreadable = false
+        guard saved != settings else { return }
         settings = saved
         push()
+    }
+
+    private var settingsUnreadable = false
+
+    /// Watch goes on with the settings it has; one alert until the file reads again.
+    private func reportUnreadableSettings() {
+        guard !settingsUnreadable else { return }
+        settingsUnreadable = true
+        record(WatchEvent(date: Date(), detector: .switches, severity: .alert, title: "Watch could not read its settings",
+                          detail: "watch-settings.json is damaged. Watch keeps checking with the settings it had, or with its defaults after a restart, until you change one. If you didn't edit the file, something else did.",
+                          file: paths.settings))
+        flushBanners()
     }
 
     // MARK: Snooze
@@ -446,10 +479,10 @@ final class Watcher {
         let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
                                          scope: scope)
         baseline.files = result.files
-        // Kinds added in a later version learn silently once.
-        let quietKinds = (baseline.devHooksVersion ?? 1) < WatchDevHooks.baselineVersion ? WatchDevHooks.laterKinds : []
+        let recordedWith = baseline.devHooksVersion ?? 1
         baseline.devHooksVersion = WatchDevHooks.baselineVersion
-        let binChanges = checkBrewBin(silent: silent || !quietKinds.isEmpty)
+        // A prefix without stored entries is recorded silently.
+        let binChanges = checkBrewBin(silent: silent)
         if baseline != before { WatchFiles.save(baseline, to: paths.baseline) }
         guard !silent else { return }
         let now = Date()
@@ -457,9 +490,7 @@ final class Watcher {
         var skills: [WatchAutostartChange] = []
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
-            if quietKinds.contains(kind) { continue }
-            // An older baseline may have no pins: learn them without an alert.
-            if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
+            if WatchDevHooks.isNew(change, since: recordedWith) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
             if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill || kind == .workflow { continue }
@@ -619,7 +650,8 @@ final class Watcher {
         case .passwordPrompts: return "A program is asking for your password. It is probably fake: don't type it. Open Keyling to see which."
         case .keychain: return "A program reached into your keychain. If you didn't start it, open Keyling."
         case .autostart: return "Something new will start on its own. If you didn't set it up, open Keyling."
-        case .switches: return "A macOS safety switch changed. If you didn't change it, open Keyling."
+        case .switches: return e.file?.hasSuffix("/watch-settings.json") == true ? "Watch could not read its settings. Open Keyling to see why."
+            : "A macOS safety switch changed. If you didn't change it, open Keyling."
         case .scanners: return "A program is searching your files for tokens. If you didn't start it, open Keyling."
         case .cookies: return "A program reached for your browser's login cookies. If you didn't start it, open Keyling."
         case .unlockUse: return "A new program is using an unlocked secret. If you don't know it, lock it from the menu bar."
@@ -741,13 +773,14 @@ private func keventChange(_ kq: Int32, _ change: inout kevent) -> Int32 {
 }
 
 /// kqueue NOTE_FORK/NOTE_EXEC on script runners and shells. The 2 s poll misses commands that live
-/// for milliseconds (`security -w`); a fork in one of these triggers a quick extra scan.
+/// for milliseconds (`security -w`); a fork or exec in one of these triggers a quick extra scan.
 final class WatchForkWatch {
     private let kq: Int32
     private var source: DispatchSourceRead?
     private var watched = Set<Int32>()
 
-    init?(queue: DispatchQueue, onFork: @escaping () -> Void) {
+    /// `onFork` gets the pids that `exec`ed, so their new program is judged too.
+    init?(queue: DispatchQueue, onFork: @escaping (_ execed: Set<Int32>) -> Void) {
         kq = kqueue()
         guard kq >= 0 else { return nil }
         let source = DispatchSource.makeReadSource(fileDescriptor: kq, queue: queue)
@@ -757,10 +790,14 @@ final class WatchForkWatch {
             var zero = timespec(tv_sec: 0, tv_nsec: 0)
             let n = keventPoll(kq, &events, &zero)
             var forked = false
+            var execed = Set<Int32>()
+            // EV_CLEAR folds a fork, an exec and the exit into one event: each bit counts.
             for e in events.prefix(max(0, Int(n))) {
-                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXIT) != 0 { watched.remove(Int32(e.ident)) } else { forked = true }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_FORK) != 0 { forked = true }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXEC) != 0 { execed.insert(Int32(e.ident)) }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXIT) != 0 { watched.remove(Int32(e.ident)) }
             }
-            if forked { onFork() }
+            if forked || !execed.isEmpty { onFork(execed) }
         }
         source.resume()
         self.source = source
