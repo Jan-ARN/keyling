@@ -84,6 +84,8 @@ final class PromptGuardTests: XCTestCase {
         XCTAssertEqual(PromptGuard.keys(in: "token: \(fakeGitHub)"), ["GitHub token"])
         XCTAssertEqual(PromptGuard.keys(in: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn..."), ["private key"])
         XCTAssertEqual(PromptGuard.keys(in: "\(fakeGitHub) and \(fakePostHog)").count, 2)
+        XCTAssertEqual(PromptGuard.keys(in: "sk-ant-" + "api03-Q7mZr2Lk9VtB4nWc8XyHd3Fp6JsA1uGe5ToRiK0q"), ["Anthropic API key"])
+        XCTAssertEqual(PromptGuard.keys(in: "sk-proj-" + "Q7mZr2Lk9VtB4nWc8XyHd3Fp6JsA1uGe5ToRiK0qZ"), ["OpenAI API key"])
     }
 
     func testLeavesProseCodeAndFakesAlone() {
