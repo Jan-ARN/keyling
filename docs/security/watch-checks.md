@@ -36,6 +36,16 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   skill stays quiet when every file in it is as committed in HEAD and the commit that last changed
   it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
   loader files and token-monitor LaunchAgents get a specific warning.
+- **Supply-chain places.** A new GitHub Actions workflow in a repo alerts and an edited one is
+  info, unless it came with a clone or pull (same test as skills). Each installed Claude Code
+  plugin (`~/.claude/plugins/installed_plugins.json`) is recorded by version, a hash of its hook
+  and MCP declarations and a hash of its scripts and skills: an update that changes only scripts is
+  info, new hooks or MCP servers alert, and a change without a new version alerts as an edit in
+  place. Browser extensions in Chrome, Brave, Vivaldi, Arc, Edge and Firefox profiles: a new
+  extension and an update both alert. The scripts in a `core.hooksPath` folder (global or per
+  repo) are pinned by hash, so an edited hook alerts. MCP servers that `npx`, `uvx`, `bunx` or
+  `pnpx` start without an exact version get one info note each. Installs from before these checks
+  learn them silently.
 - **npm and AI-agent worms.** What install-script worms start, by their arguments in the same
   process scan: Shai-Hulud 2.0's Bun loader (`setup_bun.js`, `bun_environment.js`) or a Bun
   download from inside a package install; a secret scanner (trufflehog, gitleaks, ...) that no
