@@ -11,7 +11,8 @@ enum SandboxHint {
         calls. Do not retry it or work around it. To delete, run a plain `rm` (or `git clean`, `find -delete`) with the real \
         paths in its own Bash call, not inside a script, a variable or a chain: Keyling then sees the paths and lets it through, \
         or asks the user. Split a command that builds and deletes into separate calls. If a tool deletes its own generated \
-        folder, ask the user to run `keyling sandbox allow <folder name>` in their terminal. Git that changes checked-out files \
+        folder, ask the user to run `keyling sandbox allow <folder name>` in their terminal. To change a file, use the Edit tool \
+        or write it in place: `sed -i` and tools that rename a new copy over a file are refused there. Git that changes checked-out files \
         must be a plain git call. If git stopped half-way, tell the user before doing anything else. "unable to unlink old" \
         means git wanted to change a file that controls Claude's safety checks and kept the old one: name it to the user, who \
         can approve it when you run the same git command again, or run it in their own terminal (after a checkout or switch, \

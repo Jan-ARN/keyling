@@ -419,7 +419,14 @@ final class DeleteGuardTests: XCTestCase {
         try committedRepo()
         let app = home + "/workspace/app"
         try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
-        for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -f never-made.txt", "cd src && rm a.rs"] {
+        try FileManager.default.createDirectory(atPath: home + "/workspace/app-wt", withIntermediateDirectories: true)
+        try "gitdir: x".write(toFile: home + "/workspace/app-wt/.git", atomically: false, encoding: .utf8)
+        XCTAssertTrue(asks("git worktree remove --force ../app-wt", sandboxed: true))
+        try "new".write(toFile: home + "/workspace/app/untracked.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: home + "/workspace/app/untracked.txt")
+        XCTAssertTrue(asks("git clean -fdxq", sandboxed: true), "-q must not hide the list from the preview")
+        try FileManager.default.removeItem(atPath: home + "/workspace/app/untracked.txt")
+        for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -f never-made.txt", "cd src && rm a.rs", "git worktree remove ../app-wt"] {
             var paths: [String]?
             let result = decide(input(command), confirm: { _ in XCTFail("asked: " + command) }, issued: { paths = $1 })
             XCTAssertEqual(result.code, 0, command)

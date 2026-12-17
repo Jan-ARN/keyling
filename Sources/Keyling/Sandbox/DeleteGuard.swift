@@ -328,7 +328,8 @@ enum DeleteGuard {
     if [[ $sub == clean ]]; then
       keep=()
       for a in "${rest[@]}"; do
-        case $a in --force|-f|-ff) ;; -*f*) keep+=("${a//f/}");; *) keep+=("$a");; esac
+        # -n replaces the force flags; -q would hide the list.
+        case $a in --force|--quiet) ;; --*) keep+=("$a");; -*) a=${a//[fq]/}; [[ $a != - ]] && keep+=("$a");; *) keep+=("$a");; esac
       done
       (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" clean -n "${keep[@]}") 2>/dev/null | sed -n 's/^Would remove //p' | while IFS= read -r p; do
         printf 'git clean\t%s\t%s\0' "$dir" "$p" >> "$KEYLING_DELETE_LOG"
@@ -831,7 +832,10 @@ enum DeleteGuard {
         if !guarded.isEmpty {
             let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(), deadline: Date().addingTimeInterval(factsBudget),
                                                     maxEntries: sandboxed ? RestorableDeletes.maxSilentEntries : RestorableDeletes.maxEntries)
-            guarded.removeAll { restorable.contains($0) || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
+            // Unforced, git refuses to remove a worktree with changes or untracked files; its commits stay in the repo.
+            let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
+            let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
+            guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
         }
         let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))

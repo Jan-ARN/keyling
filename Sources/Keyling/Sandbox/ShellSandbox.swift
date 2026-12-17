@@ -487,7 +487,8 @@ enum ShellSandbox {
         guard rest.allSatisfy({ !forcingGitWords.contains($0) && !$0.hasPrefix("-f") && !$0.hasPrefix("--exec") }) else { return false }
         if sub == "rebase" && rest.contains(where: runsCommands) { return false }
         if sub == "worktree" && rest.first != "add" { return false }
-        if sub == "stash" && !(rest.isEmpty || ["push", "pop", "apply", "save"].contains(rest[0])) { return false }
+        // `git stash -q` and `git stash -q pop`: the action is the first word that isn't a flag.
+        if sub == "stash", let action = rest.first(where: { !$0.hasPrefix("-") }), !["push", "pop", "apply", "save"].contains(action) { return false }
         if sub == "stash" && rest.contains(where: { ["-u", "--include-untracked", "-a", "--all"].contains($0) }) { return false }
         // `git checkout HEAD .` restores files: a path among the arguments means discarding changes.
         if ["checkout", "switch"].contains(sub),

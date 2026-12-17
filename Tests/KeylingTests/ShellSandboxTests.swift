@@ -206,9 +206,10 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(ShellSandbox.plainGit("git checkout main && git pull && git checkout -b fix && git commit -am x", cwd: repo), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git -C app switch main; git status", cwd: home + "/workspace"), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, true)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash -q && git stash pop -q", cwd: repo)?.stashes, true)
         XCTAssertNil(ShellSandbox.plainGit("git status && git log", cwd: repo), "nothing to rewrite")
         for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~", "git checkout -f main",
-                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | cat",
+                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | cat", "git stash -q drop",
                         "git checkout x &", "git reset --hard && git checkout x", "git stash -u", "git -c core.fsmonitor=x checkout y",
                         "git checkout x && cd /", "git restore src && git checkout x"] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
