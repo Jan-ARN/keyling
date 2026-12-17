@@ -48,4 +48,10 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertNil(Doctor.keylingHook("echo keyling delete-guard"))
         XCTAssertNil(Doctor.keylingHook("/x/keyling list"))
     }
+
+    func testTheSandboxHintIsNeededAfterFailedCallsToo() {
+        let hook: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "~/.local/bin/keyling sandbox-hint"]]]
+        XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
+        XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook], "PostToolUseFailure": [hook]]]).state, .ok)
+    }
 }
