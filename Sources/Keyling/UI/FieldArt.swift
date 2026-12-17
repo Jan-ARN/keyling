@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Short lines lying along the contours of a shape, in one Canvas. At rest they drift slowly,
 /// scanning sweeps a band down, unlocked turns them to point out of the shape in the accent,
-/// alert makes them shiver with rose rings, and working turns them inward with waves running
+/// alert tilts them in a slow rose ripple, and working turns them inward with waves running
 /// into the shape. With Reduce Motion it draws one still frame per state and crossfades.
 ///
 /// The timeline only runs while the art is on screen (see MotionGate) and scrolled into view.
@@ -29,8 +29,7 @@ struct FieldArt: View {
 
     let shape: FieldShape
     let state: State
-    /// At rest the field breathes slowly in this colour instead of lying still, and an alert
-    /// ripples outward instead of shivering.
+    /// At rest the field breathes slowly in this colour instead of lying still.
     var breath: Color?
     var label: String?
     /// A fixed moment, for render tests: the state is drawn settled at this time, without a timeline.
@@ -158,7 +157,7 @@ struct FieldArt: View {
         let glowColor = mix(mix(breath == nil ? resolve(Theme.muted) : restGlow, resolve(Theme.accentFill), max(lit, p.scan)),
                             resolve(Theme.warning), p.alert)
 
-        let glow = p.open * 0.55 + p.gather * (0.4 + 0.1 * sin(t * 1.2)) + p.alert * (0.25 + 0.25 * sin(t * 9))
+        let glow = p.open * 0.55 + p.gather * (0.4 + 0.1 * sin(t * 1.2)) + p.alert * (0.25 + 0.15 * sin(t * 1.5))
             + (breath == nil ? 0 : rest * (0.06 + 0.16 * pulse))
         if glow > 0.005 {
             let c = Color(glowColor), center = shape.glowCenter
@@ -168,7 +167,7 @@ struct FieldArt: View {
         }
 
         let ys = (t * 0.42).truncatingRemainder(dividingBy: 1) * 680 - 340
-        let rp = (t * 0.85).truncatingRemainder(dividingBy: 1) * 430
+        let rp = (t * 0.35).truncatingRemainder(dividingBy: 1) * 430
         // At least one point wide, so a small field does not dissolve into hairlines.
         let stroke = StrokeStyle(lineWidth: max(2, 1 / scale), lineCap: .round)
         let unit = spacing / 22
@@ -177,7 +176,7 @@ struct FieldArt: View {
         var buckets = [Path](repeating: Path(), count: steps + 1)
         for o in dashes {
             let a = sin(o.x * 0.018 + t * 0.7) * cos(o.y * 0.021 - t * 0.5) * 0.35 * (1 - p.alert)
-                + p.alert * (breath == nil ? sin(t * 19 + o.k * 3) * 0.9 : sin(o.r * 0.04 - t * 3) * 0.45)
+                + p.alert * sin(o.r * 0.04 - t * 1.2) * 0.2
             var tx = -o.ny * along + o.nx * across, ty = o.nx * along + o.ny * across
             let mm = hypot(tx, ty) == 0 ? 1 : hypot(tx, ty)
             tx /= mm; ty /= mm
@@ -235,6 +234,8 @@ final class FieldShape: @unchecked Sendable {
 
     let distance: (Double, Double) -> Double
     let edge: Path
+    /// `edge` as straight segments (ax, ay, bx, by), for the living field's shader.
+    let segments: [Float]
     let glowCenter: CGPoint
     private let lock = NSLock()
     private var grids: [Int: [Dash]] = [:]
@@ -242,7 +243,45 @@ final class FieldShape: @unchecked Sendable {
     init(edge: Path, glowCenter: CGPoint = .zero, distance: @escaping (Double, Double) -> Double) {
         self.distance = distance
         self.edge = edge
+        segments = Self.segments(of: edge)
         self.glowCenter = glowCenter
+    }
+
+    /// Each subpath closed, curves cut into eight straight pieces.
+    static func segments(of path: Path) -> [Float] {
+        var out: [Float] = []
+        var start = CGPoint.zero, last = CGPoint.zero
+        func line(to p: CGPoint) {
+            out += [Float(last.x), Float(last.y), Float(p.x), Float(p.y)]
+            last = p
+        }
+        func curve(_ point: (Double) -> CGPoint) {
+            for k in 1...8 { line(to: point(Double(k) / 8)) }
+        }
+        path.forEach { element in
+            switch element {
+            case .move(let p):
+                if last != start { line(to: start) }
+                start = p; last = p
+            case .line(let p): line(to: p)
+            case .quadCurve(let p, let c):
+                let a = last
+                curve { t in
+                    let u = 1 - t
+                    return CGPoint(x: u * u * a.x + 2 * u * t * c.x + t * t * p.x, y: u * u * a.y + 2 * u * t * c.y + t * t * p.y)
+                }
+            case .curve(let p, let c1, let c2):
+                let a = last
+                curve { t in
+                    let u = 1 - t
+                    return CGPoint(x: u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p.x,
+                                   y: u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p.y)
+                }
+            case .closeSubpath: line(to: start)
+            }
+        }
+        if last != start { line(to: start) }
+        return out
     }
 
     /// The width the dashes cover, in the 600-unit space.

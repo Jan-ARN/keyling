@@ -40,6 +40,10 @@ jobs:
       - name: Toolchain
         run: swift --version
 
+      # The living field's shader needs Apple's Metal Toolchain, as in ci.yml.
+      - name: Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Build Keyling.app (not signed)
         run: ./build.sh bundle
 

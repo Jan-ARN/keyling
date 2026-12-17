@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The top of a secret's page: locked, or who may use it (one grant per caller, each with its own
-/// Lock), and the keyhole art in the same state.
+/// Lock), on a living field whose keyhole lens is lit while the secret is open.
 struct SecretHero: View {
     let secret: SecretOps.Info
     var onRevoke: (GrantInfo) -> Void = { _ in }
@@ -11,19 +11,21 @@ struct SecretHero: View {
 
     /// Below this card width the art moves above the text, so the clock keeps the whole width.
     static let stackBelow: CGFloat = 500
-    @State private var narrow = false
+    @State private var size = CGSize(width: 600, height: 160)
+    private var narrow: Bool { size.width < Self.stackBelow }
+    private var artSide: CGFloat { narrow || !secret.unlocked ? 112 : 148 }
 
     var body: some View {
         Group {
             if narrow {
                 VStack(alignment: .leading, spacing: 12) {
-                    art(size: 112).frame(maxWidth: .infinity)
+                    art.frame(maxWidth: .infinity)
                     text
                 }
             } else {
                 HStack(alignment: .center, spacing: 16) {
                     text.frame(maxWidth: .infinity, alignment: .leading)
-                    art(size: secret.unlocked ? 148 : 112)
+                    art
                 }
             }
         }
@@ -31,15 +33,20 @@ struct SecretHero: View {
         .padding(.trailing, 16)
         .padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: secret.unlocked ? Theme.accent : nil)
-        .onGeometryChange(for: Bool.self) { $0.size.width < Self.stackBelow } action: { narrow = $0 }
+        .background { LivingField(mood: secret.unlocked ? .unlocked : .locked, lens: lens, lensHeight: artSide * 0.62) }
+        .card()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .animation(Motion.change, value: secret.unlocked)
     }
 
-    private func art(size: CGFloat) -> some View {
-        FieldArt(.keyhole, state: secret.unlocked ? .unlocked : .locked)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+    /// The room the lens sits in.
+    private var art: some View {
+        Color.clear.frame(width: artSide, height: artSide)
+    }
+
+    private var lens: UnitPoint {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        return narrow ? UnitPoint(x: 0.5, y: (18 + artSide / 2) / h) : UnitPoint(x: 1 - (16 + artSide / 2) / w, y: 0.5)
     }
 
     private var text: some View {

@@ -45,6 +45,9 @@ struct AccountDetail: View {
     var body: some View {
         DetailPage(spacing: 14) {
             header
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fieldBanner(.locked, shape: .person, lens: .trailing(70), lensHeight: 62, restingHue: env.tint)
                 .padding(.bottom, 8)
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) { formRows }

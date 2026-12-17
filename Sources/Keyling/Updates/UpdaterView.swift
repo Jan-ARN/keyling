@@ -36,8 +36,28 @@ struct UpdateView: View {
         .padding(.top, 30)
         .padding(.bottom, 20)
         .frame(width: Self.width, alignment: .leading)
-        .background(Theme.background)
+        .background {
+            GeometryReader { geo in
+                LivingField(mood: mood, lens: UnitPoint(x: 1 - 70 / Self.width, y: 62 / max(geo.size.height, 1)), lensHeight: 64,
+                            progress: progress, veiled: true)
+            }
+            .background(Theme.background)
+        }
         .animation(Motion.change, value: phase)
+    }
+
+    /// Light gathers into the keyhole as the update runs, blooms when it restarts, turns rose when it fails.
+    private var mood: LivingField.Mood {
+        switch center.activity {
+        case .running(let p): p.stage == .restarting ? .success : .working
+        case .failed: .failure
+        case .idle, .checking, .fallback: .locked
+        }
+    }
+
+    private var progress: Double {
+        if case .running(let p) = center.activity { return p.fraction }
+        return 0
     }
 
     /// What the window shows, without the build output: every batch of log lines changes
@@ -71,19 +91,8 @@ struct UpdateView: View {
         }
     }
 
-    /// The keyhole field gathering into the icon while an update runs, the icon itself otherwise.
-    @ViewBuilder
     private var mark: some View {
-        if case .running(let p) = center.activity {
-            FieldArt(.keyhole, state: p.stage == .restarting ? .unlocked : .working)
-                .frame(width: 86, height: 86)
-                .padding(-11)
-                .transition(.opacity)
-        } else {
-            Image(nsImage: Self.icon)
-                .resizable()
-                .transition(.opacity)
-        }
+        Image(nsImage: Self.icon).resizable()
     }
 
     private var headline: String {

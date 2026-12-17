@@ -6,7 +6,7 @@ swift build --build-tests
 scripts/test.sh                   # the tests CI runs; extra arguments go to swift test
 ```
 
-You need macOS 26 and Xcode; CI builds and tests with Xcode 27.2. You need no signing
+You need macOS 26 and Xcode with its Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`); CI builds and tests with Xcode 27.2. You need no signing
 certificate for this: `swift build` is enough. `./build.sh` is only for installing a signed app
 of your own ([Set up](docs/setup.md)).
 

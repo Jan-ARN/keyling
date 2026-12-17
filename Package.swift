@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [.executable(name: "keyling", targets: ["Keyling"])],
     targets: [
-        .executableTarget(name: "Keyling", path: "Sources/Keyling"),
+        .executableTarget(name: "Keyling", path: "Sources/Keyling", resources: [.process("Resources/LivingField.metal")]),
         .testTarget(name: "KeylingTests", dependencies: ["Keyling"], path: "Tests/KeylingTests"),
     ]
 )

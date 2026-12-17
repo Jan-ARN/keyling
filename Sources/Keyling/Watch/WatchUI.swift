@@ -107,6 +107,8 @@ struct WatchView: View {
             }
             .padding(.top, 4)
         }
+        .padding(16)
+        .fieldBanner(warnings > 0 ? .alert : .locked, shape: .shield, lens: .leading(64), lensHeight: 52, restingHue: Theme.ok)
     }
 
     /// No events at all: the shield at rest instead of an empty log.
@@ -124,7 +126,7 @@ struct WatchView: View {
             snoozeMenu
         }
         .padding(16)
-        .card()
+        .fieldBanner(.locked, shape: .shield, lens: .leading(64), lensHeight: 52, restingHue: Theme.ok)
     }
 
     private var snoozeMenu: some View {

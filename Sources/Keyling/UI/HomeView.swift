@@ -19,7 +19,7 @@ struct HomeView: View {
 
     private var alerts: Int { watch.snapshot.unseenAlerts }
 
-    var art: FieldArt.State {
+    var mood: LivingField.Mood {
         if alerts > 0 { return .alert }
         return open.isEmpty ? .locked : .unlocked
     }
@@ -78,15 +78,12 @@ struct HomeView: View {
     private static let textWidth: CGFloat = 370
 
     private func hero(height: CGFloat, width: CGFloat) -> some View {
-        let color = alerts > 0 ? Theme.warning : Theme.accentFill
         let side = min(480, height - 24)
         let shift = Self.artShift(width: width, art: side)
         return ZStack(alignment: .bottomLeading) {
-            FieldArt(.keyhole, state: art)
-                .frame(width: side, height: side)
-                .offset(x: shift)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, 12)
+            LivingField(mood: mood, lens: UnitPoint(x: 0.5 + shift / max(width, 1), y: 0.45), lensHeight: side * 0.42)
+            LinearGradient(colors: [Theme.background.opacity(0.6), Theme.background.opacity(0)],
+                           startPoint: .bottomLeading, endPoint: UnitPoint(x: 0.55, y: 0.35))
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(text: "Right now")
                 Text(headline)
@@ -107,10 +104,6 @@ struct HomeView: View {
         }
         .frame(height: height)
         .frame(maxWidth: .infinity)
-        .background {
-            RadialGradient(colors: [color.opacity(0.09), .clear], center: UnitPoint(x: 0.5 + shift / max(width, 1), y: 0.42),
-                           startRadius: 0, endRadius: height * 0.75)
-        }
         .card()
         .animation(Motion.fade, value: headline)
     }

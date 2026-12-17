@@ -374,6 +374,13 @@ enum TouchID {
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError) else {
             throw CLIError("Touch ID is not available (\(authError?.localizedDescription ?? "unknown"))", kind: .needsUser)
         }
+        if TouchIDPresenter.current(hasBiometrics: true, policy: .deviceOwnerAuthenticationWithBiometrics) == .panel {
+            switch TouchIDPanel.ask(reason, timeout: 60) {
+            case .approved: return
+            case .refused(let error): throw error
+            case .notShown: break
+            }
+        }
         let done = DispatchSemaphore(value: 0)
         var result: Error? = CLIError("Touch ID was denied", kind: .needsUser)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in

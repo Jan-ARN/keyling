@@ -26,6 +26,18 @@ PostHog keys and Discord webhooks use the same proxy. Some secrets ask once per 
 8 h, or not at all; they are still sealed and never shown to the program. Approvals, prompts and
 their limits: [SECURITY.md](../SECURITY.md#approvals-and-prompts).
 
+### Keyling's own Touch ID panel
+
+Settings > Appearance > **Use Keyling's own Touch ID panel** (off by default) shows Touch ID in
+Keyling's look: the sensor sits in the keyhole, with the action and who asks on their own lines,
+split from the same text the macOS sheet shows. It is used only for confirmations you start in
+Keyling's window while Keyling is in front. macOS draws its sensor only into a window that has
+focus, and an app in the background can't reliably take focus, so everything else keeps the macOS
+sheet: agents, the terminal, the proxy, unlocking a secret, and Keyling in the background. The
+panel checks it really is in front before it asks, and falls back to the sheet if not. If it loses
+focus or is covered while waiting, it cancels: you try again, nothing is approved. The macOS sheet
+remains the UI macOS itself vouches for; the panel only changes how the question looks.
+
 ## While you are away
 
 When an agent's gh call needs your Touch ID (its first write to a repo, a merge, an approval, a

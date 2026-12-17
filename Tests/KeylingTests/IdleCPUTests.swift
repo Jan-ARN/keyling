@@ -20,8 +20,22 @@ final class IdleCPUTests: XCTestCase {
     /// The share of one core the process used while the run loop ran for `seconds`.
     private static func share(over seconds: Double) -> Double {
         let start = cpu()
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        spin(seconds)
         return (cpu() - start) / seconds * 100
+    }
+
+    /// Runs NSApplication's own loop for `seconds`, as the app does. RunLoop.main.run(until:) and a
+    /// nextEvent loop both spin a full core as soon as any view animates, so every moving page read
+    /// about 100%. The stop repeats until the loop has seen it: one stop can land between events and be lost.
+    static func spin(_ seconds: Double) {
+        let stopper = Timer(fire: Date().addingTimeInterval(seconds), interval: 0.05, repeats: true) { _ in
+            NSApp.stop(nil)
+            NSApp.postEvent(NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!, atStart: false)
+        }
+        RunLoop.main.add(stopper, forMode: .common)
+        NSApp.run()
+        stopper.invalidate()
     }
 
     func testIdleCPU() throws {
@@ -38,14 +52,19 @@ final class IdleCPUTests: XCTestCase {
         building.fraction = 0.52
         let update = UpdateCenter(preview: nil, installed: BuildStamp(version: "v1.2.0", baseVersion: "v1.2.0", commit: String(repeating: "a", count: 40)),
                                   activity: .running(building))
-        let pages: [(String, AnyView, CGSize)] = [
-            ("home", AnyView(ContentView(selection: nil)), CGSize(width: 1100, height: 760)),
-            ("secret-unlocked", AnyView(ContentView(selection: "secret:gh")), CGSize(width: 1100, height: 760)),
-            ("watch", AnyView(WatchView(toast: { _ in }, page: .log)), CGSize(width: 900, height: 760)),
-            ("update-building", AnyView(UpdateView(center: update)), CGSize(width: UpdateView.width, height: 420)),
-        ]
+        // KEYLING_PERF_PAGES=home,watch measures only those pages.
+        let only = ProcessInfo.processInfo.environment["KEYLING_PERF_PAGES"].map { $0.split(separator: ",").map(String.init) }
+        // The main window's pages size as its WindowGroup does (see WindowRenderer); the update window keeps the default.
+        let pages: [(String, AnyView, CGSize, NSHostingSizingOptions)] = [
+            ("home", AnyView(ContentView(selection: nil)), CGSize(width: 1100, height: 760), [.minSize]),
+            ("secret-unlocked", AnyView(ContentView(selection: "secret:gh")), CGSize(width: 1100, height: 760), [.minSize]),
+            ("watch", AnyView(WatchView(toast: { _ in }, page: .log)), CGSize(width: 900, height: 760), [.minSize]),
+            ("update-building", AnyView(UpdateView(center: update)), CGSize(width: UpdateView.width, height: 420), .standardBounds),
+            ("field-working", AnyView(LivingField(mood: .working, lens: UnitPoint(x: 0.87, y: 0.15), lensHeight: 64, progress: 0.52, veiled: true)
+                .background(Theme.background)), CGSize(width: UpdateView.width, height: 420), .standardBounds),
+        ].filter { page in only.map { $0.contains(page.0) } ?? true }
         print(String(format: "idle cpu, empty run loop: %.1f%%", Self.share(over: 3)))
-        for (name, view, size) in pages {
+        for (name, view, size, sizing) in pages {
             // A locked screen or a test runner's windows count as covered, so the test says when the window is shown.
             func root(shown: Bool) -> some View {
                 view
@@ -56,19 +75,31 @@ final class IdleCPUTests: XCTestCase {
                     .preferredColorScheme(.dark)
             }
             let host = NSHostingView(rootView: root(shown: true))
+            host.sizingOptions = sizing
             let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: 40, y: 40), size: size),
                                   styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             window.orderFrontRegardless()
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            // A real build streams swift's output: a log line and a bit more progress about ten times a second.
+            let output = Timer(timeInterval: 0.1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard case .running(var p) = update.activity else { return }
+                    p.log.append("[\(p.log.count)/2000] Compiling Keyling File\(p.log.count).swift")
+                    p.fraction = min(0.84, p.fraction + 0.0005)
+                    update.activity = .running(p)
+                }
+            }
+            if name == "update-building" { RunLoop.main.add(output, forMode: .common) }
+            Self.spin(1)
             let opening = Self.share(over: 4)
             // Ambient motion settles 8 s after it starts.
-            RunLoop.main.run(until: Date().addingTimeInterval(5))
+            Self.spin(5)
             let settled = Self.share(over: 4)
+            output.invalidate()
             host.rootView = root(shown: false)
             window.orderOut(nil)
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            Self.spin(1)
             let closed = Self.share(over: 4)
             window.close()
             print(String(format: "idle cpu, %@: %.1f%% opening, %.1f%% settled, %.1f%% closed", name, opening, settled, closed))
