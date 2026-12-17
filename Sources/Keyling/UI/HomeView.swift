@@ -33,14 +33,21 @@ struct HomeView: View {
                 if queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
                 hero
                 if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
-                HStack(alignment: .top, spacing: Self.gap) {
-                    ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
-                    HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
+                // The add-on mockup: their cards in a row under the hero, Logins last.
+                if !AddOns.homeCards.isEmpty {
+                    HStack(alignment: .top, spacing: Self.gap) {
+                        ForEach(AddOns.homeCards.indices, id: \.self) { AddOns.homeCards[$0](onTool) }
+                        loginsCard
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                // The Home mockup: Secrets on the left, Watch (and Logins without add-ons) on the right.
                 HStack(alignment: .top, spacing: Self.gap) {
                     HomeSecretsCard(secrets: secrets, onLock: onLock, onPick: onPick, onAll: { onGo(.secrets) }, onNew: onNewSecret)
-                    HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
+                    VStack(spacing: Self.gap) {
+                        HomeWatchCard(snapshot: watch.snapshot) { onGo(.watch) }
+                        if AddOns.homeCards.isEmpty { loginsCard }
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -58,6 +65,10 @@ struct HomeView: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+    }
+
+    private var loginsCard: some View {
+        HomeLoginsCard(logins: logins, action: logins.isEmpty ? onNewLogin : { onGo(.logins) })
     }
 
     // MARK: Hero
