@@ -33,7 +33,7 @@ Pick how Keyling guards Claude Code:
 
 | Mode | What it protects | What it costs |
 |---|---|---|
-| **Sandbox** (recommended) | Every Bash call runs in a macOS sandbox. Deletes in your code folders (`~/workspace` unless you pick others) need a pass: silent when git can restore the files or the agent made them, a popup otherwise. Keys, `~/.ssh`, `~/.aws`, gh's config and `.env` files can't be read, and the agent can't change its own settings or hooks. | Some tools hit "Operation not permitted"; Keyling tells the agent the allowed way, and you free a generated folder with `keyling sandbox allow <folder>`. Claude Code's Read, Grep and Glob tools run outside it. |
+| **Sandbox** (recommended) | Every Bash call runs in a macOS sandbox. Deletes in your code folders (`~/workspace` unless you pick others) need a pass: silent when git can restore the files or the agent made them, a popup otherwise. Keys, `~/.ssh`, `~/.aws`, gh's config and `.env` files can't be read, and the agent can't change its own settings or hooks. Stops prompts that contain a key. | Some tools hit "Operation not permitted"; Keyling tells the agent the allowed way, and you free a generated folder with `keyling sandbox allow <folder>`. Claude Code's Read, Grep and Glob tools run outside it. |
 | **Popup only** | Asks before a delete it can preview (`rm`, `find -delete`, `git clean`, `reset --hard`), except files git can restore, new untracked files and `.claude/worktrees/`. Stops prompts that contain a key. | A delete it can't preview, such as a script that deletes, runs and is only logged. Nothing stops reads of your keys. |
 | **Off** | Nothing in Claude Code. gh, secrets, logins and Watch work as in the other modes. | Nothing stands between the agent and your files. |
 
