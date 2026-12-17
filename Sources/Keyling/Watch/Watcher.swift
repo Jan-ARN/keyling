@@ -330,9 +330,10 @@ final class Watcher {
         defer { for d in tripped { WatchDecoys.arm(home + "/" + d.path) } }
         guard Date().timeIntervalSince(decoysPlanted) > WatchDecoys.settleSeconds else { return }
         let unreported = processScanner.notReportedByScan(tripped)
-        if let finding = processScanner.decoyReader(tripped) {
+        guard !unreported.isEmpty else { return }
+        if let finding = processScanner.decoyReader(unreported) {
             record([finding])
-        } else if !unreported.isEmpty {
+        } else {
             let names = unreported.map { "~/" + $0.path }
             record(WatchEvent(date: Date(), detector: .decoys, severity: .alert,
                               title: "Something read a decoy: \(names[0])" + (names.count > 1 ? " and \(names.count - 1) more" : ""),
