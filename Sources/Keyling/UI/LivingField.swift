@@ -1,3 +1,4 @@
+import Metal
 import SwiftUI
 
 /// Keyling's living field: a slow light behind a page that tells its state. A mesh gradient in the
@@ -9,9 +10,8 @@ import SwiftUI
 /// (MotionGate), so a page left open all day costs nothing. With Reduce Motion each mood is one
 /// still frame, crossfaded. Cards go on top of it; it never carries text.
 ///
-/// The lens is drawn with SwiftUI alone. A Metal `[[stitchable]]` lens would need a metallib, and
-/// `swift build` can't make one without the separately downloaded Metal Toolchain; SwiftUI refuses
-/// a library compiled from source at runtime.
+/// The lens, the shockwave, the bloom and the colour shift are one Metal pass over the drawn field
+/// (LivingField.metal). Without a usable metallib the same look is drawn with SwiftUI parts.
 struct LivingField: View {
     enum Mood: Equatable, CaseIterable {
         case locked, unlocked, working, success, alert, failure
@@ -91,40 +91,79 @@ struct LivingField: View {
     // MARK: Frame
 
     private func frame(_ p: FieldLevels, time t: Double, kick: Kick?, age: Double) -> some View {
-        let dark = colorScheme == .dark
-        let palette = FieldPalette(p, restingHue: restingHue, dark: dark, environment: environment)
+        let palette = FieldPalette(p, restingHue: restingHue, dark: colorScheme == .dark, environment: environment)
         let shot = kick.flatMap { $0.effect(age: age) }
         return GeometryReader { geo in
             let size = geo.size
             let center = CGPoint(x: lens.x * size.width, y: lens.y * size.height)
-            let lensPath = Self.lensPath(shape, at: center, height: lensHeight)
-            ZStack {
-                mesh(p, palette: palette, t: t)
-                // The lens: the field behind it, magnified, darkened while locked and lit while open.
+            if let shader = FieldShader.library {
                 ZStack {
-                    mesh(p, palette: palette, t: t).scaleEffect(1.8, anchor: lens)
-                    Color(palette.base).opacity(0.62 * (1 - 0.55 * p.lensOpen))
-                    RadialGradient(colors: [Color(palette.hue), Color(palette.hue).opacity(0.35)], center: lens,
-                                   startRadius: 0, endRadius: lensHeight * 0.7)
-                        .opacity(dark ? 0.12 + 0.6 * p.lensOpen : 0.08 + 0.4 * p.lensOpen)
+                    mesh(p, palette: palette, t: t)
+                    Canvas { context, size in
+                        Self.drawLines(in: &context, size: size, lens: center, lensHeight: lensHeight, p: p, t: t, palette: palette)
+                    }
                 }
-                .clipShape(lensPath)
-                Canvas { context, size in
-                    Self.drawLines(in: &context, size: size, lens: center, lensHeight: lensHeight, p: p, t: t, shot: shot, palette: palette)
-                    Self.drawLight(in: &context, size: size, lens: center, lensHeight: lensHeight, path: lensPath, p: p, shot: shot, palette: palette)
-                }
-                if veiled {
-                    RadialGradient(colors: [Color(palette.base).opacity(0), Color(palette.base).opacity(0.6)], center: lens,
-                                   startRadius: lensHeight * 0.7, endRadius: lensHeight * 3)
-                } else if dark {
-                    RadialGradient(colors: [.clear, Color(palette.base).opacity(0.45)], center: .center,
-                                   startRadius: min(size.width, size.height) * 0.3, endRadius: max(size.width, size.height) * 0.8)
-                }
+                // Drawn on the GPU before the shader reads it: without this the lines went through
+                // Core Graphics and the shader path cost more than the SwiftUI one.
+                .drawingGroup()
+                .layerEffect(fieldShader(shader, p, palette: palette, shot: shot, size: size, center: center),
+                             maxSampleOffset: CGSize(width: lensHeight * 0.6 + 8, height: lensHeight * 0.6 + 8))
+            } else {
+                drawnFrame(p, palette: palette, shot: shot, t: t, size: size, center: center)
             }
-            // One Metal pass for the whole frame: a Canvas this big drawn by Core Graphics cost a
-            // full core while the field moved.
-            .drawingGroup()
         }
+    }
+
+    private func fieldShader(_ library: ShaderLibrary, _ p: FieldLevels, palette: FieldPalette, shot: Kick.Effect?,
+                             size: CGSize, center: CGPoint) -> Shader {
+        let box = shape.edge.boundingRect
+        let unit = lensHeight / max(box.height, 1)
+        let lensBox = Self.lensPath(shape, at: center, height: lensHeight).boundingRect.insetBy(dx: -6, dy: -6)
+        let bloom = (shot?.bloom ?? 0) > 0.004 ? shot?.bloom ?? 0 : 0
+        let ring = (shot?.radius ?? 0) > 0 && (shot?.strength ?? 0) > 0.01
+        return Shader(function: ShaderFunction(library: library, name: "livingField"), arguments: [
+            .float2(center), .float(lensHeight), .float2(box.midX, box.midY), .float(unit),
+            .float4(lensBox.minX, lensBox.minY, lensBox.maxX, lensBox.maxY), .floatArray(shape.segments),
+            .float(p.lensOpen), .float(palette.dark ? 0.12 + 0.6 * p.lensOpen : 0.08 + 0.4 * p.lensOpen),
+            .float(0.10 + 0.35 * p.lensOpen + 0.3 * p.alert), .float(veiled ? 1 : 0), .float(!veiled && palette.dark ? 1 : 0),
+            .float2(size),
+            .color(Color(palette.base)), .color(Color(palette.hue)), .color(Color(palette.rim)),
+            .float(ring ? shot?.radius(in: size) ?? 0 : 0), .float(ring ? shot?.strength ?? 0 : 0),
+            .float(bloom), .float(palette.dark ? bloom : 0), .color(shot.map { Color($0.color(palette)) } ?? .clear),
+        ])
+    }
+
+    /// The same frame from SwiftUI parts, for when the shader library can't be loaded.
+    private func drawnFrame(_ p: FieldLevels, palette: FieldPalette, shot: Kick.Effect?, t: Double, size: CGSize,
+                            center: CGPoint) -> some View {
+        let dark = palette.dark
+        let lensPath = Self.lensPath(shape, at: center, height: lensHeight)
+        return ZStack {
+            mesh(p, palette: palette, t: t)
+            // The lens: the field behind it, magnified, darkened while locked and lit while open.
+            ZStack {
+                mesh(p, palette: palette, t: t).scaleEffect(1.8, anchor: lens)
+                Color(palette.base).opacity(0.62 * (1 - 0.55 * p.lensOpen))
+                RadialGradient(colors: [Color(palette.hue), Color(palette.hue).opacity(0.35)], center: lens,
+                               startRadius: 0, endRadius: lensHeight * 0.7)
+                    .opacity(dark ? 0.12 + 0.6 * p.lensOpen : 0.08 + 0.4 * p.lensOpen)
+            }
+            .clipShape(lensPath)
+            Canvas { context, size in
+                Self.drawLines(in: &context, size: size, lens: center, lensHeight: lensHeight, p: p, t: t, palette: palette)
+                Self.drawLight(in: &context, size: size, lens: center, lensHeight: lensHeight, path: lensPath, p: p, shot: shot, palette: palette)
+            }
+            if veiled {
+                RadialGradient(colors: [Color(palette.base).opacity(0), Color(palette.base).opacity(0.6)], center: lens,
+                               startRadius: lensHeight * 0.7, endRadius: lensHeight * 3)
+            } else if dark {
+                RadialGradient(colors: [.clear, Color(palette.base).opacity(0.45)], center: .center,
+                               startRadius: min(size.width, size.height) * 0.3, endRadius: max(size.width, size.height) * 0.8)
+            }
+        }
+        // One Metal pass for the whole frame: a Canvas this big drawn by Core Graphics cost a
+        // full core while the field moved.
+        .drawingGroup()
     }
 
     /// A 4×4 mesh: the corners hold still, the rest drift slowly and lean into the lens while working.
@@ -170,20 +209,16 @@ struct LivingField: View {
     /// One short line per particle, in two strokes: near the lens brighter. A line's place is a
     /// function of time alone, so any frame can be drawn without the ones before it.
     private static func drawLines(in context: inout GraphicsContext, size: CGSize, lens: CGPoint, lensHeight: CGFloat,
-                                  p: FieldLevels, t: Double, shot: Kick.Effect?, palette: FieldPalette) {
+                                  p: FieldLevels, t: Double, palette: FieldPalette) {
         let count = max(40, min(220, Int(size.width * size.height / 2600)))
         var far = Path(), near = Path()
         let nearRadius = Double(lensHeight) * 1.6
         for i in 0..<count {
-            let a = position(i, t: t, size: size, lens: lens, p: p, shot: shot)
-            let b = position(i, t: t - 1 / 30, size: size, lens: lens, p: p, shot: shot)
-            var dx = a.x - b.x, dy = a.y - b.y
-            // Wrapping round an edge jumps across the field; such a step has no direction.
-            if abs(dx) > size.width / 2 || abs(dy) > size.height / 2 { dx = 1; dy = 0 }
-            let speed = hypot(dx, dy) * 30
+            guard let (a, step) = dash(i, t: t, size: size, lens: lens, p: p) else { continue }
+            let speed = hypot(step.dx, step.dy) / headingWindow
             let length = 2.5 + min(9, speed * 0.08)
-            let m = max(hypot(dx, dy), 0.0001)
-            let ux = dx / m * length, uy = dy / m * length
+            let m = max(hypot(step.dx, step.dy), 0.0001)
+            let ux = step.dx / m * length, uy = step.dy / m * length
             let isNear = hypot(a.x - lens.x, a.y - lens.y) < nearRadius
             if isNear {
                 near.move(to: CGPoint(x: a.x - ux, y: a.y - uy)); near.addLine(to: CGPoint(x: a.x + ux, y: a.y + uy))
@@ -198,35 +233,47 @@ struct LivingField: View {
         context.stroke(near, with: .color(ink.opacity(min(0.95, alpha * 1.7))), style: style)
     }
 
-    private static func position(_ i: Int, t: Double, size: CGSize, lens: CGPoint, p: FieldLevels, shot: Kick.Effect?) -> CGPoint {
+    /// A line points along where it went in the last 0.4 s: over one frame, a line slowing down
+    /// or being pulled into the lens could swing round within a few frames.
+    static let headingWindow = 0.4
+
+    /// Where line `i` is and how far it came in the heading window; nil while it jumps (round an
+    /// edge, or starting a gather over), which has no heading.
+    static func dash(_ i: Int, t: Double, size: CGSize, lens: CGPoint, p: FieldLevels) -> (CGPoint, CGVector)? {
+        let a = position(i, t: t, size: size, lens: lens, p: p)
+        let b = position(i, t: t - headingWindow, size: size, lens: lens, p: p)
+        let step = CGVector(dx: a.x - b.x, dy: a.y - b.y)
+        return hypot(step.dx, step.dy) > 30 ? nil : (a, step)
+    }
+
+    /// Each line drifts at a steady 8 points a second; a slow sway (2.5 points a second at most)
+    /// bends its heading over many seconds without ever turning it round, so no line circles.
+    /// Nothing here may scale with time by a level that changes, or a line would jump as it eases.
+    static func position(_ i: Int, t: Double, size: CGSize, lens: CGPoint, p: FieldLevels) -> CGPoint {
+        // Working: a share of the lines is drawn into the lens on a gentle curve, each on its own
+        // twelve-second cycle, and starts over. A gathered line leaves its drift where its cycle
+        // began, and a line is either gathered or drifting: mixing the two motions, they stalled
+        // and spun where they cancelled out.
+        guard gathers(i, p) else { return drift(i, t: t, size: size) }
+        let rate = 1 / 12.0
+        let cycle = (t * rate + hash(i, 4)).truncatingRemainder(dividingBy: 1)
+        let origin = drift(i, t: t - cycle / rate, size: size)
+        let pull = cycle * cycle * (3 - 2 * cycle)
+        let angle = pull * 0.5, keep = 1 - 0.92 * pull
+        let rx = (origin.x - lens.x) * keep, ry = (origin.y - lens.y) * keep
+        return CGPoint(x: lens.x + rx * cos(angle) - ry * sin(angle), y: lens.y + rx * sin(angle) + ry * cos(angle))
+    }
+
+    static func gathers(_ i: Int, _ p: FieldLevels) -> Bool { hash(i, 5) < p.gather }
+
+    private static func drift(_ i: Int, t: Double, size: CGSize) -> CGPoint {
         let w = Double(size.width), h = Double(size.height)
         let heading = hash(i, 2) * 2 * .pi, phase = hash(i, 3) * 2 * .pi
-        let swirl = 14 * (1 + 3 * p.energy)
-        var x = hash(i, 0) * (w + 20) + cos(heading) * 8 * t + swirl * sin(t * 0.4 + phase)
-        var y = hash(i, 1) * (h + 20) + sin(heading) * 8 * t + swirl * cos(t * 0.33 + phase)
+        var x = hash(i, 0) * (w + 20) + cos(heading) * 8 * t + 10 * sin(t * 0.25 + phase)
+        var y = hash(i, 1) * (h + 20) + sin(heading) * 8 * t + 10 * cos(t * 0.21 + phase)
         x = x.truncatingRemainder(dividingBy: w + 20); if x < 0 { x += w + 20 }
         y = y.truncatingRemainder(dividingBy: h + 20); if y < 0 { y += h + 20 }
-        x -= 10; y -= 10
-        let lx = Double(lens.x), ly = Double(lens.y)
-        // Working: a share of the lines spirals into the lens, each on its own cycle, and starts over.
-        if hash(i, 5) < p.gather {
-            let cycle = (t * (0.18 + 0.25 * p.energy) + hash(i, 4)).truncatingRemainder(dividingBy: 1)
-            let pull = cycle * cycle * (3 - 2 * cycle)
-            let angle = pull * 1.6, keep = 1 - 0.92 * pull
-            let rx = (x - lx) * keep, ry = (y - ly) * keep
-            x = lx + rx * cos(angle) - ry * sin(angle)
-            y = ly + rx * sin(angle) + ry * cos(angle)
-        }
-        if p.alert > 0.05 {
-            x += p.alert * 2.5 * sin(t * 19 + Double(i))
-            y += p.alert * 2.5 * cos(t * 17 + Double(i) * 1.3)
-        }
-        if let shot, shot.radius > 0 {
-            let dx = x - lx, dy = y - ly, d = max(hypot(dx, dy), 1)
-            let push = shot.strength * 16 * exp(-pow((d - shot.radius(in: size)) / 18, 2))
-            x += dx / d * push; y += dy / d * push
-        }
-        return CGPoint(x: x, y: y)
+        return CGPoint(x: x - 10, y: y - 10)
     }
 
     /// A fixed pseudo-random number in 0..<1 for line `i`, slot `k`.
@@ -413,3 +460,31 @@ extension View {
         }
     }
 }
+
+/// The field's Metal library, checked once: nil if it is missing or lacks the field's function.
+/// The app carries it as Contents/Resources/default.metallib (build.sh); `swift build` and the
+/// tests leave it in SwiftPM's resource bundle beside the binary.
+enum FieldShader {
+    static let library: ShaderLibrary? = {
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
+            if let library = try? device.makeLibrary(URL: url), library.functionNames.contains("livingField") {
+                return ShaderLibrary(url: url)
+            }
+        }
+        return nil
+    }()
+
+    private final class Anchor {}
+
+    private static var candidates: [URL] {
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            // Only inside the signed app: never a library from a folder beside it.
+            return [Bundle.main.resourceURL?.appendingPathComponent("default.metallib")].compactMap(\.self)
+        }
+        return [Bundle.main.bundleURL, Bundle(for: Anchor.self).bundleURL.deletingLastPathComponent()].map {
+            $0.appendingPathComponent("keyling_Keyling.bundle/Contents/Resources/default.metallib")
+        }
+    }
+}
+

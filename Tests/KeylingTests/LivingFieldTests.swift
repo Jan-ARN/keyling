@@ -30,6 +30,62 @@ final class LivingFieldTests: XCTestCase {
         XCTAssertTrue(LivingField.Mood.allCases.filter { $0 != .working }.allSatisfy(\.isAmbient))
     }
 
+    /// The lines drift: from frame to frame (30 a second) no line turns by more than a few degrees,
+    /// in any mood, while the field eases into it and while a build's progress creeps up. A line
+    /// that starts over (round an edge, a new gather, joining or leaving the gather) is a new line.
+    func testLinesDriftWithoutSpinning() {
+        let size = CGSize(width: 540, height: 420), lens = CGPoint(x: 470, y: 63)
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        for mood in LivingField.Mood.allCases {
+            var worst = 0.0
+            var last: [Int: (CGPoint, Double, Bool)] = [:]
+            for f in 0..<300 {
+                let t = 500 + Double(f) / 30
+                let now = start.addingTimeInterval(Double(f) / 30)
+                let p = FieldLevels.ease(from: FieldLevels(), to: FieldLevels(mood, progress: 0.3 + Double(f) / 1000), since: start, now: now)
+                for i in 0..<220 {
+                    guard let (point, step) = LivingField.dash(i, t: t, size: size, lens: lens, p: p) else { last[i] = nil; continue }
+                    let heading = atan2(step.dy, step.dx)
+                    let gathers = LivingField.gathers(i, p)
+                    if let (was, previous, gathered) = last[i], gathered == gathers, hypot(point.x - was.x, point.y - was.y) < 4 {
+                        // A dash is drawn both ways from its point, so it turns modulo half a turn.
+                        worst = max(worst, abs(remainder(heading - previous, .pi)))
+                    }
+                    last[i] = (point, heading, gathers)
+                }
+            }
+            XCTAssertLessThan(worst * 180 / .pi, 6, "\(mood)")
+        }
+    }
+
+    /// Without the metallib every field would fall back to its SwiftUI drawing, quietly.
+    func testTheShaderLibraryLoads() {
+        XCTAssertNotNil(FieldShader.library)
+    }
+
+    /// The shader tells inside from outside with the outline's segments, by the even-odd rule, so
+    /// they must agree with the drawn outline wherever a point is clear of the edge.
+    func testOutlineSegmentsMatchTheShapes() {
+        for (name, shape) in [("keyhole", FieldShape.keyhole), ("shield", .shield), ("person", .person)] {
+            let s = shape.segments.map(Double.init)
+            XCTAssertEqual(s.count % 4, 0)
+            for x in stride(from: -280.0, through: 280, by: 7) {
+                for y in stride(from: -280.0, through: 280, by: 7) {
+                    var inside = false, edge = Double.infinity
+                    for i in stride(from: 0, to: s.count, by: 4) {
+                        let (ax, ay, bx, by) = (s[i], s[i + 1], s[i + 2], s[i + 3])
+                        let ex = bx - ax, ey = by - ay
+                        let f = max(0, min(1, ((x - ax) * ex + (y - ay) * ey) / max(ex * ex + ey * ey, 1e-9)))
+                        edge = min(edge, hypot(x - ax - ex * f, y - ay - ey * f))
+                        if (ay > y) != (by > y), x < ax + (y - ay) / ey * ex { inside.toggle() }
+                    }
+                    guard edge > 2 else { continue }
+                    XCTAssertEqual(inside, shape.edge.contains(CGPoint(x: x, y: y), eoFill: true), "\(name) (\(x), \(y))")
+                }
+            }
+        }
+    }
+
     /// Each mood, dark and light, as a banner:
     ///
     ///     KEYLING_RENDER=1 KEYLING_RENDER_DIR=/tmp/k swift test --filter LivingFieldTests
