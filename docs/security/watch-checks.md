@@ -46,8 +46,9 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   folder. Keyling pauses (`SIGSTOP`) the nearest program in its chain that Apple didn't sign, or
   the reader itself. Its own key scan excludes the decoys, and reads in the first two minutes after
   planting only re-arm them.
-- **Also:** secret scanners (trufflehog, gitleaks, ...), keys saved in plain text, new apps
-  using an open unlock. Every check except decoys is on by default and can be switched off.
+- **Also:** secret scanners (trufflehog, gitleaks, ...). Every check except decoys is on by
+  default and can be switched off. Keys saved in plain text are no longer scanned daily: run
+  `keyling scan` when you want to know.
 
 ## Privacy
 
