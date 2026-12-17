@@ -693,6 +693,8 @@ enum DeleteGuard {
         var closing: [String] = []
         /// The default button, which refuses.
         var refuse = "Don't Delete"
+        /// "Claude Code in ~/workspace/app"; only shown, never in `body` or the log.
+        var asker: String? = nil
     }
 
     /// One target as the popup lists it: the full path, plain facts, and the work that only exists here.
@@ -1260,10 +1262,10 @@ enum DeleteGuard {
         // Not .critical: that draws the app icon, in the accent, with the shield only as a badge.
         alert.alertStyle = .warning
         alert.messageText = ask.title
-        DeleteGuardPopup.dress(alert, ask: ask)
         alert.addButton(withTitle: ask.refuse)
         let approve = alert.addButton(withTitle: "Approve…")
         approve.keyEquivalent = ""
+        DeleteGuardPopup.dress(alert, ask: ask)
         return alert
     }
 
@@ -1319,8 +1321,13 @@ enum DeleteGuard {
 
     static func main() -> Int32 {
         let data = FileHandle.standardInput.readDataToEndOfFile()
+        let cwd = parse(data)?.cwd
         let result = decide(data, environment: ProcessInfo.processInfo.environment, home: Home.url.path,
-                            support: Support.folder.path, confirm: confirmWithJan)
+                            support: Support.folder.path, confirm: { ask in
+                                var ask = ask
+                                ask.asker = cwd.map { "Claude Code in " + PromptText.clean(display($0, home: Home.url.path), cap: 80) }
+                                try confirmWithJan(ask)
+                            })
         if let log = result.log { audit(log) }
         if let notice = result.notice { post(notice) }
         if !result.output.isEmpty { print(result.output) }
