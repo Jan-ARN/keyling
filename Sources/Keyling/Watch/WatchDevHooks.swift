@@ -441,6 +441,26 @@ enum WatchDevHooks {
 
     // MARK: Describe
 
+    /// New or changed skills and commands, one list per checkout (the folder holding `.claude`),
+    /// so a clone that brings ten skills is one alert.
+    static func skillsByCheckout(_ changes: [WatchAutostartChange]) -> [[WatchAutostartChange]] {
+        var order: [String] = [], groups: [String: [WatchAutostartChange]] = [:]
+        for change in changes {
+            let checkout = change.path.range(of: "/.claude/", options: .backwards).map { String(change.path[..<$0.lowerBound]) } ?? change.path
+            if groups[checkout] == nil { order.append(checkout) }
+            groups[checkout, default: []].append(change)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    static func describeSkills(_ group: [WatchAutostartChange]) -> (severity: WatchSeverity, title: String, detail: String) {
+        guard group.count > 1, let first = group.first?.path, let end = first.range(of: "/.claude/", options: .backwards) else { return describe(group[0]) }
+        let names = group.map { ($0.path as NSString).lastPathComponent }
+        let shown = names.prefix(8).joined(separator: ", ") + (names.count > 8 ? " (+\(names.count - 8) more)" : "")
+        return (.alert, "\(group.count) new or changed Claude Code skills and commands",
+                "In \(Home.tilde(String(first[..<end.lowerBound]))): \(shown). Claude Code runs their `!` lines in your shell when one loads, lets it use their allowed tools without asking, and runs their scripts when it calls them. The Mops Stealer spread as fake skills. If you didn't add them, delete them.")
+    }
+
     static func describe(_ c: WatchAutostartChange) -> (severity: WatchSeverity, title: String, detail: String) {
         let where_ = Home.tilde(c.path)
         let added = c.shows.prefix(5).joined(separator: " ⏎ ") + (c.shows.count > 5 ? " (+\(c.shows.count - 5) more)" : "")

@@ -32,8 +32,10 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   on the caller's PATH, and updating one changes nothing you run. Claude Code skills and commands,
   at home and in each repo: a new skill, and in a skill
   what can run (`` !`cmd` `` lines, ` ```! ` blocks, `allowed-tools`, `hooks`, scripts it ships).
-  Edits to a skill's text stay quiet. Known worm loader files and token-monitor LaunchAgents get a
-  specific warning.
+  Edits to a skill's text stay quiet. New skills alert once per checkout, not once each. A repo's
+  skill stays quiet when every file in it is as committed in HEAD and the commit that last changed
+  it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
+  loader files and token-monitor LaunchAgents get a specific warning.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.

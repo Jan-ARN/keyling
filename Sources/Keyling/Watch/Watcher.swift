@@ -143,6 +143,8 @@ final class Watcher {
     private var folderStream: WatchFolderStream?
     private var forkWatch: WatchForkWatch?
     private var lastBurst = Date.distantPast
+    /// A repo's skill that came with a clone or pull (`WatchSkillOrigin`) is no news.
+    var skillCameFromRemote: (String) -> Bool = WatchSkillOrigin.cameFromRemote
     private var burstPending = false
     private var decoys: [WatchDecoys.Planted] {
         get { processScanner.decoys }
@@ -517,6 +519,7 @@ final class Watcher {
         guard !silent else { return }
         let now = Date()
         typedTrust = typedTrust.filter { now.timeIntervalSince($0.value) < 900 }
+        var skills: [WatchAutostartChange] = []
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
             if quietKinds.contains(kind) { continue }
@@ -527,6 +530,11 @@ final class Watcher {
             if change.kind == .removed, WatchDevHooks.isWorktree(change.path) || kind == .claudeSkill { continue }
             let subject = WatchSubject(detector: .autostart, program: change.path, fileHash: change.hash)
             if WatchAllowlist.allows(rules, subject) { continue }
+            if kind == .claudeSkill {
+                if !change.path.hasPrefix(home + "/.claude/"), skillCameFromRemote(change.path) { continue }
+                skills.append(change)
+                continue
+            }
             var d = WatchDevHooks.describe(change)
             let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
             // `brew trust x` typed in a terminal a moment ago: The user knows.
@@ -539,6 +547,13 @@ final class Watcher {
                               suggestedRule: change.kind == .removed || d.severity == .info ? nil
                                   : WatchRule(detector: .autostart, program: change.path, fileHash: change.hash, note: "change I made"),
                               critical: kind == .wormFile ? true : nil))
+        }
+        for group in WatchDevHooks.skillsByCheckout(skills) {
+            let d = WatchDevHooks.describeSkills(group)
+            // One rule can allow one skill's content; a group's "That was me" would cover only its first.
+            record(WatchEvent(date: now, detector: .autostart, severity: d.severity, title: d.title, detail: d.detail, file: group[0].path,
+                              suggestedRule: group.count == 1
+                                  ? WatchRule(detector: .autostart, program: group[0].path, fileHash: group[0].hash, note: "change I made") : nil))
         }
         for (prefix, change) in binChanges {
             let event = WatchBrew.event(for: change, prefix: prefix, now: now)
