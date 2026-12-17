@@ -243,6 +243,17 @@ final class GrantStoreTests: XCTestCase {
         XCTAssertTrue(store.approvedRepos().isEmpty)
     }
 
+    func testRepoNamesCompareWithoutCase() {
+        let store = store()
+        store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil)
+        store.noteWritten(key(sessionA), ["Jan-ARN/keyling-jan"], approved: true)
+        store.open(key(sessionB), value: "v", label: "B", presenceIdle: nil)
+        XCTAssertTrue(store.hasWritten(key(sessionA), ["jan-arn/keyling-jan"]))
+        XCTAssertTrue(store.hasWritten(key(sessionB), ["JAN-ARN/Keyling-Jan"]))
+        store.forgetRepos(id: "gh", repo: "Jan-ARN/Keyling-Jan")
+        XCTAssertTrue(store.approvedRepos().isEmpty)
+    }
+
     func testAStepUpOrTheUnlockPromptShareOnlyWhatTheyApproved() {
         let store = store()
         store.open(key(sessionA), value: "v", label: "A", presenceIdle: nil, repos: ["a/b"])
