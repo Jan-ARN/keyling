@@ -67,13 +67,34 @@ enum DeleteGuard {
             + #"|g?timeout\s+(?:-\S+\s+)*\S+\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"#
             + #"["']?(?:\S*/)?(?:"# + interpreters + #")(?=["']?(?:\s|$|;|\)|&|\|))|\s-c\s"#)
 
-    /// The command with heredoc bodies blanked, as data rather than code (`cat > f <<'EOF'`,
-    /// `git commit -F - <<'EOF'`). `$(…)` and backticks in a body with an unquoted delimiter still run,
-    /// so they stay. Unchanged when the command runs an interpreter, which could be fed that data, or
-    /// when a heredoc can't be read with certainty.
+    /// The command with the bodies of heredocs that are data blanked (`cat > f <<'EOF'`,
+    /// `git commit -F - <<'EOF'`). A heredoc is code when its pipeline runs an interpreter, or when
+    /// the file it writes is named again later (`cat > x.sh <<'EOF' … EOF` then `./x.sh`).
+    /// `$(…)` and backticks in a body with an unquoted delimiter still run, so they stay.
+    /// Unchanged when a heredoc can't be read with certainty.
     static func withoutDataHeredocs(_ command: String) -> String {
-        guard command.contains("<<"), let masked = blankingHeredocBodies(command) else { return command }
-        return matches([runsQuotedText], masked) ? command : masked
+        guard command.contains("<<") else { return command }
+        return blankingHeredocBodies(command) ?? command
+    }
+
+    private static let writtenFile = regex(#"(?:(?<![0-9&])>>?|\btee(?:\s+-\S+)*)\s*["']?([^\s"';&|<>()]+)"#)
+
+    /// The pipeline around a heredoc operator: from the start of its command to the end of its line,
+    /// `|` included, up to `;`, `&&` or `||`.
+    private static func isCode(pipelineAround op: Int, in c: [Character], after rest: String) -> Bool {
+        var start = op
+        while start > 0, !";&|(`\n".contains(c[start - 1]) { start -= 1 }
+        var end = op
+        while end < c.count, c[end] != "\n", c[end] != ";", !(c[end] == "&" && end + 1 < c.count && c[end + 1] == "&"),
+              !(c[end] == "|" && end + 1 < c.count && c[end + 1] == "|") { end += 1 }
+        let pipeline = String(c[start..<end])
+        if matches([runsQuotedText], pipeline) { return true }
+        let range = NSRange(pipeline.startIndex..., in: pipeline)
+        return writtenFile.matches(in: pipeline, range: range).contains { m in
+            guard let r = Range(m.range(at: 1), in: pipeline) else { return true }
+            let name = (String(pipeline[r]) as NSString).lastPathComponent
+            return name.isEmpty || name == "-" ? false : rest.contains(name)
+        }
     }
 
     private enum Frame { case code(parens: Int, arithmetic: Bool), single, double }
@@ -83,7 +104,7 @@ enum DeleteGuard {
         let c = Array(command)
         var out = c
         var stack: [Frame] = [.code(parens: 0, arithmetic: false)]
-        var pending: [(delimiter: String, stripTabs: Bool, expands: Bool)] = []
+        var pending: [(delimiter: String, stripTabs: Bool, expands: Bool, op: Int)] = []
         var i = 0
         func at(_ k: Int) -> Character? { k < c.count ? c[k] : nil }
         while i < c.count {
@@ -155,14 +176,16 @@ enum DeleteGuard {
                         j += 1
                     }
                     guard quote == nil, !delimiter.isEmpty else { return nil }
-                    pending.append((delimiter, stripTabs, expands))
+                    pending.append((delimiter, stripTabs, expands, i))
                     i = j
                     continue
                 }
                 if ch == "\n" && !pending.isEmpty {
                     var line = i + 1
+                    var bodies: [(lines: [Range<Int>], expands: Bool, op: Int)] = []
                     for doc in pending {
                         var found = false
+                        var lines: [Range<Int>] = []
                         while line < c.count {
                             var end = line
                             while end < c.count && c[end] != "\n" { end += 1 }
@@ -173,10 +196,15 @@ enum DeleteGuard {
                                 found = true
                                 break
                             }
-                            blank(&out, line..<end, keepingSubstitutions: doc.expands)
+                            lines.append(line..<end)
                             line = end + 1
                         }
                         guard found else { return nil }
+                        bodies.append((lines, doc.expands, doc.op))
+                    }
+                    let rest = line < c.count ? String(c[line...]) : ""
+                    for body in bodies where !isCode(pipelineAround: body.op, in: c, after: rest) {
+                        for range in body.lines { blank(&out, range, keepingSubstitutions: body.expands) }
                     }
                     pending = []
                     i = line

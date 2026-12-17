@@ -345,7 +345,9 @@ final class DeleteGuardTests: XCTestCase {
                         "cd x && git add -A && git commit -q -F - <<'EOF'\nDon't rm the hooks\nEOF",
                         "git commit -m \"$(cat <<'EOF'\nIt's fine: rm -rf build\nEOF\n)\" && git push",
                         "tee -a notes.md <<-EOF\n\trm -rf ~/x\n\tEOF",
-                        "cat >> a.txt <<\\EOF\nrm x\nEOF\ncat > b.txt << \"END\"\nos.remove(y)\nEND"] {
+                        "cat >> a.txt <<\\EOF\nrm x\nEOF\ncat > b.txt << \"END\"\nos.remove(y)\nEND",
+                        "cat >> Tests/XTests.swift <<'EOF'\ntry FileManager.default.removeItem(atPath: p)\nEOF\nswift build && swift test",
+                        "cat > notes.md <<'EOF'\nrm -rf x\nEOF\npython3 -I tool.py"] {
             XCTAssertFalse(DeleteGuard.deletesOutsideQuotes(command), command)
             XCTAssertFalse(DeleteGuard.matches(DeleteGuard.scriptPatterns, DeleteGuard.withoutDataHeredocs(command)), command)
         }
@@ -354,6 +356,8 @@ final class DeleteGuardTests: XCTestCase {
                         "timeout 5 zsh <<'EOF'\nrm -rf ~/x\nEOF", "sudo -u x sh <<'EOF'\nrm -rf ~/x\nEOF",
                         "cat > f <<EOF\n$(rm -rf ~/x)\nEOF", "cat > f <<EOF\n`rm -rf ~/x`\nEOF",
                         "cat <<'EOF'\nrm -rf ~/x", "cat > x.sh <<'EOF'\nrm -rf ~/x\nEOF\nbash x.sh",
+                        "cat > x.sh <<'EOF'\nrm -rf ~/x\nEOF\nchmod +x x.sh && ./x.sh", "cat <<'EOF' | sh\nrm -rf ~/x\nEOF",
+                        "tee -a run.py <<'EOF'\nimport shutil; shutil.rmtree(p)\nEOF\npython3 run.py",
                         "echo '<<EOF'\nrm -rf ~/x\nEOF", "x=$((1<<2))\nrm -rf ~/x\n2",
                         "echo hi # <<EOF\nrm -rf ~/x\nEOF"] {
             let code = DeleteGuard.withoutDataHeredocs(command)
