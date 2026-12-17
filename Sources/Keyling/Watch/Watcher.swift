@@ -187,7 +187,7 @@ final class Watcher {
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             every(2, leeway: 0.5) { [weak self] in self?.readUnlockNotices() }
-            every(1, leeway: 0.2) { [weak self] in self?.checkDecoys() }
+            updateDecoyTimer()
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
             every(Self.fullPassSeconds, leeway: Self.fullPassLeeway) { [weak self] in
                 self?.checkAutostart(silent: false)
@@ -207,11 +207,29 @@ final class Watcher {
     static let fullPassLeeway: Double = 30
 
     private func every(_ seconds: Double, leeway: Double, _ work: @escaping () -> Void) {
+        timers.append(timer(seconds, leeway: leeway, work))
+    }
+
+    private func timer(_ seconds: Double, leeway: Double, _ work: @escaping () -> Void) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + seconds, repeating: seconds, leeway: .milliseconds(Int(leeway * 1000)))
         timer.setEventHandler(handler: work)
         timer.resume()
-        timers.append(timer)
+        return timer
+    }
+
+    private var decoyTimer: DispatchSourceTimer?
+    var decoyTimerRunning: Bool { decoyTimer != nil }
+
+    /// A wakeup every second costs battery; only planted decoys need it.
+    private func updateDecoyTimer() {
+        let wanted = settings.isOn(.decoys) && !decoys.isEmpty
+        if wanted, decoyTimer == nil {
+            decoyTimer = timer(1, leeway: 0.2) { [weak self] in self?.checkDecoys() }
+        } else if !wanted, let running = decoyTimer {
+            running.cancel()
+            decoyTimer = nil
+        }
     }
 
     private func load() {
@@ -321,6 +339,7 @@ final class Watcher {
             WatchDecoys.remove(installed, home: home)
             decoys.removeAll(where: installed.contains)
             WatchFiles.save(decoys, to: paths.decoys)
+            updateDecoyTimer()
         }
         let tripped = WatchDecoys.tripped(decoys, home: home)
         guard !tripped.isEmpty else { return }
@@ -348,6 +367,7 @@ final class Watcher {
             decoys = []
         }
         WatchFiles.save(decoys, to: paths.decoys)
+        updateDecoyTimer()
     }
 
     func pollStartupFiles() {

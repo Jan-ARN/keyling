@@ -1130,6 +1130,15 @@ final class WatchPublishTests: XCTestCase {
         XCTAssertEqual(w.devHookPasses, settled + 1)
     }
 
+    func testTheDecoyTimerRunsOnlyWhileDecoysArePlanted() throws {
+        let w = watcher(try tempDir()) { _ in }
+        XCTAssertFalse(w.queue.sync { w.decoyTimerRunning }, "decoys are off by default")
+        w.setDetector(.decoys, on: true)
+        XCTAssertTrue(w.queue.sync { w.decoyTimerRunning })
+        w.setDetector(.decoys, on: false)
+        XCTAssertFalse(w.queue.sync { w.decoyTimerRunning })
+    }
+
     func testTheCenterIgnoresAnUnchangedSnapshot() {
         let center = WatchCenter()
         var changes = 0
