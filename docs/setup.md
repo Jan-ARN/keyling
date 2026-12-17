@@ -16,6 +16,17 @@ so keychain grants survive updates.
    `~/Applications` and links `keyling` into `~/.local/bin`, which must be on your `PATH`. When
    macOS asks to use the key, choose **Always Allow**.
 
+### Changing the signing identity
+
+Keychain items Keyling saved, the Accessibility permission and the login item are bound to the
+signature. After a build with another certificate (for example a Developer ID instead of Apple
+Development), and more so with another team: reading a stored login or secret asks for the keychain
+password, Keyling can't change or remove secrets the old build saved, Accessibility must be removed
+and added again, and the login item turned off and on. Notifications carry over. So, before you
+switch: check every login and secret value is in your password manager, and turn off Launch at
+Login. After: re-add the secrets (delete the old `dev-login-secret` items in Keychain Access),
+open each login once, allow Keyling in Accessibility again and turn Launch at Login back on.
+
 ## Claude Code
 
 Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `PATH`):

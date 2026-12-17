@@ -6,12 +6,14 @@
 #
 #   scripts/release.sh 1.3.0         tag, push, wait for CI, sign the download
 #   scripts/release.sh sign 1.3.0    only the last step, e.g. after CI took longer than the wait
+#   scripts/release.sh dmg 1.3.0     after that: wraps the same CI build in a notarized DMG (scripts/dmg.sh)
+#                                    and attaches it; the updater ignores it
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { printf 'usage: scripts/release.sh [sign] X.Y.Z\n' >&2; exit 64; }
-SIGN_ONLY=NO
-if [[ ${1:-} == sign ]]; then SIGN_ONLY=YES; shift; fi
+usage() { printf 'usage: scripts/release.sh [sign | dmg] X.Y.Z\n' >&2; exit 64; }
+STEP=all
+if [[ ${1:-} == sign || ${1:-} == dmg ]]; then STEP=$1; shift; fi
 VERSION=${1:-}
 [[ $# -eq 1 && $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || usage
 TAG=v$VERSION
@@ -33,12 +35,11 @@ signing_key_file() {
     printf '%s\n' "$key" >"$WORK/signing.pub"
 }
 
-# Waits for release.yml's assets, checks the zip is Keyling built from the tag, signs
-# "keyling-release <tag> <commit> <sha256>" (ReleaseSigning.downloadMessage) and uploads the .sig.
-sign_download() {
+# Waits for release.yml's assets and checks the zip is Keyling built from the tag; leaves it
+# unpacked in $WORK/unpacked and sets the caller's commit and sha.
+download_verified() {
     WORK=$(mktemp -d -t keyling-release)
-    verify_tag || { echo "$TAG is not signed by the key in release-signers. Not signing its download." >&2; exit 1; }
-    local commit sha
+    verify_tag || { echo "$TAG is not signed by the key in release-signers. Not using its download." >&2; exit 1; }
     commit=$(git rev-parse "refs/tags/$TAG^{commit}")
     printf 'Waiting for GitHub Actions to attach %s' "$ZIP"
     for _ in $(seq 120); do
@@ -58,6 +59,12 @@ sign_download() {
     [[ $(get KeylingCommit) == "$commit" ]] || { echo "$ZIP was built from $(get KeylingCommit), not $TAG ($commit)." >&2; exit 1; }
     [[ $(get KeylingVersion) == "$TAG" && $(get KeylingDirty) == false ]] || { echo "$ZIP is not stamped as $TAG." >&2; exit 1; }
     sha=$(shasum -a 256 "$WORK/$ZIP" | cut -d' ' -f1)
+}
+
+# Signs "keyling-release <tag> <commit> <sha256>" (ReleaseSigning.downloadMessage) and uploads the .sig.
+sign_download() {
+    local commit sha
+    download_verified
     printf 'keyling-release %s %s %s\n' "$TAG" "$commit" "$sha" >"$WORK/message"
     signing_key_file
     # Called the way git signs a tag with a literal key (-U: the key is in the agent), through the same
@@ -70,9 +77,18 @@ sign_download() {
     echo "Signed the download of $TAG. Keyling installs it without building."
 }
 
-if [[ $SIGN_ONLY == YES ]]; then
+# The app inside is the CI build the signed zip holds, signed again with a Developer ID.
+attach_dmg() {
+    local commit sha
+    download_verified
+    scripts/dmg.sh "$WORK/unpacked/Keyling.app" "$WORK/Keyling-$TAG.dmg"
+    gh release upload "$TAG" "$WORK/Keyling-$TAG.dmg" --clobber
+    echo "Attached Keyling-$TAG.dmg to $TAG."
+}
+
+if [[ $STEP != all ]]; then
     git fetch --quiet origin "+refs/tags/$TAG:refs/tags/$TAG"
-    sign_download
+    if [[ $STEP == sign ]]; then sign_download; else attach_dmg; fi
     exit 0
 fi
 
