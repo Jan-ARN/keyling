@@ -187,12 +187,7 @@ enum Uninstall {
 
     static func main(_ args: CommandArgs) throws {
         guard args.positional.isEmpty else { throw CLIError("usage: keyling uninstall [--yes] [--purge]", kind: .usage) }
-        // The hooks it takes out are the ones that guard an agent, so an agent may not run it.
-        // A caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N
-        // at a terminal itself; --yes is only for a proven one.
-        let caller = Callers.describe(pid: getpid()).callerClass
-        let mayUseYes = caller == .human
-        guard caller != .claudeCode, mayUseYes || (isatty(0) == 1 && !args.flags.contains("yes")) else {
+        guard UsersTerminal.allows(yes: args.flags.contains("yes")) else {
             throw CLIError("keyling uninstall runs only from the user's own terminal, and --yes only where Keyling sees "
                 + "a terminal app; without --yes it asks y/N", kind: .needsUser)
         }

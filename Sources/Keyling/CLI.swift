@@ -51,6 +51,17 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 /// Every command's usage, for `keyling help` and `--help`.
 var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
 
+/// Setup and uninstall change the hooks that guard an agent, so an agent may not run them. A
+/// caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N at a
+/// terminal itself; `--yes` is only for a proven one.
+enum UsersTerminal {
+    static func allows(yes: Bool) -> Bool {
+        guard ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] != "1" else { return false }
+        let caller = Callers.describe(pid: getpid()).callerClass
+        return caller == .human || (caller != .claudeCode && isatty(0) == 1 && !yes)
+    }
+}
+
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
     /// Commands whose second word picks a subcommand.
