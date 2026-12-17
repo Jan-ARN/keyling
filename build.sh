@@ -13,17 +13,23 @@
 # checks the zip and the app inside, signs it with the local signing identity and swaps it in like `update`.
 #
 # `./build.sh bundle` builds and assembles build/Keyling.app without signing it (release.yml).
+#
+# `./build.sh dmg` builds the same unsigned bundle and hands it to scripts/dmg.sh, which signs it with a
+# Developer ID Application identity, notarizes it and wraps it in a notarized DMG (docs/maintainers.md).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
     cat >&2 <<'USAGE'
-usage: ./build.sh [build | install | bundle]
+usage: ./build.sh [build | install | bundle | dmg]
   build     build/Keyling.app, signed (the default)
   install   build, sign, install in ~/Applications and link the CLI into ~/.local/bin
   bundle    build/Keyling.app, not signed
+  dmg       build/Keyling-<version>.dmg, signed with a Developer ID Application identity and notarized
 
-  KEYLING_SIGN_IDENTITY   SHA-1 of your Apple Development signing identity (build, install)
+  KEYLING_SIGN_IDENTITY   SHA-1 of your Apple Development signing identity (build, install),
+                          or of a Developer ID Application identity (dmg)
+  KEYLING_NOTARY_PROFILE  notarytool keychain profile (dmg, default keyling-notary)
   KEYLING_SIGN_KEYCHAIN   keychain holding its key (default ~/Library/Keychains/signing.keychain-db)
 
 To build and test without a signing identity: swift build --build-tests && scripts/test.sh
@@ -36,6 +42,7 @@ case "${1:-}" in
     "" | build) [[ $# -le 1 ]] || usage ;;
     install) MODE=install; [[ $# -eq 1 ]] || usage ;;
     bundle) MODE=bundle; [[ $# -eq 1 ]] || usage ;;
+    dmg) MODE=dmg; [[ $# -eq 1 ]] || usage ;;
     update | install-prebuilt)
         MODE=$1
         [[ $MODE == install-prebuilt ]] && MODE=prebuilt
@@ -73,7 +80,10 @@ if [[ $MODE == update || $MODE == prebuilt ]]; then SWAPS=YES; fi
 # ~/Library/Keychains/signing.keychain-db, if it exists); Keyling locks it again after signing.
 IDENTITY="${KEYLING_SIGN_IDENTITY:-}"
 SIGNING_KEYCHAIN="${KEYLING_SIGN_KEYCHAIN:-$HOME/Library/Keychains/signing.keychain-db}"
-if [[ $MODE != bundle && ! $IDENTITY =~ ^[0-9A-Fa-f]{40}$ ]]; then
+if [[ $MODE == dmg ]]; then
+    # Before the build, so a wrong identity fails now and not after it.
+    scripts/dmg.sh --check-identity
+elif [[ $MODE != bundle && ! $IDENTITY =~ ^[0-9A-Fa-f]{40}$ ]]; then
     cat >&2 <<'MISSING'
 Set KEYLING_SIGN_IDENTITY to the SHA-1 of your Apple Development signing identity:
   security find-identity -v -p codesigning
@@ -261,7 +271,9 @@ if [[ $MODE == prebuilt ]]; then
 else
     # A CI bundle leaves the source empty (the app then assumes <first code folder>/keyling); install-prebuilt sets it.
     SOURCE_STAMP=${SOURCE:-$(pwd -P)}
-    if [[ $MODE == bundle ]]; then SOURCE_STAMP=; fi
+    if [[ $MODE == bundle || $MODE == dmg ]]; then SOURCE_STAMP=; fi
+    # A download must be exactly a commit.
+    if [[ $MODE == dmg && $DIRTY == YES ]]; then fail "Commit or stash your changes first: a DMG is built from a clean checkout"; fi
     PRODUCTS=.build/release
     SWIFT_ARGS=(-c release)
     if [[ -n ${KEYLING_SANDBOX:-} ]]; then SWIFT_ARGS+=(--disable-sandbox); fi
@@ -303,6 +315,12 @@ else
         && plutil -insert KeylingBaseVersion -string "$BASE_TAG" "$PLIST" \
         || fail "Could not stamp the version"
     if [[ -n $VERSION_TAG ]]; then plutil -replace CFBundleShortVersionString -string "${VERSION_TAG#v}" "$PLIST"; fi
+fi
+if [[ $MODE == dmg ]]; then
+    step "✓ $APP built; signing and notarizing (a few minutes per upload)…"
+    scripts/dmg.sh "$APP" "build/Keyling-${VERSION_TAG:-${COMMIT:0:7}}.dmg"
+    rm -f "$LOG"
+    exit 0
 fi
 if [[ $MODE == bundle ]]; then
     step "✓ $APP, not signed"

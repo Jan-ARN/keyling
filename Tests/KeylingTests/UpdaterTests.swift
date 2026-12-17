@@ -266,7 +266,7 @@ final class UpdaterTests: XCTestCase {
     func testAssetSelection() {
         let zip = asset(1, "Keyling-v1.3.0.zip", size: 9_000_000), sum = asset(2, "Keyling-v1.3.0.zip.sha256", size: 85)
         let sig = asset(3, "Keyling-v1.3.0.zip.sig", size: 300)
-        XCTAssertEqual(try Prebuilt.select([sig, asset(9, "notes.txt"), sum, zip], tag: "v1.3.0").get(),
+        XCTAssertEqual(try Prebuilt.select([sig, asset(9, "notes.txt"), asset(10, "Keyling-v1.3.0.dmg"), sum, zip], tag: "v1.3.0").get(),
                        PrebuiltAssets(zip: zip, checksum: sum, signature: sig))
         func reason(_ assets: [ReleaseAsset]) -> String? {
             if case .failure(let r) = Prebuilt.select(assets, tag: "v1.3.0") { return r.reason }
@@ -423,6 +423,7 @@ final class UpdaterTests: XCTestCase {
     func testBuildShSyntax() throws {
         XCTAssertEqual(try runBash(["-n", repo.appendingPathComponent("build.sh").path]).0, 0)
         XCTAssertEqual(try runBash(["-n", repo.appendingPathComponent("scripts/release.sh").path]).0, 0)
+        XCTAssertEqual(try runBash(["-n", repo.appendingPathComponent("scripts/dmg.sh").path]).0, 0)
     }
 
     /// Run from a copy in an empty folder: should parsing ever let a call through, swift build
@@ -434,7 +435,7 @@ final class UpdaterTests: XCTestCase {
         try FileManager.default.copyItem(at: repo.appendingPathComponent("build.sh"), to: script)
         for bad in [["bogus"], ["install", "extra"], ["update"], ["update", "--pid", "12"], ["update", "--pid", "x", "--expect", a],
                     ["update", "--pid", "12", "--expect", "abc"], ["update", "--pid", "12", "--expect", a, "--source", "relative"],
-                    ["update", "--pid", "12", "--expect", a, "--what"], ["bundle", "extra"],
+                    ["update", "--pid", "12", "--expect", a, "--what"], ["bundle", "extra"], ["dmg", "extra"],
                     ["update", "--pid", "12", "--expect", a, "--zip", script.path, "--sha256", String(repeating: "e", count: 64)],
                     ["install-prebuilt", "--pid", "12", "--expect", a],
                     ["install-prebuilt", "--pid", "12", "--expect", a, "--zip", script.path],
@@ -451,9 +452,20 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try runBash([script.path, "install"], env: dry).1, "install   \n")
         XCTAssertEqual(try runBash([script.path], env: dry).1, "build   \n")
         XCTAssertEqual(try runBash([script.path, "bundle"], env: dry).1, "bundle   \n")
+        XCTAssertEqual(try runBash([script.path, "dmg"], env: dry).1, "dmg   \n")
         let sum = String(repeating: "e", count: 64)
         XCTAssertEqual(try runBash([script.path, "install-prebuilt", "--pid", "12", "--expect", a, "--zip", script.path, "--sha256", sum, "--source", "/"],
                                    env: dry).1, "prebuilt 12 \(a) / \(script.path) \(sum)\n")
+    }
+
+    /// Refused before anything is signed: no identity, or one that isn't a Developer ID Application identity.
+    func testDmgShRefusesAnyOtherIdentity() throws {
+        let script = repo.appendingPathComponent("scripts/dmg.sh").path
+        XCTAssertEqual(try runBash([script]).0, 64)
+        XCTAssertEqual(try runBash([script, "--check-identity"], env: ["KEYLING_SIGN_IDENTITY": ""]).0, 64)
+        let (code, out) = try runBash([script, "--check-identity"], env: ["KEYLING_SIGN_IDENTITY": String(repeating: "0", count: 40)])
+        XCTAssertEqual(code, 64, out)
+        XCTAssertTrue(out.contains("not a \"Developer ID Application"), out)
     }
 
     private func git(_ args: [String], in dir: URL) throws -> String {
