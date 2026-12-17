@@ -289,6 +289,15 @@ final class AlertLogicTests: XCTestCase {
         XCTAssertFalse(alerts.tracker.isEmpty)
     }
 
+    func testABackgroundCallThatMayNotAskWaitsForNobody() {
+        let alerts = center(away: { true }, sink: Sink())
+        let agent = CallerInfo(callerClass: .claudeCode, label: "zsh ← Claude Code", who: "Claude Code")
+        XCTAssertFalse(Proxy.waitForUser("locked:gh:x", secretId: "gh", caller: agent, pid: getpid(), noPrompt: true, alerts: alerts))
+        XCTAssertTrue(alerts.tracker.isEmpty, "KEYLING_NO_PROMPT is refused at once: no stuck alert")
+        XCTAssertTrue(Proxy.waitForUser("locked:gh:x", secretId: "gh", caller: agent, pid: getpid(), noPrompt: false, alerts: alerts))
+        XCTAssertFalse(alerts.tracker.isEmpty)
+    }
+
     func testOneSessionIsOneCallerWhateverRunsTheCLI() throws {
         let alerts = center(away: { false }, sink: Sink())
         for immediate in ["zsh/true", "env/true", "python3/false"] {

@@ -187,9 +187,8 @@ enum Proxy {
             + "only the user can approve it, at a Touch ID prompt from a call that may ask")
         let userAway = { awayRefusal(session.id, caller: caller.callerClass, alerts: AgentServer.alerts) }
         if let refusal = userAway() { throw refusal }
-        // The agent now waits for the user; Keyling tells them on Discord if that takes too long.
-        AgentServer.alerts.begin(AgentServer.lockedKey(key), kind: .locked, secretId: session.id, caller: caller, pid: session.pid)
-        guard !session.noPrompt else { throw locked }
+        guard waitForUser(AgentServer.lockedKey(key), secretId: session.id, caller: caller, pid: session.pid,
+                          noPrompt: session.noPrompt, alerts: AgentServer.alerts) else { throw locked }
         let action = unlockAction(PromptText.subject(id: session.id, profile: session.policy.profile), repos: repos,
                                   callerClass: caller.callerClass)
         let (what, window) = session.grantee.approval(action, policy: session.policy, caller: caller)
@@ -208,6 +207,15 @@ enum Proxy {
         // Another request of the same grantee may have opened it while this one waited.
         guard let value = AgentServer.grants.use(key) else { throw userAway() ?? locked }
         return value
+    }
+
+    /// The agent now waits for the user, and Keyling tells them on Discord if that takes too long.
+    /// A call that may not ask (KEYLING_NO_PROMPT) is refused at once and waits for nobody.
+    static func waitForUser(_ stuckKey: String, secretId: String, caller: CallerInfo, pid: pid_t, noPrompt: Bool,
+                            alerts: AlertCenter) -> Bool {
+        guard !noPrompt else { return false }
+        alerts.begin(stuckKey, kind: .locked, secretId: secretId, caller: caller, pid: pid)
+        return true
     }
 
     /// An unlock that also approves a write says so, and how far that write approval reaches.
