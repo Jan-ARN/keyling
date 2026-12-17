@@ -14,14 +14,12 @@ enum SecretReads {
         var hooksRead = false
     }
 
+    /// One .env pattern per code folder: sandbox-exec's regex dialect has no `(?:…)` groups.
     static func guarded(codeFolders: [String] = CodeFolders.defaultFolders) -> [Guarded] {
         fixedGuarded + [Guarded(title: ".env files", place: codeFolders.map { "~/" + $0 }.joined(separator: ", ")
                                     + ", but not .env.example, .sample, .template",
-                                patterns: codeFolders.map { escaped($0) + #"/(.*/)?\.env(\.[^/]*)?"# })]
+                                patterns: codeFolders.map { ShellSandbox.escapeRegex($0) + #"/(.*/)?\.env(\.[^/]*)?"# })]
     }
-
-    /// One pattern per folder: sandbox-exec's regex dialect has no `(?:…)` groups.
-    static func escaped(_ folder: String) -> String { NSRegularExpression.escapedPattern(for: folder) }
 
     static let fixedGuarded: [Guarded] = [
         Guarded(title: "SSH private keys", place: "~/.ssh, but not config, known_hosts, .pub",
@@ -41,7 +39,7 @@ enum SecretReads {
     /// Inside the guarded places, what git, ssh and SSH-agent commit signing need.
     static func readableAnyway(codeFolders: [String] = CodeFolders.defaultFolders) -> [String] {
         [#"\.ssh/(.+/)?[^/]*\.pub"#, #"\.ssh/(config|known_hosts|allowed_signers|authorized_keys)[^/]*"#,
-         #"\.ssh/agent"#] + codeFolders.map { escaped($0) + #"/(.*/)?\.env\.(example|sample|template)"# }
+         #"\.ssh/agent"#] + codeFolders.map { ShellSandbox.escapeRegex($0) + #"/(.*/)?\.env\.(example|sample|template)"# }
     }
 
     /// Hard links and clones would give the same file a path outside the rules.
@@ -64,7 +62,7 @@ enum SecretReads {
 
     /// APFS ignores case, so `~/.SSH/id_x` must match too.
     static func regex(home: String, _ pattern: String) -> String {
-        "^" + caseless(NSRegularExpression.escapedPattern(for: home)) + "/" + caseless(pattern) + "$"
+        "^" + caseless(ShellSandbox.escapeRegex(home)) + "/" + caseless(pattern) + "$"
     }
 
     static func deniedRegexes(home: String, codeFolders: [String] = CodeFolders.defaultFolders, hook: Bool = false) -> [String] {

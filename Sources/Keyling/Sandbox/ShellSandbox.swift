@@ -116,7 +116,7 @@ enum ShellSandbox {
 
     private static func re(_ s: String) -> String { "#\"" + s + "\"" }
 
-    private static func escapeRegex(_ s: String) -> String {
+    static func escapeRegex(_ s: String) -> String {
         NSRegularExpression.escapedPattern(for: s)
     }
 
@@ -152,14 +152,16 @@ enum ShellSandbox {
     static let protectedFiles = [".claude/settings.json", ".claude/settings.local.json", ".claude.json", ".local/bin/keyling",
                                  ".local/bin/" + executableName, ".gitconfig", ".zshrc", ".zshenv", ".zprofile", ".zlogin",
                                  ".zlogout", ".bashrc", ".bash_profile", ".profile", ".claude/CLAUDE.md", ".config/starship.toml"]
-    /// The bin folders on PATH: a program dropped there runs later in the user's terminal or in a hook.
+    /// Hooks, plugins, launch agents, shell and git config, and the bin folders on PATH: whatever is
+    /// dropped there runs later in the user's terminal, at login or in a hook.
     static let protectedFolders = [".claude/hooks", ".claude/plugins", "Applications/Keyling.app", "Library/LaunchAgents",
                                    ".ssh", ".config/fish", ".config/git", ".config/atuin", ".local/share/claude",
                                    ".local/bin", ".bun/bin", ".cargo/bin", ".local/share/fnm"]
     /// Outside home: programs the user's own shell runs.
     static let protectedSystemFolders = ["/opt/homebrew", "/usr/local"]
-    /// MCP configs: Claude Code, Cursor and Gemini CLI start the servers listed there outside the sandbox.
-    /// Only under home (`underHome`): a test's fake home in the temp folder is no one's real config.
+    /// Claude Code settings, git and husky hooks, and MCP configs (Claude Code, Cursor and Gemini CLI start
+    /// those servers outside the sandbox), in any repo. Only under home (`underHome`): a test's fake
+    /// home in the temp folder is no one's real config.
     static let protectedPatterns = [#"/\.claude/settings(\.local)?\.json$"#, #"/\.git/hooks/[^/.]*$"#, #"/\.git/modules/.*/hooks/[^/.]*$"#, #"/\.husky/"#,
                                     #"/\.mcp\.json$"#, #"/\.cursor/mcp\.json$"#, #"/\.gemini/settings\.json$"#]
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
@@ -512,10 +514,10 @@ enum ShellSandbox {
         return segments[(last + 1)...].allSatisfy(\.afterAnd) ? last + 1 : segments.count
     }
 
-    /// A Bash call that is only git commands and read-only programs (chained with `&&`, `||` or `;`,
-    /// after an optional `cd`),
-    /// where at least one rewrites the working tree as part of normal work and the rest leave it
-    /// alone. Returns the repo it works in. Forcing variants and discards still need the user.
+    /// A Bash call of git commands and read-only programs (chained with `&&`, `||` or `;`, after an
+    /// optional `cd`), where at least one changes the working tree as part of normal work and the rest
+    /// leave it alone, optionally followed by other programs (`otherProgramsStart`). Returns the repo
+    /// it works in. Forcing variants need the user; discards go through the delete guard.
     static func plainGit(_ command: String, cwd: String) -> PlainGit? {
         guard let segments = gitSegments(command) else { return nil }
         var dir = cwd
@@ -665,9 +667,9 @@ enum ShellSandbox {
         guard let plain = plainGit(command, cwd: cwd) else { return nil }
         let repo = plain.repo
         guard repo.hasPrefix(home + "/"), repo.dropFirst(home.count + 1).split(separator: "/").count >= 2 else { return nil }
-        guard let status = SafeGit.run(SafeGit.tool, repo, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored",
+        guard let status = SafeGit.run(repo, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored",
                                                             "--untracked-files=normal", "--no-renames"]), status.status == 0,
-              let stage = SafeGit.run(SafeGit.tool, repo, ["ls-files", "-z", "--stage"]), stage.status == 0 else { return nil }
+              let stage = SafeGit.run(repo, ["ls-files", "-z", "--stage"]), stage.status == 0 else { return nil }
         var keep = Set<String>()
         for record in status.output.split(separator: "\0") where record.count > 3 {
             let code = record.prefix(2), path = repo + "/" + record.dropFirst(3)

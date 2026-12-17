@@ -99,30 +99,9 @@ enum RestorableDeletes {
         return Date(timeIntervalSince1970: TimeInterval(st.st_birthtimespec.tv_sec))
     }
 
-    /// `SafeGit`'s read, with a deadline: a huge or broken repo must not hold up the hook.
     private static func git(_ dir: String, _ args: [String], deadline: Date) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", DeleteGuard.sandboxProfile(writable: "/var/empty/keyling-none"), SafeGit.tool, "-C", dir]
-            + SafeGit.off + ["--literal-pathspecs"] + args
-        p.environment = SafeGit.environment
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        var data = Data()
-        let read = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            data = pipe.fileHandleForReading.readDataToEndOfFile()
-            read.signal()
-        }
-        guard read.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success else {
-            p.terminate()
-            return nil
-        }
-        p.waitUntilExit()
-        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+        guard let r = SafeGit.run(dir, ["--literal-pathspecs"] + args, deadline: deadline), r.status == 0 else { return nil }
+        return r.output
     }
 
     /// The nearest ancestor named `claude`: Claude Code, which runs this hook.
