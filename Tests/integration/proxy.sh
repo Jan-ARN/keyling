@@ -42,6 +42,9 @@ for _ in $(seq 50); do [[ -s $T/port ]] && break; sleep 0.1; done
 export KEYLING_DEBUG_FAKE_TOKEN=REALFAKE KEYLING_DEBUG_SUPPORT_DIR=$S
 export KEYLING_DEBUG_UPSTREAM=http://127.0.0.1:$(cat "$T/port")
 unset GH_TOKEN GITHUB_TOKEN KEYLING_NO_PROMPT DEVLOGIN_NO_PROMPT
+# This script stands in for Claude Code, so every caller below it is one Claude Code session
+# whatever really started it (Claude Code, a terminal, a CI runner).
+export KEYLING_DEBUG_CLAUDE_PID=$$
 
 fails=0
 pass() { echo "ok    $1"; }
@@ -58,14 +61,20 @@ export DL_SOCK=$S/gh.sock
 
 out=$("$BIN" exec gh -- api user 2>&1)
 expect "gh api user reaches upstream" "$out" '"login": ?"tester"'
+expect "the harness is a Claude Code caller wherever it runs" "$(tail -1 "$S/proxy.log")" ' claude-code '
 expect "upstream got the real token" "$(tail -1 "$T/upstream.log")" '"Authorization": "token REALFAKE"'
 
 "$BIN" exec gh -- api slow >/dev/null 2>&1 &
 SLOW=$!
 sleep 0.8
 GHPID=$(pgrep -f "$GH_REAL api slow" | head -1)
-ENV_OF_GH=$(ps -wwE -o command= -p "$GHPID" 2>/dev/null)
-expect "gh's environment holds only the capability" "$ENV_OF_GH" 'GH_TOKEN=klcap_[0-9a-f]{64}'
+# ps is setuid, so Keyling's own sandbox refuses it when an agent runs this; CI has no sandbox.
+ENV_OF_GH=$(ps -wwE -o command= -p "$GHPID" 2>"$T/ps.err")
+if grep -q "not permitted" "$T/ps.err"; then
+    echo "skip  gh's environment holds only the capability (ps not permitted here)"
+else
+    expect "gh's environment holds only the capability" "$ENV_OF_GH" 'GH_TOKEN=klcap_[0-9a-f]{64}'
+fi
 if grep -q REALFAKE <<<"$ENV_OF_GH"; then fail "real token absent from gh's environment"; else pass "real token absent from gh's environment"; fi
 CAP=$(grep -oE 'GH_TOKEN=klcap_[0-9a-f]{64}' <<<"$ENV_OF_GH" | head -1 | cut -d= -f2)
 wait "$SLOW"
@@ -100,6 +109,14 @@ expect "…naming the repo" "$(tail -1 "$S/prompts.log")" '^write to a/b for 12 
 p0=$(prompts)
 "$BIN" exec gh -- api -X POST repos/c/d/issues/1/comments -f body=x >/dev/null 2>&1
 expect "a write to another repo asks again" "$(( $(prompts) - p0 ))" '^1$'
+p0=$(prompts)
+writers=()
+for n in 1 2 3; do "$BIN" exec gh -- api -X POST repos/Par/Allel/issues/1/comments -f body=$n >/dev/null 2>&1 & writers+=($!); done
+wait "${writers[@]}"
+expect "parallel first writes to one repo share one prompt" "$(( $(prompts) - p0 ))" '^1$'
+p0=$(prompts)
+"$BIN" exec gh -- api -X POST repos/par/allel/issues/1/comments -f body=x >/dev/null 2>&1
+expect "…and the repo's name is compared without case" "$(( $(prompts) - p0 ))" '^0$'
 comment='mutation($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }'
 p0=$(prompts)
 "$BIN" exec gh -- api graphql -f query="$comment" -f 'input[subjectId]=N:a/b' -f 'input[body]=x' >/dev/null 2>&1

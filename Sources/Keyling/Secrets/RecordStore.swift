@@ -122,11 +122,14 @@ struct KeychainRecordStore: RecordStore {
         var q = try LoginKeychain.forAdding(query(id))
         q[kSecValueData as String] = data
         q[kSecAttrGeneric as String] = revision
-        // Matches the label of the items already stored.
-        q[kSecAttrLabel as String] = "Dev Login secret: \(id)"
+        q[kSecAttrLabel as String] = Self.label(id)
         let status = SecItemAdd(q as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainError(status) }
     }
+
+    /// What Keychain Access shows for a new item. Items saved before keep their "Dev Login secret" label;
+    /// lookups go by service and account, so both work.
+    static func label(_ id: String) -> String { "Keyling secret: \(id)" }
 
     func delete(_ id: String) throws {
         let status = SecItemDelete(try LoginKeychain.pinned(query(id)) as CFDictionary)

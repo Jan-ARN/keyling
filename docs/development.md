@@ -2,8 +2,7 @@
 
 Keyling is one Swift package: the module `Keyling` in `Sources/Keyling` (in folders by area:
 `Proxy`, `Watch`, `Sandbox`, `Secrets`, `Fill`, `Alerts`, `Updates`, `UI`), its tests in
-`Tests/KeylingTests`, and the product and binary `keyling`. Some stored names keep the old
-DevLogin name on purpose (see [Old names](#old-names)).
+`Tests/KeylingTests`, and the product and binary `keyling`.
 New here? Start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Build
@@ -58,12 +57,3 @@ Profiles, tools and Watch rules for your own private APIs belong in an add-on, n
 [Add-ons](add-ons.md).
 
 Brand icons are path data from Simple Icons (CC0); the trademarks belong to their owners.
-
-## Old names
-
-Keyling was called DevLogin. Some stored names still say so: the keychain services `dev-login`
-and `dev-login-secret`. Settings, sockets and the gh config are in
-`~/Library/Application Support/Keyling`; the first run of any Keyling process renames the old
-`DevLogin` folder to it in one step (if it can't, it keeps using the old one). Logs are in
-`~/Library/Logs/Keyling`; the first run moves secrets.log over from `~/Library/Logs/DevLogin`.
-The variables are `KEYLING_*`; the old `DEVLOGIN_*` names are still read.

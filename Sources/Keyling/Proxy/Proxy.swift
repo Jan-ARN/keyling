@@ -231,22 +231,24 @@ enum Proxy {
         let lasts = key.grantee.callerClass == .claudeCode ? " for 12 h in every Claude Code session" : " until the grant ends"
         let what = repos.map { "write to " + $0.sorted().joined(separator: ", ") + lasts }
             ?? "write with \(unplaced) to a repo Keyling can't name"
+        // A parallel write to the same repo waits for this prompt's answer instead of asking again.
         try confirmOrQueue(what, rule: "first-write", session: session, head: head, request: request, profile: profile,
-                           authorization: authorization)
+                           authorization: authorization, satisfied: { repos.map { AgentServer.grants.hasWritten(key, $0) } ?? false })
         if let repos { AgentServer.grants.noteWritten(key, repos, approved: true) }
     }
 
     /// Touch ID for `what`, unless the user is away: then the request goes into the queue if it can
     /// wait, or is refused at once. A prompt nobody answered counts as away; one the user denied doesn't.
     private static func confirmOrQueue(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead,
-                                       request: ProxyRequest, profile: ProxyProfile, authorization: String?) throws {
+                                       request: ProxyRequest, profile: ProxyProfile, authorization: String?,
+                                       satisfied: () -> Bool = { false }) throws {
         let alerts = AgentServer.alerts
         if let refusal = awayRefusal(session.id, caller: session.caller.callerClass, alerts: alerts, needs: what) {
             throw queueInstead(refusal, request, profile: profile, session: session, authorization: authorization)
         }
         let asked = Date()
         do {
-            try confirm(what, rule: rule, session: session, head: head)
+            try confirm(what, rule: rule, session: session, head: head, satisfied: satisfied)
         } catch let refusal as ProxyRefusal {
             guard refusal.cause == .needsUser else { throw refusal }
             alerts.unlockPromptFailed(session.id, asked: asked)
@@ -270,7 +272,8 @@ enum Proxy {
     }
 
     /// One Touch ID for this request alone, naming `what`.
-    private static func confirm(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead) throws {
+    private static func confirm(_ what: String, rule: String, session: SessionTable.Session, head: HTTPRequestHead,
+                                satisfied: () -> Bool = { false }) throws {
         guard !session.noPrompt else {
             throw ProxyRefusal(403, "\(rule):background", "blocked by Keyling: \(rule) needs Touch ID, and this call may not ask (KEYLING_NO_PROMPT)")
         }
@@ -279,7 +282,7 @@ enum Proxy {
         let waiting = "step-up:\(UUID().uuidString)"
         AgentServer.alerts.begin(waiting, kind: .touchID, caller: session.caller, pid: session.pid)
         do {
-            try AgentServer.broker.run(waiting) { try TouchID.confirm(reason) }
+            try AgentServer.broker.run(waiting, satisfied: satisfied) { try TouchID.confirm(reason) }
             AgentServer.alerts.end(waiting, approved: true)
         } catch {
             AgentServer.alerts.end(waiting, approved: false)

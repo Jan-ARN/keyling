@@ -29,46 +29,24 @@ open each login once, allow Keyling in Accessibility again and turn Launch at Lo
 
 ## Claude Code
 
-Add this to `~/.claude/settings.json` (use full paths: hooks run with a fixed `PATH`):
+Pick how Keyling guards Claude Code:
 
-```json
-{
-  "env": { "CLAUDE_CODE_SHELL_PREFIX": "/Users/<you>/.local/bin/keyling-shell" },
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling delete-guard" }] }
-    ],
-    "PostToolUse": [
-      { "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
-    ],
-    "PostToolUseFailure": [
-      { "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "~/.local/bin/keyling sandbox-hint", "timeout": 5 }] }
-    ],
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "~/.local/bin/keyling prompt-check" }] }
-    ]
-  }
-}
+| Mode | What it protects | What it costs |
+|---|---|---|
+| **Sandbox** (recommended) | Every Bash call runs in a macOS sandbox. Deletes in your code folders (`~/workspace` unless you pick others) need a pass: silent when git can restore the files or the agent made them, a popup otherwise. Keys, `~/.ssh`, `~/.aws`, gh's config and `.env` files can't be read, and the agent can't change its own settings or hooks. Stops prompts that contain a key. | Some tools hit "Operation not permitted"; Keyling tells the agent the allowed way, and you free a generated folder with `keyling sandbox allow <folder>`. Claude Code's Read, Grep and Glob tools run outside it. |
+| **Popup only** | Asks before a delete it can preview (`rm`, `find -delete`, `git clean`, `reset --hard`), except files git can restore, new untracked files and `.claude/worktrees/`. Stops prompts that contain a key. | A delete it can't preview, such as a script that deletes, runs and is only logged. Nothing stops reads of your keys. |
+| **Off** | Nothing in Claude Code. gh, secrets, logins and Watch work as in the other modes. | Nothing stands between the agent and your files. |
+
+Run in your own terminal, not in Claude Code:
+
+```sh
+keyling setup claude                 # sandbox; or --mode popup, --mode off
 ```
 
-- `CLAUDE_CODE_SHELL_PREFIX` sandboxes every Bash command.
-- `delete-guard` asks you before a delete.
-- `sandbox-hint` tells the agent when an "Operation not permitted" came from Keyling.
-- `prompt-check` stops prompts that contain a key.
-
-Once the sandbox runs, an agent can't change this file. Edit it yourself, outside Claude Code.
-
-**Popup only.** Run `keyling sandbox off` (or leave out the `env` line) and `keyling-shell` is off: no sandbox, git works as
-usual, and `delete-guard` still asks before a delete whose files its preview can list (`rm`,
-`find -delete`, `git clean`, `reset --hard`). It doesn't ask when git can restore every file
-(tracked and unchanged), when the files are new and untracked (made in the last 24 hours, while
-Claude Code runs), or for anything under `.claude/worktrees/`. A delete it can't list, such as a
-script that deletes, runs: it is logged as `allowed-unknown` in `delete-guard.log`, with at most
-one notification a minute. It can't stop a delete hidden in a program it doesn't recognise; the
-sandbox can.
+It lists what it adds to or removes from `~/.claude/settings.json` and asks first; the rest of the
+file stays as it is. Restart open Claude Code sessions afterwards. `keyling sandbox off` and
+`keyling sandbox on` switch between sandbox and popup only later. The menu bar menu shows the
+current mode. Once the sandbox runs, an agent can't change this file.
 
 To tell your agent what to do when Keyling blocks it, see [For agents](agents.md).
 
@@ -80,8 +58,9 @@ Run once, in Terminal:
 scripts/setup-proxy.sh <your GitHub login>
 ```
 
-It installs Keyling, moves your gh token into Keyling (one Touch ID), offers to delete gh's old
-copy and lists what to check by hand. From then on `gh` is a small wrapper and never holds the
+It installs Keyling if this checkout's build isn't installed yet, moves your gh token into
+Keyling (one Touch ID), offers to delete gh's old copy and lists what to check by hand. Use a
+fine-grained token with the permissions in [The gh token](secrets-and-gh.md#the-gh-token). From then on `gh` is a small wrapper and never holds the
 token. `keyling check-touch-id` confirms the background agent can show Touch ID, which merges and
 releases need.
 
@@ -101,3 +80,13 @@ keyling status     # short form: agent, keychain, what is unlocked
 `keyling uninstall` lists what it removes and asks first: the app, the links in `~/.local/bin`,
 the gh wrapper, the login item and Keyling's entries in `~/.claude/settings.json`. Stored logins,
 secrets, settings and logs stay unless you add `--purge`.
+
+## Upgrading from DevLogin
+
+Keyling was called DevLogin, and an existing install keeps working. Stored logins and secrets keep
+their keychain services (`dev-login`, `dev-login-secret`), and items saved before the rename keep
+their "Dev Login" labels in Keychain Access. The first run moves the `DevLogin` folders in
+`~/Library/Application Support` and `~/Library/Logs` to `Keyling`. `DEVLOGIN_*` variables are still
+read, and `./build.sh install` keeps an existing `~/.local/bin/devlogin` link up to date. An add-on
+made for the old module moves its files from `Sources/devlogin/` and `Tests/devloginTests/` to
+`Sources/Keyling/` and `Tests/KeylingTests/` and imports `Keyling`.

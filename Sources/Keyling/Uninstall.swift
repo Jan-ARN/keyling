@@ -43,7 +43,7 @@ enum Uninstall {
         let settings = home + "/.claude/settings.json"
         if kind(settings) != .missing {
             // Read through a link (only writing through one is refused).
-            switch FileManager.default.contents(atPath: settings).map(ClaudeSettings.removingKeyling) {
+            switch FileManager.default.contents(atPath: settings).map { ClaudeSettings.removingKeyling($0) } {
             case .some(.unchanged): break
             case .some(.edited) where kind(settings) == .file && isDirect(settings): steps.append(.claudeSettings(settings))
             default:
@@ -254,15 +254,24 @@ enum ClaudeSettings {
         case unchanged
     }
 
+    /// Which entries a cut takes: env variables, and hooks by event, their group's matcher and the hook.
+    struct Selection {
+        var env: (_ key: String, _ value: JSONSpan) -> Bool
+        var hook: (_ event: String, _ matcher: String?, _ hook: JSONSpan) -> Bool
+
+        /// Every entry that is Keyling's: what uninstall removes.
+        static let keyling = Selection(env: { key, value in isOwnPrefix(key, value) }, hook: { _, _, hook in isOwnHook(hook) })
+    }
+
     /// nil when the data is not a JSON object.
-    static func removingKeyling(_ data: Data) -> Edit? {
+    static func removingKeyling(_ data: Data, _ selection: Selection = .keyling) -> Edit? {
         guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return nil }
         var bytes = [UInt8](data)
         var changed = false
         // One cut per pass, the outermost first, so a container Keyling filled alone goes as a whole.
         for _ in 0..<1000 {
             var parser = JSONSpanParser(bytes: bytes)
-            guard let root = try? parser.parse(), let cut = nextCut(root) else { break }
+            guard let root = try? parser.parse(), let cut = nextCut(root, selection) else { break }
             bytes.removeSubrange(cut)
             changed = true
         }
@@ -277,10 +286,15 @@ enum ClaudeSettings {
             throw CLIError("changed since the list was shown; left alone")
         }
         guard case .edited(let edited)? = removingKeyling(data) else { return }
+        try write(edited, to: path)
+    }
+
+    /// Writes next to `path` and renames over it, keeping the old file's mode (0600 for a new one).
+    static func write(_ data: Data, to path: String) throws {
         let mode = (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) ?? 0o600
-        let temporary = path + ".keyling-uninstall"
+        let temporary = path + ".keyling-edit"
         unlink(temporary)
-        guard FileManager.default.createFile(atPath: temporary, contents: edited, attributes: [.posixPermissions: mode]) else {
+        guard FileManager.default.createFile(atPath: temporary, contents: data, attributes: [.posixPermissions: mode]) else {
             throw CLIError("could not write \(temporary)")
         }
         guard rename(temporary, path) == 0 else {
@@ -294,26 +308,28 @@ enum ClaudeSettings {
         (value as NSString).lastPathComponent == ShellSandbox.executableName
     }
 
-    /// The byte range of the outermost Keyling entry, or nil when none is left.
-    static func nextCut(_ root: JSONSpan) -> Range<Int>? {
+    /// The byte range of the outermost selected entry, or nil when none is left.
+    static func nextCut(_ root: JSONSpan, _ selection: Selection = .keyling) -> Range<Int>? {
         guard case .object(let members, _) = root else { return nil }
         for (i, member) in members.enumerated() {
             switch member.key {
             case "env":
                 guard case .object(let variables, _) = member.value else { continue }
-                let owned = variables.map { $0.key == Doctor.shellPrefixKey && isOwnPrefix($0.value) }
+                let owned = variables.map { selection.env($0.key, $0.value) }
                 if allOwned(owned) { return JSONSpan.removal(of: i, in: root) }
                 if let v = owned.firstIndex(of: true) { return JSONSpan.removal(of: v, in: member.value) }
             case "hooks":
                 guard case .object(let events, _) = member.value else { continue }
-                if allOwned(events.map { isOwnEvent($0.value) }) { return JSONSpan.removal(of: i, in: root) }
+                if allOwned(events.map { isOwnEvent($0.key, $0.value, selection) }) { return JSONSpan.removal(of: i, in: root) }
                 for (e, event) in events.enumerated() {
-                    if isOwnEvent(event.value) { return JSONSpan.removal(of: e, in: member.value) }
+                    if isOwnEvent(event.key, event.value, selection) { return JSONSpan.removal(of: e, in: member.value) }
                     guard case .array(let groups, _) = event.value else { continue }
                     for (g, group) in groups.enumerated() {
-                        if isOwnGroup(group) { return JSONSpan.removal(of: g, in: event.value) }
+                        if isOwnGroup(event.key, group, selection) { return JSONSpan.removal(of: g, in: event.value) }
                         guard let hooks = group.member("hooks"), case .array(let entries, _) = hooks else { continue }
-                        if let h = entries.firstIndex(where: isOwnHook) { return JSONSpan.removal(of: h, in: hooks) }
+                        if let h = entries.firstIndex(where: { selection.hook(event.key, matcher(group), $0) }) {
+                            return JSONSpan.removal(of: h, in: hooks)
+                        }
                     }
                 }
             default: continue
@@ -325,24 +341,34 @@ enum ClaudeSettings {
     /// An empty container was not Keyling's to remove, so it never counts as all Keyling's.
     private static func allOwned(_ owned: [Bool]) -> Bool { !owned.isEmpty && !owned.contains(false) }
 
-    private static func isOwnPrefix(_ value: JSONSpan) -> Bool {
-        if case .string(let path, _) = value { return isKeylingShellPrefix(path) }
-        return false
+    /// The shell prefix, or the copy `keyling sandbox off` set aside, naming keyling-shell.
+    static func isOwnPrefix(_ key: String, _ value: JSONSpan) -> Bool {
+        guard key == Doctor.shellPrefixKey || key == SandboxCLI.parkedKey, case .string(let path, _) = value else { return false }
+        return isKeylingShellPrefix(path)
     }
 
-    private static func isOwnEvent(_ event: JSONSpan) -> Bool {
+    static func matcher(_ group: JSONSpan) -> String? {
+        if case .string(let text, _)? = group.member("matcher") { return text }
+        return nil
+    }
+
+    private static func isOwnEvent(_ name: String, _ event: JSONSpan, _ selection: Selection) -> Bool {
         guard case .array(let groups, _) = event else { return false }
-        return allOwned(groups.map(isOwnGroup))
+        return allOwned(groups.map { isOwnGroup(name, $0, selection) })
     }
 
-    private static func isOwnGroup(_ group: JSONSpan) -> Bool {
+    private static func isOwnGroup(_ event: String, _ group: JSONSpan, _ selection: Selection) -> Bool {
         guard case .array(let entries, _)? = group.member("hooks") else { return false }
-        return allOwned(entries.map(isOwnHook))
+        return allOwned(entries.map { selection.hook(event, matcher(group), $0) })
     }
 
-    private static func isOwnHook(_ hook: JSONSpan) -> Bool {
-        guard case .string(let command, _)? = hook.member("command") else { return false }
-        return Doctor.keylingHook(command) != nil
+    static func hookCommand(_ hook: JSONSpan) -> String? {
+        if case .string(let command, _)? = hook.member("command") { return command }
+        return nil
+    }
+
+    static func isOwnHook(_ hook: JSONSpan) -> Bool {
+        hookCommand(hook).flatMap(Doctor.keylingHook) != nil
     }
 }
 

@@ -32,6 +32,9 @@ enum DebugSeams {
     /// The harness's stand-in for nobody at the Mac: while `<support>/debug-away` exists the screen
     /// counts as locked and no prompt is answered.
     static var isAway: Bool { harness && FileManager.default.fileExists(atPath: Support.path("debug-away")) }
+    /// The process the harness treats as Claude Code, so its callers are the same class wherever
+    /// the test runs (under Claude Code, in a terminal, on a CI runner).
+    static let claudeCodePid: pid_t? = harness ? KeylingEnv.value("DEBUG_CLAUDE_PID", in: env).flatMap { pid_t($0) } : nil
     /// The harness's stand-in for a Touch ID prompt: one line in prompts.log, so it can count them.
     static func notePrompt(_ reason: String) {
         AppendLog.write(PromptText.clean(reason) + "\n", to: Support.path("prompts.log"))
@@ -68,6 +71,7 @@ enum DebugSeams {
     static let skipStaticPin = false
     static let harness = false
     static let isAway = false
+    static let claudeCodePid: pid_t? = nil
     static let forwardedEnvironment: [String] = []
     static func refuseHalfConfigured() {}
     static func notePrompt(_ reason: String) {}

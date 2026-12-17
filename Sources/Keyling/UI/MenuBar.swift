@@ -187,6 +187,7 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
+        menu.addItem(ClaudeCodeModeItem.make())
         let watch = WatchCenter.shared
         menu.addItem(disabled("Watch · \(watch.summary)"))
         for detector in WatchDetector.allCases where detector != .decoys && !watch.snapshot.settings.isOn(detector) {

@@ -11,7 +11,7 @@ certificate for this: `swift build` is enough. `./build.sh` is only for installi
 of your own ([Set up](docs/setup.md)).
 
 Before you change code, read [Development](docs/development.md) (render checks, the integration
-test, old names) and [SECURITY.md](SECURITY.md) with the [security pages](docs/README.md#security):
+test) and [SECURITY.md](SECURITY.md) with the [security pages](docs/README.md#security):
 most of Keyling is a security boundary, and those pages say what each part must keep refusing.
 
 ## Pull requests

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox"]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox", "setup"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -53,7 +53,7 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 """
 
 /// Every command's usage, for `keyling help` and `--help`.
-var fullUsage: String { usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
+var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
 
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
@@ -241,6 +241,7 @@ struct CommandArgs {
         AgentRules.command: ([], ["json"]),
         "notify": ([], []),
         "uninstall": ([], ["yes", "purge"]),
+        "setup": (["mode"], ["yes"]),
     ]
 
     init() {}
@@ -302,6 +303,7 @@ func runCLI(_ raw: [String]) -> Int32 {
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         case "uninstall": try Uninstall.main(args)
         case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")
+        case "setup": try ClaudeSetup.main(args)
         default: print(fullUsage)
         }
         return 0
