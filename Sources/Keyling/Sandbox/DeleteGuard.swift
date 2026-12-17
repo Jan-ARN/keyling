@@ -366,7 +366,7 @@ enum DeleteGuard {
       exit 0
     fi
     top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
-    discard=0; paths=(); dashes=0; words=(); skip=0; action=
+    discard=0; paths=(); dashes=0; words=(); skip=0; action=; fromIndex=0; merge=0
     if [[ $sub == rm && " ${rest[*]} " != *" --cached "* ]]; then
       for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; elif [[ $a != -* ]]; then paths+=("$a"); fi; done
       (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" ls-files -z --full-name -- "${paths[@]}") 2>/dev/null | while IFS= read -r -d '' p; do
@@ -385,8 +385,9 @@ enum DeleteGuard {
     # Discards: the changed files they would overwrite with the committed version.
     case $sub in
       reset) for a in "${rest[@]}"; do [[ $a == --hard ]] && discard=1; done;;
-      restore) discard=1
+      restore) discard=1; fromIndex=1
         for a in "${rest[@]}"; do case $a in --staged|-S) discard=0;; esac; done
+        for a in "${rest[@]}"; do case $a in --staged|-S|--source*|-s*) fromIndex=0;; -m|--merge) merge=1;; esac; done
         for a in "${rest[@]}"; do case $a in --worktree|-W) discard=1;; -*) ;; *) paths+=("$a");; esac; done;;
       checkout|switch)
         for a in "${rest[@]}"; do
@@ -395,19 +396,29 @@ enum DeleteGuard {
           case $a in
             --) dashes=1; discard=1;;
             -f|--force|--discard-changes) discard=1;;
+            -m|--merge) merge=1;;
             -b|-B|-c|-C|--orphan) skip=1;;
             -*) ;;
             *) words+=("$a");;
           esac
         done
         # git's own rule: the first word is a commit if it names one; what follows are paths.
+        # Paths with no commit before them come from the index.
         if [[ $sub == checkout ]] && (( ! dashes && ${#words[@]} )); then
-          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && words=("${words[@]:1}")
+          fromIndex=1
+          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && { words=("${words[@]:1}"); fromIndex=0; }
           (( ${#words[@]} )) && { paths=("${words[@]}"); discard=1; }
+        elif [[ $sub == checkout ]] && (( dashes && ! ${#words[@]} )); then
+          fromIndex=1
         fi;;
     esac
+    # From the index only unstaged changes are lost. A conflicted file holds git's markers, which
+    # `checkout --ours/--theirs` replaces and `checkout -m` brings back, so it is not counted;
+    # -m itself overwrites whatever was resolved by hand, so it is.
+    against=(HEAD); conflicted=; (( fromIndex && ! merge )) && against=()
     if (( discard )); then
-      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only HEAD -- "${paths[@]}") 2>/dev/null | while IFS= read -r p; do
+      (( fromIndex && ! merge )) && conflicted=$(cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only --diff-filter=U -- "${paths[@]}" 2>/dev/null)
+      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only "${against[@]}" -- "${paths[@]}") 2>/dev/null | sort -u | grep -vxF -e "$conflicted" | while IFS= read -r p; do
         printf 'git %s\t%s\t%s\0' "$sub" "$top" "$p" >> "$KEYLING_DELETE_LOG"
       done
       exit 0
