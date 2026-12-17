@@ -159,10 +159,10 @@ final class GrantStore {
         }
     }
 
-    /// Only Claude Code sessions share: another agent or an unknown program may be anything.
     /// GitHub names are case-insensitive: "Jan-ARN/x" and "jan-arn/x" are one repo.
     private static func canonical(_ repos: Set<String>) -> Set<String> { Set(repos.map { $0.lowercased() }) }
 
+    /// Only Claude Code sessions share: another agent or an unknown program may be anything.
     private func approve(_ key: Key, _ repos: Set<String>) {
         guard key.grantee.callerClass == .claudeCode else { return }
         for repo in repos { repoApprovals[RepoKey(id: key.id, digest: key.digest, repo: repo)] = now() }
