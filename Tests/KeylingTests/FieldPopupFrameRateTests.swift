@@ -170,6 +170,9 @@ final class FieldPopupCPUBisectTests: XCTestCase {
         let start = Date()
         let parts: [(String, AnyView)] = [
             ("popup, separate hosting text", popup(SeparateHosting(environment: EnvironmentValues(), content: Text("x")).frame(height: 18))),
+            ("field moving", AnyView(LivingField(mood: .locked, lens: UnitPoint(x: 0.5, y: 0.2), lensHeight: 80).frame(width: 420, height: 450)
+                .environment(\.appearsActive, true).environment(\.assumesWindowVisible, true))),
+            ("animation timeline alone", AnyView(TimelineView(.animation(minimumInterval: 1 / 30)) { c in Text(c.date.description) }.frame(width: 420, height: 300))),
             ("timer alone", AnyView(TimerText().frame(width: 420, height: 300))),
             ("periodic alone", AnyView(TimelineView(.periodic(from: start, by: 0.25)) { c in Text(c.date.description) }.frame(width: 420, height: 300))),
             ("periodic beside field", AnyView(ZStack { LivingField(mood: .locked, lens: UnitPoint(x: 0.5, y: 0.2), lensHeight: 80); TimelineView(.periodic(from: start, by: 0.25)) { c in Text(c.date.description) } }.frame(width: 420, height: 300))),
