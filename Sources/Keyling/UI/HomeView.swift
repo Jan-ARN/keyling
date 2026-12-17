@@ -112,7 +112,7 @@ struct HomeView: View {
                            startRadius: 0, endRadius: height * 0.75)
         }
         .card()
-        .animation(.easeInOut(duration: 0.3), value: headline)
+        .animation(Motion.fade, value: headline)
     }
 
     @ViewBuilder
@@ -246,7 +246,7 @@ struct StatCard<Content: View>: View {
         }
         .buttonStyle(.plain)
         .offset(y: hovering ? -1 : 0)
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
+        .onHover { h in withAnimation(Motion.quick) { hovering = h } }
     }
 }
 

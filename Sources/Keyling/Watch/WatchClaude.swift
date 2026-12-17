@@ -336,9 +336,9 @@ struct ClaudeAnswerBox: View {
         .scaleEffect(shown || reduceMotion ? 1 : 0.97, anchor: .top)
         .opacity(shown ? 1 : 0)
         .onAppear {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.78)) { shown = true }
+            withAnimation(Motion.change) { shown = true }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.8), value: state)
+        .animation(Motion.change, value: state)
     }
 
     private var title: String {
@@ -357,7 +357,7 @@ struct ClaudeAnswerBox: View {
                 .transition(.opacity)
         case .answered(let answer):
             TypedText(text: answer.text.isEmpty ? "Claude gave no reason." : answer.text)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.arrive)
         case .failed(let why):
             Text(verbatim: why)
                 .font(.system(size: 12.5))

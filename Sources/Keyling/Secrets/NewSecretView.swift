@@ -93,7 +93,7 @@ struct NewSecretView: View {
 
     private func add() {
         if validationError != nil {
-            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+            withAnimation(Motion.shake) { shake += 1 }
             return
         }
         let ok = store.perform {

@@ -39,7 +39,7 @@ struct WatchView: View {
                     if snapshot.events.isEmpty { quiet } else { header }
                     if claude.target == .log, let state = claude.state {
                         ClaudeAnswerBox(state: state, onClose: claude.dismiss)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(.arrive)
                     }
                     if let paused = center.snoozeText {
                         Banner(text: paused, systemImage: "bell.slash", color: .orange)
@@ -63,14 +63,14 @@ struct WatchView: View {
             .task(id: page) {
                 guard page == .checks, let focus else { return }
                 try? await Task.sleep(for: .milliseconds(80))
-                withAnimation { scroller.scrollTo(focus, anchor: .top) }
+                withAnimation(Motion.change) { scroller.scrollTo(focus, anchor: .top) }
             }
         }
         .onAppear { center.acknowledge() }
         // New alerts while the user is looking at this screen need no red icon; in the background they do.
         .onChange(of: center.snapshot.unseenAlerts) { if NSApp.isActive { center.acknowledge() } }
-        .animation(.easeInOut(duration: 0.2), value: page)
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: claude.target)
+        .animation(Motion.quick, value: page)
+        .animation(Motion.change, value: claude.target)
     }
 
     private func openPage(_ page: Page, _ detector: WatchDetector?) {
@@ -275,7 +275,7 @@ struct WatchLog: View {
             }
         }
         .card()
-        .animation(.easeInOut(duration: 0.18), value: expanded)
+        .animation(Motion.change, value: expanded)
     }
 
     private var bar: some View {

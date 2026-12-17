@@ -17,13 +17,6 @@ struct ToastView: View {
     }
 }
 
-struct Shake: GeometryEffect {
-    var animatableData: CGFloat
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: 5 * sin(animatableData * .pi * 6), y: 0))
-    }
-}
-
 /// The page background behind the detail pane with a slow accent glow, and a faint hint of the
 /// selection's state (an environment, or the accent while a secret is unlocked). The glow drifts
 /// briefly, then holds still.
