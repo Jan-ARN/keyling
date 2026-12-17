@@ -127,7 +127,7 @@ enum WatchBrew {
         let known = Set(previous ?? [])
         let fresh = issues.filter { !known.contains($0.id) }
         guard !fresh.isEmpty else { return nil }
-        return WatchEvent(date: now, detector: .switches, severity: .info,
+        return WatchEvent(date: now, detector: .installs, severity: .info,
                           title: fresh.count == 1 ? "Homebrew hardening is not set" : "Homebrew hardening is not set (\(fresh.count) things)",
                           detail: fresh.map(\.fix).joined(separator: " "))
     }

@@ -29,7 +29,7 @@ struct QueueEntry: Codable, Equatable, Identifiable {
 }
 
 /// The queue file, `<support>/github-queue.json` (0600). Only the agent writes it; the app reads it.
-/// The sandbox keeps agents from writing it, so an entry can't change between the user seeing it
+/// With the sandbox on, agents can't write it, so an entry can't change between the user seeing it
 /// and approving it. Ids are never reused.
 struct QueueFile: Codable, Equatable {
     var nextId = 1
@@ -62,10 +62,12 @@ struct QueueFile: Codable, Equatable {
 /// The agent's side of the queue: adds what an agent asked for while the user was away, and runs
 /// what the user approved.
 final class GitHubQueue {
-    /// More waiting entries than this are refused as today: a looping agent can't bury the list.
+    /// Beyond this many waiting entries an action is refused, as without the queue: a looping agent can't bury the list.
     static let maxWaiting = 30
 
     private let lock = NSLock()
+    /// Ids being sent now: a second approval (the menu and the CLI at once) can't send them again.
+    private var running: Set<Int> = []
     private let path: String
     private let now: () -> Date
     private let log: (QueueEntry, QueueEntry.Outcome.Kind, _ status: Int) -> Void
@@ -124,8 +126,8 @@ final class GitHubQueue {
         if let recorded { log(recorded, kind, status) }
     }
 
-    /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. The prompt
-    /// names every action. Returns the entries with their outcomes.
+    /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. Returns the
+    /// entries with their outcomes.
     /// `who`: the caller that sent the approval, named in the prompt.
     func approve(_ ids: Set<Int>, by who: String, runner: QueueRunner = .live) throws -> [QueueEntry] {
         let chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
@@ -142,7 +144,10 @@ final class GitHubQueue {
             }
             guard !current.isEmpty else { continue }
             let authorization = try runner.unlock(record, PromptText.touchID("approve " + Self.reason(current), by: who))
-            for entry in current {
+            // The prompt may have stood open a while: what was rejected or run meanwhile stays as it is.
+            let claimed = claim(current.map(\.id))
+            defer { lock.withLock { running.subtract(claimed) } }
+            for entry in current where claimed.contains(entry.id) {
                 let (kind, text, status) = Self.run(entry, policy: policy, authorization: authorization, runner: runner)
                 self.record(entry.id, kind, text, status: status)
             }
@@ -150,9 +155,20 @@ final class GitHubQueue {
         return entries.filter { ids.contains($0.id) }
     }
 
+    private func claim(_ ids: [Int]) -> Set<Int> {
+        lock.withLock {
+            let waiting = Set(QueueFile.load(from: path, now: now()).waiting.map(\.id))
+            let claimed = Set(ids).intersection(waiting).subtracting(running)
+            running.formUnion(claimed)
+            return claimed
+        }
+    }
+
+    /// The numbers first: the prompt cuts a long text, and every action must still be named.
     static func reason(_ entries: [QueueEntry]) -> String {
-        let what = entries.map(\.intent.summary).joined(separator: "; ")
-        return entries.count == 1 ? what : "\(entries.count) queued GitHub actions: \(what)"
+        guard entries.count > 1 else { return entries.map(\.intent.summary).joined() }
+        return "\(entries.count) queued GitHub actions (" + entries.map { "#\($0.id)" }.joined(separator: ", ") + "): "
+            + entries.map(\.intent.summary).joined(separator: "; ")
     }
 
     /// Checks again, then sends. The policy is the record's as it is now; a pull request that was

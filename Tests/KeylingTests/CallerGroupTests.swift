@@ -16,14 +16,6 @@ final class CallerGroupTests: XCTestCase {
                           "an unverified program named like a trusted one is another caller")
     }
 
-    func testUsedByNamesTheProgramAndWhoStartedIt() {
-        XCTAssertEqual(Callers.usedBy([L(name: "python3", verified: true), L(name: "node", verified: true), L(name: "zsh", verified: true),
-                                       L(name: "Ghostty", verified: true)]),
-                       "python3 (started by node ← zsh ← Ghostty)")
-        XCTAssertEqual(Callers.usedBy([L(name: "zsh", verified: true)]), "zsh")
-        XCTAssertEqual(Callers.usedBy([]), "unknown")
-    }
-
     func testUnlockUseIsRetired() {
         XCTAssertFalse(WatchSettings().isOn(.unlockUse))
         XCTAssertFalse(WatchDetector.allCases.contains(.unlockUse))

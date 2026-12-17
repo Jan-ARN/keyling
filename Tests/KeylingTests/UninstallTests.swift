@@ -132,7 +132,7 @@ final class UninstallPlanTests: XCTestCase {
         XCTAssertEqual(steps.first, .loginItem)
         XCTAssertTrue(Uninstall.perform(steps, home: home, system: system).ok)
         XCTAssertTrue(unregistered)
-        XCTAssertEqual(services, ["dev-login", "keyling-login", "keyling-login-hidden", "dev-login-secret"])
+        XCTAssertEqual(services, ["dev-login", "keyling-login", "keyling-login-hidden", "dev-login-secret", "keyling-discord-alert"])
         for gone in ["Library/Application Support/Keyling", "Library/Logs/Keyling"] {
             XCTAssertEqual(Uninstall.kind(home + "/" + gone), .missing, gone)
         }
@@ -149,6 +149,7 @@ final class UninstallPlanTests: XCTestCase {
         let steps = try Uninstall.plan(home: home, purge: true, loginItemRegistered: false)
         let removals = steps.filter { if case .skip = $0 { false } else if case .keychain = $0 { false } else { true } }
         XCTAssertEqual(removals, [], "only skips and keychain steps")
+        XCTAssertTrue(steps.contains(.keychain(service: DiscordWebhookStore.service)), "the alert webhook goes too")
         XCTAssertTrue(steps.contains(.skip(home + "/.local/bin/keyling", "leads to \(home)/elsewhere/real-keyling, not Keyling")))
         _ = Uninstall.perform(steps, home: home, system: Uninstall.System(unregisterLoginItem: {}, deleteKeychainItems: { _ in }))
         XCTAssertEqual(try String(contentsOfFile: home + "/elsewhere/precious.txt", encoding: .utf8), "keep")

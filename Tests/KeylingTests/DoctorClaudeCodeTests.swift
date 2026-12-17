@@ -42,6 +42,18 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(check(nil).state, .fix)
     }
 
+    func testOffModeIsOneLineNotAFix() {
+        func checks(_ settings: String?) -> [Doctor.Check] {
+            Doctor.claudeCodeChecks(settings.map { Data($0.utf8) }, home: home, installed: installed,
+                                    resolve: resolve([cli: installed]), isSigned: { _ in true })
+        }
+        XCTAssertEqual(checks(#"{"model":"x"}"#).map(\.state), [.info])
+        XCTAssertEqual(checks(nil).map(\.state), [.info])
+        XCTAssertEqual(checks("{ broken").map(\.state), [.fix], "a broken file is no choice")
+        let popup = #"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.local/bin/keyling delete-guard"}]}]}}"#
+        XCTAssertEqual(checks(popup).map(\.name), ["Prompt hook", "Shell sandbox", "Delete hook"], "popup mode still checks each hook")
+    }
+
     func testKeylingHookIsTheProgramAndItsFirstWord() {
         XCTAssertEqual(Doctor.keylingHook("\"/Users/a b/.local/bin/keyling\" delete-guard"), "delete-guard")
         XCTAssertEqual(Doctor.keylingHook("~/.local/bin/devlogin prompt-check"), "prompt-check")

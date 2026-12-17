@@ -24,32 +24,22 @@ protocol WatchNotifier {
 final class SystemWatchNotifier: NSObject, WatchNotifier, UNUserNotificationCenterDelegate {
     /// UNUserNotificationCenter needs an app bundle; it throws in tests and the bare DEBUG binary.
     static var bundled: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
-    private var bundled: Bool { Self.bundled }
 
     func start() {
-        guard bundled else { return }
+        guard Self.bundled else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
+    /// `didReceive` opens Watch for a tap on a banner whose `userInfo` says "watch".
     func post(title: String, body: String) {
-        deliver(title: title, body: body, userInfo: ["watch": true])
-    }
-
-    /// A banner that opens the app rather than Watch (a finished release).
-    func postPlain(title: String, body: String) {
-        deliver(title: title, body: body)
-    }
-
-    /// `didReceive` routes a tap by `userInfo`, and `willPresent` stays silent when there is no sound.
-    private func deliver(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
-        guard bundled else { return AgentNotify.log("\(title): \(body)") }
+        guard Self.bundled else { return AgentNotify.log("\(title): \(body)") }
         let content = UNMutableNotificationContent()
         content.title = PromptText.clean(title, cap: 80)
         content.body = PromptText.clean(body)
         content.sound = .default
-        content.userInfo = userInfo
+        content.userInfo = ["watch": true]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
@@ -442,15 +432,21 @@ final class Watcher {
 
     /// Claude Code hooks and MCP servers, editor tasks and extensions, git and ssh config. Same
     /// baseline, switch and allowlist as autostart entries.
+    /// Homebrew's files go by the installs switch, the rest by autostart; a switched-off kind keeps its baseline.
     func checkDevHooks(silent: Bool) {
-        guard settings.isOn(.autostart) else { return }
+        let autostartOn = settings.isOn(.autostart), installsOn = settings.isOn(.installs)
+        guard autostartOn || installsOn else { return }
         devHookPasses += 1
         let before = baseline
-        let (current, scope) = WatchDevHooks.collect(files: files, home: home, codeRoots: CodeFolders.absolute(home: home))
+        let (collected, collectedScope) = WatchDevHooks.collect(files: files, home: home, codeRoots: CodeFolders.absolute(home: home))
+        let scope = { (path: String) in
+            collectedScope(path) && (WatchDevHooks.brewKinds.contains(WatchDevHooks.kind(of: path)) ? installsOn : autostartOn)
+        }
+        let current = collected.filter { scope($0.key) }
         let result = WatchAutostart.diff(old: baseline.files, current: current, textPaths: Set(current.keys).union(baseline.files.keys.filter(scope)),
                                          scope: scope)
         baseline.files = result.files
-        // Kinds added in a later version (extension keys, Homebrew) learn silently once.
+        // Kinds added in a later version learn silently once.
         let quietKinds = (baseline.devHooksVersion ?? 1) < WatchDevHooks.baselineVersion ? WatchDevHooks.laterKinds : []
         baseline.devHooksVersion = WatchDevHooks.baselineVersion
         let binChanges = checkBrewBin(silent: silent || !quietKinds.isEmpty)
@@ -462,7 +458,7 @@ final class Watcher {
         for change in result.changes {
             let kind = WatchDevHooks.kind(of: change.path)
             if quietKinds.contains(kind) { continue }
-            // A baseline from before v6 has no pins: learn them without an alert.
+            // An older baseline may have no pins: learn them without an alert.
             if !quietKinds.isEmpty, WatchDevHooks.onlyPinsChanged(change) { continue }
             // A worktree going away removes nothing that could run, and a removed skill runs nothing.
             // (Skills of a `git worktree add` checkout that only repeat its repo's drop out this way.)
@@ -476,7 +472,7 @@ final class Watcher {
             }
             if kind == .workflow, skillCameFromRemote(change.path) { continue }
             var d = WatchDevHooks.describe(change)
-            let isBrew = [WatchDevHooks.Kind.brewEnv, .brewTrust, .brewTaps].contains(kind)
+            let isBrew = WatchDevHooks.brewKinds.contains(kind)
             // `brew trust x` typed in a terminal a moment ago: The user knows.
             if kind == .brewTrust, change.kind != .removed,
                change.shows.allSatisfy({ typedTrust[WatchBrew.trustedName($0).lowercased()] != nil }) {
@@ -541,19 +537,21 @@ final class Watcher {
         return out
     }
 
+    /// The 10-minute look at settings: macOS protections, Homebrew's hardening, an npm token.
     func checkSwitches() {
-        guard settings.isOn(.switches) else { return }
-        let now = WatchSwitch.readAll(runner, files: files)
-        for (_, severity, title, detail) in WatchSwitch.changes(old: baseline.switches, new: now) {
-            record(WatchEvent(date: Date(), detector: .switches, severity: severity, title: title, detail: detail))
+        if settings.isOn(.switches) {
+            let now = WatchSwitch.readAll(runner, files: files)
+            for (_, severity, title, detail) in WatchSwitch.changes(old: baseline.switches, new: now) {
+                record(WatchEvent(date: Date(), detector: .switches, severity: severity, title: title, detail: detail))
+            }
+            for (s, state) in now where state != .unknown { baseline.switches[s.rawValue] = state }
+            switches = now
+            lastChecked[.switches] = Date()
         }
-        for (s, state) in now where state != .unknown { baseline.switches[s.rawValue] = state }
-        checkBrewHardening()
+        if settings.isOn(.installs) { checkBrewHardening() }
         checkNpmToken()
         flushBanners()
-        switches = now
         WatchFiles.save(baseline, to: paths.baseline)
-        lastChecked[.switches] = Date()
         push()
     }
 
@@ -709,7 +707,7 @@ final class Watcher {
             WatchFiles.save(settings, to: paths.settings)
             settingsSignature = WatchStat.signature([paths.settings])
             if on && d == .autostart { checkAutostart(silent: false) }
-            if on && d == .switches { checkSwitches() }
+            if on && [.switches, .installs, .worms].contains(d) { checkSwitches() }
             push()
         }
     }
@@ -816,7 +814,6 @@ final class WatchCenter: ObservableObject {
     #if DEBUG
     /// Render tests show fixed events without starting Watch.
     func preview(_ s: Watcher.Snapshot) { update(s) }
-    func previewPermission(_ p: Permission) { permission = p }
     #endif
 
     /// `@Published` fires on every set, even of the same value, and each fire redraws the window.
@@ -905,12 +902,6 @@ final class WatchCenter: ObservableObject {
     }
 
     func setMuted(_ kind: NotifyKind, _ muted: Bool) { watcher?.setMuted(kind, muted) }
-
-    /// A banner for something outside Watch (a finished release), under the same switches.
-    func notify(_ kind: NotifyKind, title: String, body: String) {
-        guard snapshot.settings.allows(kind) else { return }
-        notifier.postPlain(title: title, body: body)
-    }
 
     static func openNotificationSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") else { return }

@@ -157,9 +157,6 @@ struct WatchEventLog: Codable, Equatable {
         for i in events.indices where id == nil || events[i].id == id { events[i].seen = true }
     }
 
-    mutating func remove(_ id: UUID) { events.removeAll { $0.id == id } }
-
-    var unseenAlerts: Int { events.filter(\.isNew).count }
 }
 
 // MARK: - Allowlist ("That was me")

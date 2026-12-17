@@ -11,14 +11,12 @@ struct CallerInfo: Equatable {
     /// Short form for Touch ID prompts, e.g. "Claude Code" or "Terminal (zsh)"; nil when nothing
     /// above the process could be named (an app opened from the Finder).
     var who: String? = nil
-    /// Who counts as one caller for "a new app is using an open unlock": the top app (the nearest
-    /// Claude Code, else the outermost ancestor, by pid) plus the immediate program. Built from the
-    /// checked chain, never from the label text.
+    /// Who counts as one caller for `keyling notify`'s limits: the top app (the nearest Claude Code,
+    /// else the outermost ancestor, by pid) plus the immediate program. Built from the checked
+    /// chain, never from the label text.
     var group: String = ""
     /// The process `group` names at its top: the nearest Claude Code, else the outermost ancestor.
     var top: pid_t? = nil
-    /// "python3 (started by node ← zsh ← Ghostty)", for that notice.
-    var usedBy: String = "unknown"
 }
 
 enum Callers {
@@ -57,7 +55,7 @@ enum Callers {
         return CallerInfo(callerClass: classify(ancestors, reachedLaunchd: reachedLaunchd, sandboxed: anySandboxed),
                           label: PromptText.clean(text, cap: 120), who: who(shownChain),
                           group: group(chain: shownChain, claudePid: claudePid, outermost: outermost.map { ($0, name(of: $0)) }),
-                          top: claudePid ?? outermost, usedBy: usedBy(shownChain))
+                          top: claudePid ?? outermost)
     }
 
     /// A person only on evidence: the whole chain up to launchd was seen, a signed terminal or
@@ -89,12 +87,6 @@ enum Callers {
         let top = claudePid.map { "claude-code:\($0)" } ?? outermost.map { "\($0.name):\($0.pid)" } ?? "none"
         let immediate = chain.first.map { "\($0.text)/\($0.verified)" } ?? "none"
         return top + "|" + immediate
-    }
-
-    static func usedBy(_ chain: [Link]) -> String {
-        guard let first = chain.first else { return "unknown" }
-        let rest = chain.dropFirst().map(\.text)
-        return PromptText.clean(rest.isEmpty ? first.text : "\(first.text) (started by \(rest.joined(separator: " ← ")))", cap: 160)
     }
 
     /// One ancestor: Claude Code (by signature), or a name with whether Apple's anchor vouches for it.

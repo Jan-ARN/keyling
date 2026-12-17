@@ -295,10 +295,7 @@ enum ClaudeSetup {
         guard let mode = Mode(rawValue: args.options["mode"] ?? Mode.sandbox.rawValue) else {
             throw CLIError("--mode is sandbox, popup or off", kind: .usage)
         }
-        // The same rule as uninstall: these hooks guard the agent, so an agent may not change them.
-        let caller = Callers.describe(pid: getpid()).callerClass
-        guard ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] != "1", caller != .claudeCode,
-              caller == .human || (isatty(0) == 1 && !args.flags.contains("yes")) else {
+        guard UsersTerminal.allows(yes: args.flags.contains("yes")) else {
             throw CLIError("keyling setup claude runs only from the user's own terminal, and --yes only where Keyling sees "
                 + "a terminal app; without --yes it asks y/N", kind: .needsUser)
         }

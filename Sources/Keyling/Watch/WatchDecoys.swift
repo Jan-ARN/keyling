@@ -93,7 +93,7 @@ enum WatchDecoys {
         ]
     }()
 
-    /// For trufflehog: the daily key scan must neither trip the decoys nor report their fake keys.
+    /// For trufflehog: `keyling scan` must neither trip the decoys nor report their fake keys.
     static let keyScanExcludes = catalog.map { NSRegularExpression.escapedPattern(for: "/" + $0.path) + "$" }
 
     // MARK: Pure decisions

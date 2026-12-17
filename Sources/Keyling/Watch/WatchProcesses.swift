@@ -383,7 +383,7 @@ final class WatchProcessScanner {
         let worms = !firstScan && enabled(.worms) ? wormFindings(k, me: me, byPid: byPid) : []
         out += worms
         if enabled(.scanners), !worms.contains(where: { $0.subject.verb == WatchWorms.Marker.scanner.rawValue }) {
-            // The daily scan's own trufflehog, and the copy of itself it starts (its updater
+            // `keyling scan`'s own trufflehog, and the copy of itself it starts (its updater
             // wrapper runs the real scan as a child, even with --no-update).
             if let scanner = WatchRules.scannerName(me), !WatchRules.asksOnlyForHelp(me),
                !KeyScan.isOwnScan(k.entry.pid), !KeyScan.isOwnScan(k.entry.ppid) {

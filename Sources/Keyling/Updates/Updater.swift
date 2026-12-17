@@ -535,7 +535,7 @@ enum UpdateCommand {
 }
 
 /// The one Touch ID an update asks for. When the release may be downloaded, it is the prompt that
-/// opens Keyling's gh token, in this process only: the agent's unlock window is not opened or extended.
+/// opens Keyling's gh token, in this process only: it opens no grant in the agent.
 enum UpdateToken {
     static let secretID = "gh"
 

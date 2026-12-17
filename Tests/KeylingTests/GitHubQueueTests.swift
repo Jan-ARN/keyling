@@ -206,13 +206,22 @@ final class GitHubQueueTests: XCTestCase {
         _ = add(q, .comment(repo: "a/b", number: 2, body: "not chosen"))
         let calls = Calls()
         let done = try q.approve([1, 2], by: "Keyling", runner: runner(calls))
-        XCTAssertEqual(calls.unlocks, ["approve 2 queued GitHub actions: comment on a/b#1; merge pull request a/b#12 · asked by Keyling"])
+        XCTAssertEqual(calls.unlocks, ["approve 2 queued GitHub actions (#1, #2): comment on a/b#1; merge pull request a/b#12 · asked by Keyling"])
         XCTAssertEqual(calls.sent, ["POST /repos/a/b/issues/1/comments", "PUT /repos/a/b/pulls/12/merge"])
         XCTAssertEqual(done.map { $0.outcome?.kind }, [.done, .done])
         XCTAssertEqual(done.first?.outcome?.text, "done: https://github.com/a/b/pull/3")
         XCTAssertEqual(q.entries.filter(\.isWaiting).map(\.id), [3])
         XCTAssertEqual(logged, ["#1 done 201", "#2 done 201"])
         XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls)), "nothing waits under #1 any more")
+    }
+
+    func testABatchTooLongForThePromptStillNamesEveryNumber() throws {
+        let q = queue()
+        for n in 1...3 { _ = add(q, .comment(repo: "some-owner/some-repository", number: n, body: "x")) }
+        let calls = Calls()
+        _ = try q.approve([1, 2, 3], by: "Keyling", runner: runner(calls))
+        XCTAssertTrue(calls.unlocks[0].hasPrefix("approve 3 queued GitHub actions (#1, #2, #3): comment on some-owner/some-repository#1"),
+                      calls.unlocks[0])
     }
 
     func testADeniedTouchIDLeavesTheQueueAsItWas() {
@@ -222,6 +231,23 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls, unlock: false)))
         XCTAssertEqual(calls.sent, [])
         XCTAssertTrue(q.entries[0].isWaiting)
+    }
+
+    func testWhatEndedDuringThePromptIsNotSent() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        let calls = Calls()
+        var inner = runner(calls)
+        inner.unlock = { _, _ in "token T" }
+        var outer = runner(calls)
+        outer.unlock = { _, _ in
+            q.reject([1])
+            _ = try q.approve([2], by: "Keyling", runner: inner)
+            return "token T"
+        }
+        _ = try q.approve([1, 2], by: "Keyling", runner: outer)
+        XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"], "a rejected entry isn't sent, an approved one only once")
     }
 
     func testRejectNeedsNoPromptAndSendsNothing() {

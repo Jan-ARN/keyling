@@ -14,13 +14,11 @@ enum WatchDevHooks {
                                 wormFile, brewEnv, brewTrust, brewTaps, workflow, claudePlugin, browserExtensions }
 
     /// Kinds whose first look on an existing install records silently (they came later).
+    static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
     static let laterKinds: [Kind] = [.extensions, .brewEnv, .brewTrust, .brewTaps, .repoGitConfig, .claudeSkill, .workflow, .claudePlugin,
                                      .browserExtensions]
-    /// Bumped when `laterKinds` changes meaning: v2 keys extensions without their version and adds Homebrew,
-    /// v3 adds the repos' `.git/config`, v4 adds Claude Code skills and commands, v5 reads the
-    /// repos' git config through git (values unquoted, includes followed), v6 pins the programs
-    /// hooks and MCP servers start (`WatchProgramPins`), v7 adds workflows, plugin contents, browser
-    /// extensions and the scripts in a `core.hooksPath` folder (`WatchSupplyChain`).
+    /// Bump it when a kind joins `laterKinds` or a kind's lines change format: an older baseline
+    /// then learns those kinds once, silently.
     static let baselineVersion = 7
 
     static func claudeSettings(home: String) -> [String] {
