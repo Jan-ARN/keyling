@@ -6,6 +6,10 @@ import Foundation
 /// watched as files of their own.
 enum WatchGitConfig {
     static let timeoutSeconds = 5.0
+    /// Longer than the full pass (`Watcher.fullPassSeconds` plus its leeway), so a pass reuses the
+    /// last answer unless a config file's stat moved. Only a file an include names but that did
+    /// not exist yet waits this long to be seen.
+    static let cacheSeconds: TimeInterval = 900
 
     /// Lines like `core.fsmonitor = /tmp/x` for each entry that makes git run a program, or nil
     /// when git could not tell (timeout, a repo git refuses).
@@ -14,7 +18,7 @@ enum WatchGitConfig {
         cache.lock.lock()
         let cached = cache.entries[checkout]
         cache.lock.unlock()
-        if let cached, now.timeIntervalSince(cached.date) < 290, WatchStat.signature(cached.files) == cached.signature {
+        if let cached, now.timeIntervalSince(cached.date) < cacheSeconds, WatchStat.signature(cached.files) == cached.signature {
             return cached.lines
         }
         // A failure is remembered too: an include that names a FIFO would hold up every look by the timeout.

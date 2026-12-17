@@ -515,11 +515,11 @@ extension WatchEvent {
     }
 
     /// What Keyling does with an event like this. Not recorded per event: it follows from the rank
-    /// and the check, as `Watcher.record`, `banner(for:snoozed:)` and `readUnlockNotices` do.
+    /// and the check, as `Watcher.record` and `banner(for:snoozed:)` do.
     var response: String {
         let repeats = count > 1 ? " Repeats only add to the count." : ""
         if detector == .unlockUse {
-            return "Logged it. A fresh one makes a banner with Lock and Lock & Stop App, unless banners are paused or it came from your terminal or Claude Code." + repeats
+            return "Logged it. Keyling no longer records these." + repeats
         }
         if let frozen {
             return "Paused \(frozen.name) and made a banner, even while banners are paused. It stays paused until you resume or stop it." + repeats

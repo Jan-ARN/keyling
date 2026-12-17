@@ -71,7 +71,7 @@ final class WatchWindowScanner {
 
     private let windows: WatchWindowSource
     private let processes: WatchProcessSource
-    private var owners: [String: Owner] = [:]
+    private var owners: [WatchProcKey: Owner] = [:]
     /// Window number → when it was first seen and last opened with Accessibility.
     private var seen: [Int: (first: Date, checked: Date?)] = [:]
 

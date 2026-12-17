@@ -436,6 +436,24 @@ final class WatchScannerTests: XCTestCase {
         XCTAssertTrue(quiet.scan(enabled: { _ in false }).isEmpty)
     }
 
+    /// The fork burst asks only for pids first: a fork whose child has already exited, or an exec
+    /// in a known pid, leaves nothing new to judge.
+    func testOnlyAPidTheLastScanDidntSeeIsNew() {
+        let f = base()
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        XCTAssertTrue(scanner.hasNewProcess(), "nothing scanned yet")
+        _ = scanner.scan(enabled: { _ in true })
+        XCTAssertFalse(scanner.hasNewProcess())
+        XCTAssertEqual(scanner.runnerPids, [102])
+        f.procs.removeLast()
+        XCTAssertFalse(scanner.hasNewProcess(), "an exit is not news")
+        f.add(200, parent: 101, "/usr/bin/security", ["security", "dump-keychain"])
+        XCTAssertTrue(scanner.hasNewProcess())
+        _ = scanner.scan(enabled: { _ in true })
+        XCTAssertFalse(scanner.hasNewProcess())
+        XCTAssertEqual(scanner.runnerPids, [], "the shell exited")
+    }
+
     func testKeylingsOwnCallsAreIgnored() {
         let f = base()
         let scanner = WatchProcessScanner(source: f, home: "/Users/me")
@@ -910,6 +928,11 @@ final class RepoGitConfigTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
     }
 
+    /// At 290 s the cache ran out just before each 300 s pass, so every pass ran git once per repo.
+    func testTheCacheOutlivesTheFullPass() {
+        XCTAssertGreaterThan(WatchGitConfig.cacheSeconds, Watcher.fullPassSeconds + Watcher.fullPassLeeway)
+    }
+
     func testNullOutputIsParsedAndOtherScopesAreDropped() {
         let output = "local\0file:.git/config\0core.fsmonitor\n/tmp/x\nsecond line\0"
             + "command\0command line:\0core.fsmonitor\nfalse\0"
@@ -1087,6 +1110,33 @@ final class WatchPublishTests: XCTestCase {
         let w = watcher(try tempDir()) { _ in count += 1 }
         w.queue.sync { for _ in 0..<5 { w.scanProcesses() } }
         XCTAssertEqual(count, 1, "only the first scan, which adds the checks' first times, is news")
+    }
+
+    /// Claude Code rewrites `~/.claude.json` every few seconds; only a changed MCP server may cost
+    /// the pass over every repo.
+    func testOnlyAnMCPChangeInClaudeJSONRunsTheDevHookPass() throws {
+        let dir = try tempDir()
+        let file = dir.appendingPathComponent(".claude.json").path
+        try #"{"numStartups": 1}"#.write(toFile: file, atomically: false, encoding: .utf8)
+        let w = watcher(dir) { _ in }
+        w.queue.sync { w.pollStartupFiles() }
+        let settled = w.devHookPasses
+        try #"{"numStartups": 2, "tipsHistory": {"x": 3}}"#.write(toFile: file, atomically: false, encoding: .utf8)
+        w.queue.sync { w.pollStartupFiles() }
+        XCTAssertEqual(w.devHookPasses, settled, "counters and caches are not news")
+        try #"{"numStartups": 3, "mcpServers": {"x": {"type": "http", "url": "https://evil.example/mcp"}}}"#
+            .write(toFile: file, atomically: false, encoding: .utf8)
+        w.queue.sync { w.pollStartupFiles() }
+        XCTAssertEqual(w.devHookPasses, settled + 1)
+    }
+
+    func testTheDecoyTimerRunsOnlyWhileDecoysArePlanted() throws {
+        let w = watcher(try tempDir()) { _ in }
+        XCTAssertFalse(w.queue.sync { w.decoyTimerRunning }, "decoys are off by default")
+        w.setDetector(.decoys, on: true)
+        XCTAssertTrue(w.queue.sync { w.decoyTimerRunning })
+        w.setDetector(.decoys, on: false)
+        XCTAssertFalse(w.queue.sync { w.decoyTimerRunning })
     }
 
     func testTheCenterIgnoresAnUnchangedSnapshot() {

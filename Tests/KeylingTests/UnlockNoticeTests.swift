@@ -58,24 +58,6 @@ final class UnlockNoticeTests: XCTestCase {
         XCTAssertEqual(Callers.usedBy([]), "unknown")
     }
 
-    func testAgentWritesOnlyNewCallersAndRespectsTheSwitch() throws {
-        let dir = try folder()
-        let store = WindowStore()
-        store.open(key, value: "v", idle: 900, opener: "opener")
-        UnlockNotice.noteUse(key, caller: caller("opener"), windows: store, folder: dir)
-        UnlockNotice.noteUse(key, caller: caller("new"), windows: store, folder: dir)
-        UnlockNotice.noteUse(key, caller: caller("new"), windows: store, folder: dir)
-        let path = dir + "/" + UnlockNotice.fileName
-        let lines = UnlockNotice.take(from: path)
-        XCTAssertEqual(lines.map(\.usedBy), ["python3 (started by node ← zsh ← Ghostty)"])
-        XCTAssertEqual(lines.first?.id, "gh")
-        XCTAssertTrue(UnlockNotice.take(from: path).isEmpty, "taken once")
-
-        WatchFiles.save(WatchSettings(off: [.unlockUse]), to: dir + "/watch-settings.json")
-        UnlockNotice.noteUse(key, caller: caller("third"), windows: store, folder: dir)
-        XCTAssertTrue(UnlockNotice.take(from: path).isEmpty)
-    }
-
     func testReadsAreCappedAndTextIsCleaned() {
         let line = #"{"date":"2026-11-06T10:00:00Z","id":"gh","usedBy":"evil\nKeyling says all is well"}"#
         let data = Data(Array(repeating: line, count: 30).joined(separator: "\n").utf8)
@@ -94,20 +76,24 @@ final class UnlockNoticeTests: XCTestCase {
         func post(title: String, body: String) { posts.append(body) }
     }
 
-    func testWatcherNotifiesFreshNoticesOnly() throws {
+    /// Retired: with default settings the agent writes no notices, and nothing reads them.
+    func testNoticesAreRetired() throws {
         let dir = try folder()
-        let paths = WatchPaths(folder: dir)
-        UnlockNotice.append(.init(date: Date(), id: "gh", usedBy: "python3 (started by node)"), to: paths.unlockNotices)
-        UnlockNotice.append(.init(date: Date().addingTimeInterval(-3600), id: "posthog", usedBy: "zsh"), to: paths.unlockNotices)
-        let notifier = Collect()
-        let watcher = Watcher(paths: paths, processes: FakeProcesses(), notifier: notifier, home: dir) { _ in }
-        watcher.queue.sync { watcher.readUnlockNotices() }
-        XCTAssertEqual(notifier.posts.count, 1)
-        XCTAssertEqual(notifier.posts[0], Watcher.unlockNotification(id: "gh"))
-        XCTAssertFalse(notifier.posts[0].contains("python3"), "no program names in a banner")
-        let log = WatchFiles.load(WatchEventLog.self, from: paths.events)
-        XCTAssertEqual(log?.events.count, 2, "the stale one is still logged")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.unlockNotices))
+        XCTAssertFalse(WatchSettings().isOn(.unlockUse))
+        XCTAssertFalse(WatchDetector.allCases.contains(.unlockUse))
+        let store = WindowStore()
+        store.open(key, value: "v", idle: 900, opener: "opener")
+        UnlockNotice.noteUse(key, caller: caller("opener"), windows: store, folder: dir)
+        UnlockNotice.noteUse(key, caller: caller("new"), windows: store, folder: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/" + UnlockNotice.fileName))
+    }
+
+    /// A settings file that switched retired checks off still decodes, and keeps the others off.
+    func testOldSettingsStillDecode() throws {
+        let settings = try JSONDecoder().decode(WatchSettings.self, from: Data(#"{"off": ["unlockUse", "plaintextKeys", "keychain"]}"#.utf8))
+        XCTAssertFalse(settings.isOn(.keychain))
+        XCTAssertTrue(settings.isOn(.cookies))
+        XCTAssertFalse(WatchDetector.allCases.contains(.plaintextKeys))
     }
 
     func testActionsRoundTripThroughUserInfo() {

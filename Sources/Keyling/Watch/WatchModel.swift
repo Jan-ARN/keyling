@@ -6,6 +6,16 @@ import Foundation
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
     case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys
 
+    /// Checks that no longer run. Their cases stay so saved settings and old events still decode:
+    /// unlock notices were all noise, and the plain-text key scan is `keyling scan` on demand.
+    static let retired: Set<WatchDetector> = [.unlockUse, .plaintextKeys]
+
+    /// The checks that run, for every list of switches.
+    static var allCases: [WatchDetector] {
+        [.passwordPrompts, .keychain, .autostart, .switches, .scanners, .cookies, .unlockUse, .plaintextKeys, .installs, .decoys]
+            .filter { !retired.contains($0) }
+    }
+
     var id: String { rawValue }
 
     var title: String {
@@ -308,7 +318,10 @@ struct WatchSettings: Codable, Equatable {
     /// Decoys add files to the home folder, so they are off until the user turns them on.
     var decoysOn: Bool? = nil
 
-    func isOn(_ d: WatchDetector) -> Bool { d == .decoys ? decoysOn == true : !off.contains(d) }
+    func isOn(_ d: WatchDetector) -> Bool {
+        if WatchDetector.retired.contains(d) { return false }
+        return d == .decoys ? decoysOn == true : !off.contains(d)
+    }
 
     func isSnoozed(at now: Date = Date()) -> Bool { snoozedUntil.map { $0 > now } ?? false }
 

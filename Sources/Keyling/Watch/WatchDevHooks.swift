@@ -40,12 +40,17 @@ enum WatchDevHooks {
             + editorUserDirs(home: home).map { $0 + "/tasks.json" }
     }
 
+    static func claudeJSON(home: String) -> String { home + "/.claude.json" }
+
     /// Everything whose stat change means "look again": the home files, the extension and skill
     /// folders (a folder's mtime moves when an entry is added) and each skill's SKILL.md.
+    /// Not `~/.claude.json`: Claude Code rewrites it every few seconds, so it has its own check
+    /// that looks only at its MCP servers (`mcpSignature`).
     static func pollPaths(home: String) -> [String] {
         let skills = home + "/.claude/skills"
         let skillDirs = ((try? FileManager.default.contentsOfDirectory(atPath: skills)) ?? []).sorted().map { skills + "/" + $0 }
-        return homePaths(home: home) + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
+        let claudeJSON = claudeJSON(home: home)
+        return homePaths(home: home).filter { $0 != claudeJSON } + extensionDirs(home: home) + WatchBrew.configPaths(home: home) + WatchBrew.pollPaths()
             + [skills, home + "/.claude/commands"] + skillDirs + skillDirs.map { $0 + "/SKILL.md" }
     }
 
@@ -274,6 +279,12 @@ enum WatchDevHooks {
             }
         }
         return out
+    }
+
+    /// What of `~/.claude.json` the dev-hook pass would see change: its MCP servers. Nil when it
+    /// can't be read.
+    static func mcpSignature(_ data: Data?) -> String? {
+        data.map { Hex.sha256(mcpLines($0).joined(separator: "\n")) }
     }
 
     /// MCP servers in `~/.claude.json` (top level and per project) or a repo's `.mcp.json`.

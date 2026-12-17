@@ -17,8 +17,8 @@ icon turns red and you get a notification. Watch warns; it never blocks, except 
 Fake password prompts, keychain grabs, browser cookie and password theft, new autostart entries,
 hooks and Claude Code skills planted in dev tools (where recent worms hide), suspicious installers and Homebrew
 tampering, and safety switches like SIP or Gatekeeper turned off. It also looks for secret
-scanners, keys saved in plain text and new apps using an open unlock. All checks are on by
-default, and each can be switched off. How each check works:
+scanners. All checks are on by default, and each can be switched off. Keys saved in plain text
+are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-in-plain-text)). How each check works:
 [Watch checks](security/watch-checks.md).
 
 ## Decoy secrets

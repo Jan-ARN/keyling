@@ -78,29 +78,6 @@ final class KeyScanTests: XCTestCase {
     }
 }
 
-final class KeyScanWatchTests: XCTestCase {
-    struct Silent: WatchNotifier { func post(title: String, body: String) {} }
-
-    func testOnlyNewKeysAlert() {
-        let watcher = Watcher(paths: WatchPaths(folder: "/nonexistent"), notifier: Silent(), home: "/Users/me") { _ in }
-        let old = KeyScan.Report(date: Date(), findings: [.init(detector: "PostHog", file: "/Users/me/.claude/history.jsonl", line: 4, fingerprint: "aaaaaaaa")])
-        let new = KeyScan.Report(date: Date(), findings: old.findings + [
-            .init(detector: "Github", file: "/Users/me/Downloads/notes.txt", line: 2, fingerprint: "bbbbbbbb"),
-            .init(detector: "Github", file: "/Users/me/.zsh_history", line: 7, fingerprint: "bbbbbbbb"),
-        ])
-        let events = watcher.keyEvents(new: new, old: old)
-        XCTAssertEqual(events.count, 1)
-        XCTAssertEqual(events[0].title, "Github key saved in plain text")
-        XCTAssertTrue(events[0].detail.hasPrefix("In ~/Downloads/notes.txt, line 2, and 1 other place"))
-        // Two new keys at once: one summary alert, not two.
-        let both = watcher.keyEvents(new: new, old: nil)
-        XCTAssertEqual(both.count, 1)
-        XCTAssertEqual(both[0].title, "2 new keys saved in plain text")
-        XCTAssertTrue(both[0].detail.hasPrefix("Github, PostHog, in "), both[0].detail)
-        XCTAssertTrue(both[0].detail.contains("and 2 other files"), both[0].detail)
-    }
-}
-
 final class PromptGuardTests: XCTestCase {
     func testFindsRealKeyShapes() {
         XCTAssertEqual(PromptGuard.keys(in: "use this \(fakePostHog) please"), ["PostHog personal API key"])
