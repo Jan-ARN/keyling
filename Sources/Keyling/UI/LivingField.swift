@@ -15,12 +15,14 @@ import SwiftUI
 struct LivingField: View {
     enum Mood: Equatable, CaseIterable {
         case locked, scanning, unlocked, working, success, alert, failure
+        /// Watch with nothing to report: calm like locked, the lens lit in the page's resting hue.
+        case guarding
 
         /// How long the mood keeps drifting before it may settle (the mockup's SETTLE_HOLD_MS);
         /// nil while work runs, which never settles.
         var hold: Double? {
             switch self {
-            case .locked, .unlocked, .success: 3
+            case .locked, .unlocked, .success, .guarding: 3
             case .alert: 6
             case .failure: 3.5
             case .scanning, .working: nil
@@ -255,6 +257,7 @@ struct FieldLevels: Equatable {
         case .working: (energy, open, gather, lensOpen) = (0.3 + 0.6 * p, 0.6, 0.25 + 0.65 * p, 0.5 + 0.5 * p)
         case .alert: (energy, open, alert, lensOpen) = (0.22, 0.3, 1, 0.6)
         case .failure: (energy, open, fail, lensOpen) = (0.06, 0.1, 1, 0.2)
+        case .guarding: lensOpen = 0.8
         }
     }
 
@@ -517,9 +520,10 @@ struct SplitMix {
     }
 }
 
-/// Where a banner's lens sits: its centre this many points in from one side, halfway down.
+/// Where a banner's lens sits: its centre this many points in from one side and `top` points down.
+/// Pinned to the top, not centred, so the lens stays put when the banner grows.
 enum BannerLens {
-    case leading(CGFloat), trailing(CGFloat)
+    case leading(CGFloat, top: CGFloat = 50), trailing(CGFloat, top: CGFloat = 50)
 }
 
 extension View {
@@ -539,15 +543,16 @@ extension View {
                      lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil, page: String = #fileID) -> some View {
         let alignment: Alignment
         let edge: Edge.Set
-        let inset: CGFloat
+        let inset: CGFloat, top: CGFloat
         switch lens {
-        case .leading(let x): (alignment, edge, inset) = (.leading, .leading, x)
-        case .trailing(let x): (alignment, edge, inset) = (.trailing, .trailing, x)
+        case .leading(let x, let y): (alignment, edge, inset, top) = (.topLeading, .leading, x, y)
+        case .trailing(let x, let y): (alignment, edge, inset, top) = (.topTrailing, .trailing, x, y)
         }
         return overlay(alignment: alignment) {
             Color.clear.frame(width: lensHeight, height: lensHeight)
                 .fieldLens(mood, shape: shape, progress: progress, restingHue: restingHue, page: page)
                 .padding(edge, max(0, inset - lensHeight / 2))
+                .padding(.top, max(0, top - lensHeight / 2))
         }
         .heroPanel(radius: Theme.cardRadius)
     }
