@@ -84,6 +84,38 @@ final class DeleteDecisionTests: XCTestCase {
         XCTAssertEqual(outcome.decision.code, 0)
     }
 
+    private func reached(_ paths: String...) -> DeleteGuard.Preview {
+        var preview = DeleteGuard.Preview(targets: paths.map { DeleteGuard.Target(tool: "rm", path: $0) })
+        preview.reached = true
+        return preview
+    }
+
+    /// A code folder's direct children are projects, whatever their name.
+    func testAProjectNamedLikeABuildFolderAsksInPopupOnlyMode() throws {
+        for name in ["dist", "build"] {
+            try FileManager.default.createDirectory(atPath: home + "/workspace/" + name, withIntermediateDirectories: true)
+            for sandboxed in [true, false] {
+                let outcome = decide("rm -rf ../" + name, sandboxed: sandboxed, preview: reached(home + "/workspace/" + name))
+                XCTAssertNotNil(outcome.asked, "\(name), sandboxed: \(sandboxed)")
+            }
+        }
+        try FileManager.default.createDirectory(atPath: app + "/dist", withIntermediateDirectories: true)
+        XCTAssertNil(decide("rm -rf dist", sandboxed: false, preview: reached(app + "/dist")).asked)
+    }
+
+    func testFolderNamesTheUserAllowedGoFreeInPopupOnlyModeToo() throws {
+        try FileManager.default.createDirectory(atPath: app + "/src/generated", withIntermediateDirectories: true)
+        try "old".write(toFile: app + "/src/generated/x.ts", atomically: false, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: root + "/support", withIntermediateDirectories: true)
+        try SandboxCLI.saveAllowed(["src/generated"], support: root + "/support")
+        for sandboxed in [true, false] {
+            XCTAssertNil(decide("rm -rf src/generated", sandboxed: sandboxed, preview: reached(app + "/src/generated")).asked)
+        }
+        try FileManager.default.createDirectory(atPath: home + "/Documents/src/generated", withIntermediateDirectories: true)
+        XCTAssertNotNil(decide("rm -rf ~/Documents/src/generated", sandboxed: false, preview: reached(home + "/Documents/src/generated")).asked,
+                        "only inside the code folders")
+    }
+
     func testLiteralDeleteTargets() {
         let targets = { (command: String) in DeleteGuard.literalDeleteTargets(command, cwd: self.app, home: self.home)?.map(\.path) }
         XCTAssertEqual(targets("touch m && rm -rf ~/Documents/x"), [home + "/Documents/x"])

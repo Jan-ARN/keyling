@@ -867,12 +867,12 @@ enum DeleteGuard {
         } else if !(preview.reached && preview.finished) && deletesOutsideQuotes(input.command) {
             return unlisted(input, sandboxed: sandboxed, cwd: cwd, home: home, confirm: confirm)
         }
-        let allowedNames = sandboxed ? SandboxCLI.loadAllowed(support: support) : []
-        // Outside the code folders the kernel lets deletes through, so there the popup-only rules decide.
+        let allowedNames = SandboxCLI.loadAllowed(support: support)
+        // In a code folder its projects start one level down, whatever their name; elsewhere a folder in home.
         let inRoots = { (path: String) in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
         var guarded = preview.targets.map { canonical($0.path) }
-            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: sandboxed && inRoots($0) ? codeFolders : nil,
-                                                                  allowedNames: allowedNames) }
+            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: inRoots($0) ? codeFolders : nil,
+                                                                  allowedNames: inRoots($0) ? allowedNames : []) }
         let passed = guarded
         if !guarded.isEmpty {
             let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(), deadline: Date().addingTimeInterval(factsBudget),
