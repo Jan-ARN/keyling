@@ -48,6 +48,7 @@ struct SettingsTabs: View {
 struct AppearanceSettings: View {
     @AppStorage(AccentChoice.key) private var accent = AccentChoice.blue
     @AppStorage(AppearanceChoice.key) private var appearance = AppearanceChoice.dark
+    @AppStorage(TouchIDPresenter.settingKey) private var touchIDPanel = false
 
     var body: some View {
         Form {
@@ -66,6 +67,12 @@ struct AppearanceSettings: View {
                 ForEach(AppearanceChoice.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
+            Section {
+                Toggle("Use Keyling's own Touch ID panel", isOn: $touchIDPanel)
+            } footer: {
+                Text("Only when you act in Keyling's window while it is in front. Agents, the terminal and Keyling in the background keep macOS's own Touch ID sheet.")
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 380)
