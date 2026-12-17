@@ -148,7 +148,11 @@ final class Watcher {
             claudeJSONStat = WatchStat.signature([WatchDevHooks.claudeJSON(home: home)])
             claudeJSONMCP = WatchDevHooks.mcpSignature(files.read(WatchDevHooks.claudeJSON(home: home)))
             // Before the first scan, so the shells it finds are watched from the start, not from the next tick.
-            forkWatch = WatchForkWatch(queue: queue) { [weak self] in self?.burst() }
+            forkWatch = WatchForkWatch(queue: queue) { [weak self] execed in
+                guard let self else { return }
+                for pid in execed { processScanner.forget(execed: pid) }
+                burst()
+            }
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
             updateDecoyTimer()
@@ -741,13 +745,14 @@ private func keventChange(_ kq: Int32, _ change: inout kevent) -> Int32 {
 }
 
 /// kqueue NOTE_FORK/NOTE_EXEC on script runners and shells. The 2 s poll misses commands that live
-/// for milliseconds (`security -w`); a fork in one of these triggers a quick extra scan.
+/// for milliseconds (`security -w`); a fork or exec in one of these triggers a quick extra scan.
 final class WatchForkWatch {
     private let kq: Int32
     private var source: DispatchSourceRead?
     private var watched = Set<Int32>()
 
-    init?(queue: DispatchQueue, onFork: @escaping () -> Void) {
+    /// `onFork` gets the pids that `exec`ed, so their new program is judged too.
+    init?(queue: DispatchQueue, onFork: @escaping (_ execed: Set<Int32>) -> Void) {
         kq = kqueue()
         guard kq >= 0 else { return nil }
         let source = DispatchSource.makeReadSource(fileDescriptor: kq, queue: queue)
@@ -757,10 +762,14 @@ final class WatchForkWatch {
             var zero = timespec(tv_sec: 0, tv_nsec: 0)
             let n = keventPoll(kq, &events, &zero)
             var forked = false
+            var execed = Set<Int32>()
+            // EV_CLEAR folds a fork, an exec and the exit into one event: each bit counts.
             for e in events.prefix(max(0, Int(n))) {
-                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXIT) != 0 { watched.remove(Int32(e.ident)) } else { forked = true }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_FORK) != 0 { forked = true }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXEC) != 0 { execed.insert(Int32(e.ident)) }
+                if e.fflags & UInt32(truncatingIfNeeded: NOTE_EXIT) != 0 { watched.remove(Int32(e.ident)) }
             }
-            if forked { onFork() }
+            if forked || !execed.isEmpty { onFork(execed) }
         }
         source.resume()
         self.source = source

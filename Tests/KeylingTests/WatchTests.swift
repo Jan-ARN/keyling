@@ -455,6 +455,25 @@ final class WatchScannerTests: XCTestCase {
         XCTAssertEqual(scanner.runnerPids, [], "the shell exited")
     }
 
+    /// `sh -c 'security dump-keychain'` execs into security: same pid, same start time.
+    func testAnExecedProcessIsJudgedAgain() {
+        let f = base()
+        let scanner = WatchProcessScanner(source: f, home: "/Users/me")
+        _ = scanner.scan(enabled: { _ in true })
+        f.add(300, parent: 102, "/opt/homebrew/bin/node", ["node", "/tmp/x/index.js"])
+        f.add(301, parent: 300, "/bin/sh", ["sh", "-c", "security dump-keychain"])
+        XCTAssertTrue(scanner.scan(enabled: { _ in true }).isEmpty)
+        let shell = f.procs.firstIndex { $0.entry.pid == 301 }!
+        f.procs[shell].path = "/usr/bin/security"
+        f.procs[shell].args = ["security", "dump-keychain"]
+        XCTAssertTrue(scanner.scan(enabled: { _ in true }).isEmpty, "unchanged pid and start time: not looked at again")
+        scanner.forget(execed: 301)
+        XCTAssertTrue(scanner.hasNewProcess(), "the fork burst scans")
+        let findings = scanner.scan(enabled: { _ in true })
+        XCTAssertEqual(findings.map(\.detector), [.keychain])
+        XCTAssertEqual(findings.first?.severity, .alert)
+    }
+
     func testKeylingsOwnCallsAreIgnored() {
         let f = base()
         let scanner = WatchProcessScanner(source: f, home: "/Users/me")
@@ -647,6 +666,36 @@ final class WatchBurstTests: XCTestCase {
         var status: Int32 = 0
         waitpid(pid, &status, 0)
         wait(for: [found], timeout: 10)
+    }
+}
+
+extension WatchBurstTests {
+    /// The real kernel reports which watched pid `exec`ed.
+    func testTheForkWatchNamesAPidThatExecs() throws {
+        var gate: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&gate), 0)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawn_file_actions_adddup2(&actions, gate[0], 0)
+        posix_spawn_file_actions_addclose(&actions, gate[1])
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        var pid: pid_t = 0
+        let args = ["/bin/sh", "-c", "read _; exec /bin/sleep 0.3"]
+        let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        XCTAssertEqual(posix_spawn(&pid, "/bin/sh", &actions, nil, argv, environ), 0)
+        close(gate[0])
+        defer { var status: Int32 = 0; waitpid(pid, &status, 0) }
+
+        let queue = DispatchQueue(label: "fork-watch-test")
+        let execed = expectation(description: "exec reported")
+        execed.assertForOverFulfill = false
+        let watch = try XCTUnwrap(WatchForkWatch(queue: queue) { pids in
+            if pids.contains(pid) { execed.fulfill() }
+        })
+        queue.sync { watch.watch([pid]) }
+        _ = write(gate[1], "\n", 1)
+        close(gate[1])
+        wait(for: [execed], timeout: 5)
     }
 }
 

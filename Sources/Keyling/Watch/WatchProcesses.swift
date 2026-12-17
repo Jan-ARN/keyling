@@ -285,10 +285,16 @@ final class WatchProcessScanner {
         return findings
     }
 
-    /// A pid the last scan didn't see. Without one a scan finds nothing to judge: a known pid that
-    /// `exec`s keeps its start time, so `scan` would not look at it again either.
+    /// A pid the last scan didn't see. Without one a scan finds nothing to judge.
     func hasNewProcess() -> Bool {
         source.pids().contains { !knownPids.contains($0) }
+    }
+
+    /// A pid that `exec`ed: it keeps its start time, so without this the new program is never judged.
+    func forget(execed pid: Int32) {
+        known = known.filter { $0.key.pid != pid }
+        runnerKeys = runnerKeys.filter { $0.pid != pid }
+        knownPids.remove(pid)
     }
 
     private func evaluate(_ k: Known, byPid: [Int32: WatchProcEntry], enabled: (WatchDetector) -> Bool, firstScan: Bool) -> [Finding] {
