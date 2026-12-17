@@ -67,6 +67,8 @@ final class MenuBarLock: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        // The fade between glyphs needs a layer to run on.
+        item.button?.wantsLayer = true
         show()
         poll()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.poll() }
