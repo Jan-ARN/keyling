@@ -97,7 +97,7 @@ refusing it. What it keeps and how it runs:
   and protected by the sandbox; entries never change and numbers are never reused. Approve names
   entries by number. Identical waiting actions share one number, and at most 30 wait.
 - **One Touch ID per batch, inside the agent.** It opens the gh record with a prompt that names
-  every action and who sent the approval; it opens no grant. A denied prompt leaves the queue as it
+  every action (their numbers when they don't fit) and who sent the approval; it opens no grant. A denied prompt leaves the queue as it
   was. A Claude Code session can neither approve nor reject entries, not even through `keyling queue`.
 - **Checked again before it runs.** A changed record (new token or policy) skips the entry; the
   request goes through the policy as it is now, with the caller class that asked; a pull request

@@ -215,6 +215,14 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls)), "nothing waits under #1 any more")
     }
 
+    func testABatchTooLongForThePromptNamesItsNumbers() throws {
+        let q = queue()
+        for n in 1...3 { _ = add(q, .comment(repo: "some-owner/some-repository", number: n, body: "x")) }
+        let calls = Calls()
+        _ = try q.approve([1, 2, 3], by: "Keyling", runner: runner(calls))
+        XCTAssertTrue(calls.unlocks[0].hasPrefix("approve 3 queued GitHub actions #1, #2, #3 · "), calls.unlocks[0])
+    }
+
     func testADeniedTouchIDLeavesTheQueueAsItWas() {
         let q = queue()
         _ = add(q, comment)

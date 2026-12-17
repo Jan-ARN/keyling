@@ -126,8 +126,8 @@ final class GitHubQueue {
         if let recorded { log(recorded, kind, status) }
     }
 
-    /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. The prompt
-    /// names every action. Returns the entries with their outcomes.
+    /// Runs the waiting entries among `ids`, one Touch ID per secret for all of them. Returns the
+    /// entries with their outcomes.
     /// `who`: the caller that sent the approval, named in the prompt.
     func approve(_ ids: Set<Int>, by who: String, runner: QueueRunner = .live) throws -> [QueueEntry] {
         let chosen = entries.filter { ids.contains($0.id) && $0.isWaiting }
@@ -164,9 +164,12 @@ final class GitHubQueue {
         }
     }
 
+    /// Every action when they fit the prompt, else their numbers: a cut-off list would hide some.
     static func reason(_ entries: [QueueEntry]) -> String {
-        let what = entries.map(\.intent.summary).joined(separator: "; ")
-        return entries.count == 1 ? what : "\(entries.count) queued GitHub actions: \(what)"
+        guard entries.count > 1 else { return entries.map(\.intent.summary).joined() }
+        let all = "\(entries.count) queued GitHub actions: " + entries.map(\.intent.summary).joined(separator: "; ")
+        guard ("approve " + all).count > PromptText.whatCap else { return all }
+        return "\(entries.count) queued GitHub actions " + entries.map { "#\($0.id)" }.joined(separator: ", ")
     }
 
     /// Checks again, then sends. The policy is the record's as it is now; a pull request that was
