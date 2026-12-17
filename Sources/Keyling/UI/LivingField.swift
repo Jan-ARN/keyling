@@ -371,18 +371,33 @@ extension Color.Resolved {
     }
 }
 
+/// Where a banner's lens sits: its centre this many points in from one side, halfway down.
+enum BannerLens {
+    case leading(CGFloat), trailing(CGFloat)
+
+    func point(in size: CGSize) -> UnitPoint {
+        let w = max(size.width, 1)
+        switch self {
+        case .leading(let inset): return UnitPoint(x: inset / w, y: 0.5)
+        case .trailing(let inset): return UnitPoint(x: 1 - inset / w, y: 0.5)
+        }
+    }
+}
+
 extension View {
     /// Content on a living field, in a card's shape: the field shows through, the content stays
-    /// crisp. A soft scrim on the leading side keeps text readable over the light.
-    func fieldBanner(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, lens: UnitPoint = UnitPoint(x: 0.86, y: 0.5),
-                     lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil, still: TimeInterval? = nil) -> some View {
+    /// crisp. Away from the lens a veil calms the field, so text over it stays readable.
+    func fieldBanner(_ mood: LivingField.Mood, shape: FieldShape = .keyhole, lens: BannerLens = .trailing(64),
+                     lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil) -> some View {
         background {
-            ZStack {
-                Theme.background
-                LivingField(mood: mood, shape: shape, lens: lens, lensHeight: lensHeight, progress: progress,
-                            restingHue: restingHue, still: still)
-                LinearGradient(colors: [Theme.background.opacity(0.55), Theme.background.opacity(0)],
-                               startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5))
+            GeometryReader { geo in
+                ZStack {
+                    Theme.background
+                    LivingField(mood: mood, shape: shape, lens: lens.point(in: geo.size), lensHeight: lensHeight, progress: progress,
+                                restingHue: restingHue)
+                    RadialGradient(colors: [Theme.background.opacity(0), Theme.background.opacity(0.55)], center: lens.point(in: geo.size),
+                                   startRadius: lensHeight * 0.7, endRadius: lensHeight * 3)
+                }
             }
         }
         .clipShape(.rect(cornerRadius: Theme.cardRadius, style: .continuous))
