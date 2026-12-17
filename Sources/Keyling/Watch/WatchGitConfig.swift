@@ -48,9 +48,15 @@ enum WatchGitConfig {
     /// hook or filter, so it runs without the sandbox. Nothing of ours reaches it: no global or
     /// system config, no GIT_CONFIG_* from our environment, no repo above the checkout.
     static func run(_ checkout: String) -> Data? {
+        git(checkout, ["config", "--list", "--null", "--includes", "--show-scope", "--show-origin"])
+    }
+
+    /// git in `checkout` with none of the user's or our environment, killed after `timeoutSeconds`.
+    /// Only for commands that read, and start nothing the repo's config names.
+    static func git(_ checkout: String, _ args: [String]) -> Data? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: SafeGit.tool)
-        p.arguments = ["--no-pager", "-C", checkout, "config", "--list", "--null", "--includes", "--show-scope", "--show-origin"]
+        p.arguments = ["--no-pager", "-C", checkout] + args
         p.environment = ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
                          "GIT_CEILING_DIRECTORIES": (checkout as NSString).deletingLastPathComponent, "GIT_NO_REPLACE_OBJECTS": "1"]
         let out = Pipe()

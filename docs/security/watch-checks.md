@@ -26,10 +26,16 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   (fsmonitor, pager, editor, filters, hooksPath, `!` aliases), as git itself reads them: with
   includes and `config.worktree`. Remotes and branch tracking stay quiet. Each hook and MCP server
   command is also pinned to the program it starts and, for an interpreter, its script: the path
-  found on a fixed PATH and the file's SHA-256. The same command running a changed file alerts. Claude Code skills and commands, at home and in each repo: a new skill, and in a skill
+  found on a fixed PATH and the file's SHA-256. The same command running a changed file alerts.
+  Toolchains are not pinned: node, npx, npm, python, uv, uvx, bun, bunx and deno named bare, and
+  any file in Homebrew's Cellar, fnm, `~/.nvm`, `~/.cache` or `~/.bun`. Which of those runs depends
+  on the caller's PATH, and updating one changes nothing you run. Claude Code skills and commands,
+  at home and in each repo: a new skill, and in a skill
   what can run (`` !`cmd` `` lines, ` ```! ` blocks, `allowed-tools`, `hooks`, scripts it ships).
-  Edits to a skill's text stay quiet. Known worm loader files and token-monitor LaunchAgents get a
-  specific warning.
+  Edits to a skill's text stay quiet. New skills alert once per checkout, not once each. A repo's
+  skill stays quiet when every file in it is as committed in HEAD and the commit that last changed
+  it is on the remote's default branch (`origin/HEAD`): it came with a clone or pull. Known worm
+  loader files and token-monitor LaunchAgents get a specific warning.
 - **Installers and Homebrew.** A download piped into a shell from a host other than Homebrew's,
   new taps, and tools in Homebrew's bin folder that stop pointing into the Cellar.
 - **Safety switches.** SIP, Gatekeeper, FileVault and Developer Mode moving to the unsafe side.

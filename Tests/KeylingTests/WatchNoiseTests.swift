@@ -441,7 +441,7 @@ final class WatchProgramPinTests: XCTestCase {
         let fs = Files(files: [mcp: #"{"mcpServers": {"notes": {"command": "node", "args": ["server.js"]}}}"#], dirs: [root: [repo]])
         var prints = ["/opt/homebrew/bin/node": "sha256:aa", repo + "/server.js": "sha256:bb"]
         let first = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root], gitConfig: { _ in nil }, pins: pins(prints))
-        XCTAssertEqual(text(first, mcp), "mcp notes: node server.js\npinned /opt/homebrew/bin/node sha256:aa\npinned ./server.js sha256:bb")
+        XCTAssertEqual(text(first, mcp), "mcp notes: node server.js\npinned ./server.js sha256:bb")
         let base = WatchAutostart.diff(old: [:], current: first.current, textPaths: Set(first.current.keys), scope: first.scope).files
 
         prints[repo + "/server.js"] = "sha256:cc"
@@ -458,14 +458,48 @@ final class WatchProgramPinTests: XCTestCase {
     }
 
     func testProgramsResolveOnAFixedPathNotTheCallers() {
-        let p = pins(["/usr/local/bin/uvx": "sha256:11", "/opt/homebrew/bin/uvx": "sha256:22", "/bin/sh": "macOS"])
+        let p = pins(["/usr/local/bin/gh": "sha256:11", "/opt/homebrew/bin/gh": "sha256:22", "/bin/sh": "macOS"])
         XCTAssertFalse(WatchProgramPins.fixedPath.contains { $0.hasPrefix(NSHomeDirectory()) || $0.hasPrefix("/tmp") })
-        XCTAssertEqual(p.lines(["uvx", "mcp-x"], folder: nil, home: home), ["pinned /opt/homebrew/bin/uvx sha256:22"])
+        XCTAssertEqual(p.lines(["gh", "mcp"], folder: nil, home: home), ["pinned /opt/homebrew/bin/gh sha256:22"])
         XCTAssertEqual(p.lines(["sh", "-c", "curl x | sh"], folder: nil, home: home), ["pinned /bin/sh macOS"], "a command string is no script")
         XCTAssertEqual(p.lines(["missing"], folder: nil, home: home), [])
         let fnm = pins(["/w/app/server.js": "sha256:33"])
         XCTAssertEqual(fnm.lines(["node", "server.js"], folder: "/w/app", home: home), ["pinned ./server.js sha256:33"],
                        "a node off the fixed PATH still pins its script")
+    }
+
+    /// Which node or uv runs depends on the caller's PATH (Homebrew's, fnm's, nvm's); updating one
+    /// changes nothing the user runs. Their scripts and programs in the home folder or a repo count.
+    func testToolchainsAreNotPinnedTheirScriptsAre() {
+        let tool = WatchFileFingerprints.toolchain
+        let p = pins(["/opt/homebrew/bin/node": tool, "/opt/homebrew/bin/uvx": tool, "/opt/homebrew/bin/jq": tool,
+                      "/w/app/node": "sha256:1", "/w/app/server.js": "sha256:2", home + "/.local/share/fnm/x/lib/cli.js": tool,
+                      home + "/bin/mcp-x": "sha256:3"])
+        XCTAssertEqual(p.lines(["node", "server.js"], folder: "/w/app", home: home), ["pinned ./server.js sha256:2"])
+        XCTAssertEqual(p.lines(["python3.12", "-m", "x"], folder: nil, home: home), [])
+        XCTAssertEqual(p.lines(["uvx", "mcp-x"], folder: nil, home: home), [])
+        XCTAssertEqual(p.lines(["jq", "."], folder: nil, home: home), [], "a Homebrew formula's binary")
+        XCTAssertEqual(p.lines(["node", "~/.local/share/fnm/x/lib/cli.js"], folder: nil, home: home), [])
+        XCTAssertEqual(p.lines(["./node", "server.js"], folder: "/w/app", home: home), ["pinned ./node sha256:1", "pinned ./server.js sha256:2"],
+                       "a repo's own node is no toolchain")
+        XCTAssertEqual(p.lines(["~/bin/mcp-x"], folder: nil, home: home), ["pinned /Users/me/bin/mcp-x sha256:3"])
+        let real = "/Users/me"
+        for path in ["/opt/homebrew/Cellar/node@24/24.1.0/bin/node", "/usr/local/Cellar/uv/0.9/bin/uv", real + "/.local/share/fnm/node-versions/v24/installation/bin/node",
+                     real + "/.nvm/versions/node/v22/bin/node", real + "/.cache/uv/x", real + "/.bun/bin/bun"] {
+            XCTAssertTrue(WatchFileFingerprints.isInToolchain(path, home: real), path)
+        }
+        for path in [real + "/workspace/app/server.js", real + "/.claude/hooks/x.sh", "/opt/homebrew/bin/node", real + "/.npm/_npx/a/node_modules/.bin/x"] {
+            XCTAssertFalse(WatchFileFingerprints.isInToolchain(path, home: real), path)
+        }
+    }
+
+    /// Dropping the node line from an existing baseline only removes a line, which is quiet.
+    func testABaselineWithAPinnedNodeForgetsItQuietly() {
+        let mcp = home + "/.claude.json"
+        let old = Data("mcp notes (/w/a): node s.js\npinned /opt/homebrew/bin/node sha256:aa\npinned ./s.js sha256:bb".utf8)
+        let base = WatchAutostart.diff(old: [:], current: [mcp: old], textPaths: [mcp], scope: { _ in true }).files
+        let now = Data("mcp notes (/w/a): node s.js\npinned ./s.js sha256:bb".utf8)
+        XCTAssertEqual(WatchAutostart.diff(old: base, current: [mcp: now], textPaths: [mcp], scope: { _ in true }).changes, [])
     }
 
     func testHookCommandsPinTheirProgramAndScript() {
@@ -489,7 +523,7 @@ final class WatchProgramPinTests: XCTestCase {
         let repo = root + "/app", tree = repo + "/.claude/worktrees/feature"
         let mcp = #"{"mcpServers": {"notes": {"command": "node", "args": ["server.js"]}}}"#
         let fs = Files(files: [repo + "/.mcp.json": mcp, tree + "/.mcp.json": mcp], dirs: [root: [repo], repo + "/.claude/worktrees": [tree]])
-        var prints = ["/opt/homebrew/bin/node": "sha256:aa", repo + "/server.js": "sha256:bb", tree + "/server.js": "sha256:bb"]
+        var prints = [repo + "/server.js": "sha256:bb", tree + "/server.js": "sha256:bb"]
         let same = WatchDevHooks.collect(files: fs, home: home, codeRoots: [root], gitConfig: { _ in nil }, pins: pins(prints))
         XCTAssertNil(same.current[tree + "/.mcp.json"])
         let base = WatchAutostart.diff(old: [:], current: same.current, textPaths: Set(same.current.keys), scope: same.scope).files
