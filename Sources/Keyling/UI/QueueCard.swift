@@ -130,11 +130,11 @@ private struct QueueRow: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(kind == .done ? Theme.ok : kind == .rejected ? Theme.muted : Theme.warning)
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 220, alignment: .trailing)
                         .fixedSize(horizontal: false, vertical: true)
                         .transition(.arrive)
                 }
             }
+            .frame(maxWidth: 240, alignment: .trailing)
         }
         .padding(.vertical, 9)
         .animation(Motion.change, value: stage)
