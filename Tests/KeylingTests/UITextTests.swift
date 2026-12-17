@@ -40,6 +40,17 @@ final class UITextTests: XCTestCase {
         XCTAssertEqual(TimeInterval(WindowPresetPicker.maxMinutes * 60), GrantStore.hardCap)
     }
 
+    func testAnOpenSecretWithoutKnownGrantsNamesNoCount() {
+        let policy = SecretPolicy(id: "x", requestedPath: "/bin/x", binary: "/bin/x", binarySHA256: "", envVar: "X", windowSeconds: 900)
+        var info = SecretOps.Info(id: "x", policy: policy, expires: nil, renewURL: nil, unlocked: true)
+        XCTAssertNil(HomeView.callers(info))
+        let grant = GrantInfo(id: "x", grantee: "g", label: "you in ghostty", since: Date(), until: Date())
+        info.grants = [grant]
+        XCTAssertEqual(HomeView.callers(info), "you in ghostty")
+        info.grants = [grant, grant]
+        XCTAssertEqual(HomeView.callers(info), "2 callers")
+    }
+
     func testNoBuiltInProfileHasEnvironments() {
         var policy = SecretPolicy(id: "x", requestedPath: "/bin/x", binary: "/bin/x", binarySHA256: "", envVar: "X", windowSeconds: 900)
         var info = SecretOps.Info(id: "x", policy: policy, expires: nil, renewURL: nil, unlocked: false)

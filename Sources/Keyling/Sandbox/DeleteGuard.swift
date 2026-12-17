@@ -17,7 +17,8 @@ import UserNotifications
 ///
 /// Without keyling-shell (no `CLAUDE_CODE_SHELL_PREFIX`) this popup is the only check: an approved
 /// delete just runs and git is not limited. A delete git can restore, or of a file Claude just made,
-/// goes without asking (`RestorableDeletes`), and one the preview can't list runs with a notification.
+/// goes without asking (`RestorableDeletes`), one the preview can't list asks with the command shown,
+/// and a script's own deletes run with a notification.
 enum DeleteGuard {
     static let command = "delete-guard"
     static let previewTimeout: TimeInterval = 15
@@ -28,12 +29,17 @@ enum DeleteGuard {
         try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
     }
 
-    static let deletePatterns: [NSRegularExpression] = [
+    /// git and its global options, up to the subcommand.
+    private static let gitSubcommand = #"\bgit\s+((-C|-c)\s+\S+\s+|-\S+\s+)*"#
+
+    static let gitDeletePatterns: [NSRegularExpression] = [
+        gitSubcommand + #"(clean|worktree\s+remove|restore|checkout|rm(?![^\n;&|]*\s--cached\b))\b"#,
+        gitSubcommand + #"(reset\s[^\n;&|]*--hard|switch\s([^\n;&|]*\s)?(-f|--force|--discard-changes)\b|stash\s+(-\S+\s+)*(drop|clear)\b)"#,
+    ].map(regex)
+
+    static let deletePatterns: [NSRegularExpression] = gitDeletePatterns + [
         #"(^|[\s;&|(`$'"])(sudo\s+|command\s+|exec\s+|env\s+|xargs\s+(-\S+\s+)*|\\)?(/usr)?(/bin/)?(?<!git\s)(rm|rmdir|unlink|shred|srm)(\s|$|;|\))"#,
         #"\bfind\b[^\n;&|]*\s-delete\b"#,
-        #"\bgit\b[^\n;&|]*\bclean\b"#,
-        #"\bgit\b[^\n;&|]*\bworktree\s+remove\b"#,
-        #"\bgit\b[^\n;&|]*\b(restore|reset\s[^\n;&|]*--hard|checkout\s[^\n;&|]*--(\s|$))"#,
         #"\brsync\b[^\n;&|]*--delete"#,
         #"\bmv\b[^\n;&|]*\s/dev/null\b"#,
         #"\bdiskutil\s+(erase|zero|secureErase|reformat)"#,
@@ -55,6 +61,9 @@ enum DeleteGuard {
     /// `sed -i` writes a new copy and renames it over the file: a delete to the sandbox. (`perl -i`
     /// can't be passed: its work file has a random name the sandbox refuses to rename.)
     static let inPlaceEditPatterns: [NSRegularExpression] = [#"\bsed\b[^\n;&|]*\s-[A-Za-z]*i"#].map(regex)
+
+    /// A plain `mv`: in the code folders the sandbox refuses it like a delete, so it gets a pass too.
+    static let movePattern = regex(#"(^|[\s;&|(])(command\s+|exec\s+)?(/bin/)?(?<!git\s)mv\s"#)
 
     static func looksLikeDelete(_ command: String) -> Bool {
         matches(deletePatterns, command) || matches(scriptPatterns, command) || matches(inPlaceEditPatterns, command)
@@ -282,6 +291,8 @@ enum DeleteGuard {
         var tool: String
         /// Absolute, or "" when the command passed an empty argument.
         var path: String
+        /// For `mv`: where the source lands (inside the destination when that is a folder).
+        var movedTo: String? = nil
     }
 
     struct Preview {
@@ -289,12 +300,16 @@ enum DeleteGuard {
         var notes: [String] = []
         /// False when the preview didn't start or was stopped: then finding nothing says nothing.
         var finished = true
+        /// A stub that deletes ran. If none did, a step before the delete failed in the preview
+        /// (it refuses every write), a branch skipped it, or the preview didn't run at all.
+        var reached = false
     }
 
     /// `rm` and the other deleters record each operand (after `--`, or not starting with a dash).
     private static let recorder = #"""
     #!/bin/bash
     tool=${0##*/}
+    : >> "$KEYLING_DELETE_LOG.reached"
     end=0
     for a in "$@"; do
       if (( ! end )) && [[ $a == -- ]]; then end=1; continue; fi
@@ -309,6 +324,7 @@ enum DeleteGuard {
     args=(); del=0
     for a in "$@"; do if [[ $a == -delete ]]; then args+=(-print); del=1; else args+=("$a"); fi; done
     if (( del )); then
+      : >> "$KEYLING_DELETE_LOG.reached"
       /usr/bin/find "${args[@]}" 2>/dev/null | while IFS= read -r p; do
         printf 'find -delete\t%s\t%s\0' "$(pwd -P)" "$p" >> "$KEYLING_DELETE_LOG"
       done
@@ -330,6 +346,7 @@ enum DeleteGuard {
       [[ -n $sub ]] && rest+=("$a")
       i=$((i+1))
     done
+    case $sub in clean|worktree|reset|restore|checkout|switch|rm|stash) : >> "$KEYLING_DELETE_LOG.reached";; esac
     if [[ $sub == clean ]]; then
       keep=()
       for a in "${rest[@]}"; do
@@ -348,17 +365,48 @@ enum DeleteGuard {
       done
       exit 0
     fi
+    top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
+    discard=0; paths=(); dashes=0; words=(); skip=0; action=
+    if [[ $sub == rm && " ${rest[*]} " != *" --cached "* ]]; then
+      for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; elif [[ $a != -* ]]; then paths+=("$a"); fi; done
+      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" ls-files -z --full-name -- "${paths[@]}") 2>/dev/null | while IFS= read -r -d '' p; do
+        printf 'git rm\t%s\t%s\0' "$top" "$p" >> "$KEYLING_DELETE_LOG"
+      done
+      exit 0
+    fi
+    if [[ $sub == stash ]]; then
+      for a in "${rest[@]}"; do [[ $a != -* ]] && { action=$a; break; }; done
+      if [[ $action == drop || $action == clear ]] && (cd "$dir" && "$real" rev-parse -q --verify refs/stash) >/dev/null 2>&1; then
+        common=$(cd "$dir" && "$real" rev-parse --path-format=absolute --git-common-dir)
+        printf 'git stash %s\t%s\t%s\0' "$action" "$common" "$common/refs/stash" >> "$KEYLING_DELETE_LOG"
+        exit 0
+      fi
+    fi
     # Discards: the changed files they would overwrite with the committed version.
-    discard=0; paths=(); dashes=0
     case $sub in
       reset) for a in "${rest[@]}"; do [[ $a == --hard ]] && discard=1; done;;
       restore) discard=1
         for a in "${rest[@]}"; do case $a in --staged|-S) discard=0;; esac; done
         for a in "${rest[@]}"; do case $a in --worktree|-W) discard=1;; -*) ;; *) paths+=("$a");; esac; done;;
-      checkout) for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; discard=1; fi; done;;
+      checkout|switch)
+        for a in "${rest[@]}"; do
+          if (( skip )); then skip=0; continue; fi
+          if (( dashes )); then paths+=("$a"); continue; fi
+          case $a in
+            --) dashes=1; discard=1;;
+            -f|--force|--discard-changes) discard=1;;
+            -b|-B|-c|-C|--orphan) skip=1;;
+            -*) ;;
+            *) words+=("$a");;
+          esac
+        done
+        # git's own rule: the first word is a commit if it names one; what follows are paths.
+        if [[ $sub == checkout ]] && (( ! dashes && ${#words[@]} )); then
+          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && words=("${words[@]:1}")
+          (( ${#words[@]} )) && { paths=("${words[@]}"); discard=1; }
+        fi;;
     esac
     if (( discard )); then
-      top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
       (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only HEAD -- "${paths[@]}") 2>/dev/null | while IFS= read -r p; do
         printf 'git %s\t%s\t%s\0' "$sub" "$top" "$p" >> "$KEYLING_DELETE_LOG"
       done
@@ -372,6 +420,7 @@ enum DeleteGuard {
     real=$(PATH="$KEYLING_REAL_PATH" command -v rsync)
     case " $* " in
       *" --delete"*)
+        : >> "$KEYLING_DELETE_LOG.reached"
         "$real" -n "$@" 2>/dev/null | sed -n 's/^deleting //p' | while IFS= read -r p; do
           printf 'rsync --delete\t%s\t%s\0' "$(pwd -P)" "${@: -1}/$p" >> "$KEYLING_DELETE_LOG"
         done
@@ -401,15 +450,38 @@ enum DeleteGuard {
     exit 0
     """#
 
+    /// `mv` records each source with where it would land.
+    private static let mvStub = #"""
+    #!/bin/bash
+    : >> "$KEYLING_DELETE_LOG.reached"
+    ops=(); end=0
+    for a in "$@"; do
+      if (( ! end )) && [[ $a == -- ]]; then end=1; continue; fi
+      if (( ! end )) && [[ $a == -?* ]]; then continue; fi
+      ops+=("$a")
+    done
+    n=${#ops[@]}
+    (( n >= 2 )) || exit 0
+    dest=${ops[n-1]}
+    for src in "${ops[@]:0:n-1}"; do
+      s=${src%/}
+      if [[ -d $dest || $dest == */ ]]; then land=${dest%/}/${s##*/}; else land=$dest; fi
+      printf 'mv\t%s\t%s\t%s\0' "$(pwd -P)" "$src" "$land" >> "$KEYLING_DELETE_LOG"
+    done
+    exit 0
+    """#
+
     private static let quietStub = "#!/bin/sh\nexit 0\n"
+    private static let reachedStub = "#!/bin/sh\n: >> \"$KEYLING_DELETE_LOG.reached\"\nexit 0\n"
     private static let refuseStub = "#!/bin/sh\nexit 1\n"
 
     private static let stubs: [String: String] = {
-        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub, "sed": sedStub]
+        var s: [String: String] = ["find": findStub, "git": gitStub, "rsync": rsyncStub, "sed": sedStub, "mv": mvStub]
         for tool in ["rm", "rmdir", "unlink", "shred", "srm"] { s[tool] = recorder }
         for tool in ["open", "osascript", "say", "afplay", "pbcopy", "launchctl", "killall", "pkill", "kill",
                      "curl", "wget", "ssh", "scp", "gh", "keyling", "claude", "npm", "npx", "pnpm", "yarn", "bun",
-                     "diskutil", "dd", "mv", "trash"] { s[tool] = quietStub }
+                     "trash"] { s[tool] = quietStub }
+        for tool in ["diskutil", "dd"] { s[tool] = reachedStub }
         for tool in ["sudo", "shutdown", "reboot", "halt"] { s[tool] = refuseStub }
         return s
     }()
@@ -441,6 +513,15 @@ enum DeleteGuard {
         shell.hasSuffix("zsh") ? ["/bin/zsh", "-f", "-c", command] : ["/bin/bash", "--noprofile", "--norc", "-c", command]
     }
 
+    static func writeStubs(to bin: URL) throws {
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        for (name, body) in stubs {
+            let path = bin.appendingPathComponent(name).path
+            try body.write(toFile: path, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        }
+    }
+
     static func preview(command: String, cwd: String, shell: String, environment: [String: String]) -> Preview {
         var out = Preview()
         let scripted = matches(scriptPatterns, withoutDataHeredocs(command))
@@ -452,12 +533,7 @@ enum DeleteGuard {
         let bin = dir.appendingPathComponent("bin")
         do {
             try Support.ensureFolder()
-            try fm.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            for (name, body) in stubs {
-                let path = bin.appendingPathComponent(name).path
-                try body.write(toFile: path, atomically: true, encoding: .utf8)
-                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
-            }
+            try writeStubs(to: bin)
         } catch {
             out.notes.append("The preview could not start (\(error)).")
             out.finished = false
@@ -499,6 +575,7 @@ enum DeleteGuard {
             out.finished = false
         }
         out.targets = parseLog((try? Data(contentsOf: URL(fileURLWithPath: log))) ?? Data())
+        out.reached = fm.fileExists(atPath: log + ".reached")
         if out.targets.isEmpty && !scripted {
             out.notes.append("The preview found nothing to delete. The real run can still differ, e.g. if an earlier step that writes files fails in the preview.")
         }
@@ -512,14 +589,16 @@ enum DeleteGuard {
             let fields = String(decoding: entry, as: UTF8.self).components(separatedBy: "\t")
             guard fields.count >= 3 else { continue }
             let tool = fields[0], cwd = fields[1]
-            let raw = fields[2...].joined(separator: "\t")
-            let path: String
-            if raw.isEmpty {
-                path = ""
-            } else {
-                let joined = raw.hasPrefix("/") ? raw : (cwd as NSString).appendingPathComponent(raw)
-                path = URL(fileURLWithPath: joined).standardized.path
+            let absolute = { (raw: String) in
+                raw.isEmpty ? "" : URL(fileURLWithPath: raw.hasPrefix("/") ? raw : (cwd as NSString).appendingPathComponent(raw)).standardized.path
             }
+            if tool == "mv" {
+                guard fields.count >= 4 else { continue }
+                targets.append(Target(tool: tool, path: absolute(fields[2..<(fields.count - 1)].joined(separator: "\t")),
+                                      movedTo: absolute(fields[fields.count - 1])))
+                continue
+            }
+            let path = absolute(fields[2...].joined(separator: "\t"))
             if seen.insert(tool + "\t" + path).inserted { targets.append(Target(tool: tool, path: path)) }
         }
         return targets
@@ -543,6 +622,7 @@ enum DeleteGuard {
     /// A plain sentence for the popup when a target is far bigger than a delete usually is.
     static func warning(for path: String, home: String, cwd: String) -> String? {
         if path.isEmpty { return "The name came out empty, so the command is probably broken." }
+        if path.hasSuffix("/refs/stash") { return "These are the changes git stash saved. Normal git commands can't bring them back." }
         if path == "/" { return "This is your whole disk." }
         let h = home.hasSuffix("/") ? String(home.dropLast()) : home
         if path == h { return "This is your whole home folder." }
@@ -555,7 +635,7 @@ enum DeleteGuard {
         return nil
     }
 
-    static func facts(for path: String, home: String, cwd: String, gitPath: String?, deadline: Date) -> Facts {
+    static func facts(for path: String, home: String, cwd: String, deadline: Date) -> Facts {
         var f = Facts(path: path, warning: warning(for: path, home: home, cwd: cwd))
         guard !path.isEmpty else { return f }
         let fm = FileManager.default
@@ -590,14 +670,12 @@ enum DeleteGuard {
             }
         }
         f.repos = repoRoots.count
-        if let gitPath {
-            for root in repoRoots.prefix(40) where Date() < deadline.addingTimeInterval(factsBudget) {
-                if !(SafeGit.output(gitPath, root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
-                    f.dirtyRepos += 1
-                }
-                if !(SafeGit.output(gitPath, root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
-                    f.unpushedRepos += 1
-                }
+        for root in repoRoots.prefix(40) where Date() < deadline.addingTimeInterval(factsBudget) {
+            if !(SafeGit.output(root, ["--no-optional-locks", "status", "--porcelain"]) ?? "").isEmpty {
+                f.dirtyRepos += 1
+            }
+            if !(SafeGit.output(root, ["log", "--branches", "--not", "--remotes", "--oneline", "-n", "1"]) ?? "").isEmpty {
+                f.unpushedRepos += 1
             }
         }
         return f
@@ -789,121 +867,106 @@ enum DeleteGuard {
     /// Refused before it runs: the sandbox would stop git half-way and leave a broken checkout.
     static let plainGitRefusal = """
         Keyling stopped this before it ran: git commands that change checked-out files (checkout, switch, merge, pull, rebase, \
-        cherry-pick, revert, am, stash) only work in a plain git call. Run it again with git commands only, chained with && or ;, \
-        optionally after one `cd <dir>`. Quoted messages are fine, so are `2>&1` and one final `| tail`, `| head` or `| grep`. \
-        No variables, $(), ||, globs or other programs in that call; run those separately. Run an `rm` in its own call \
-        first: The user gets a popup for it.
+        cherry-pick, revert, am, stash) only work in a call of git commands and read-only programs (ls, echo, cat, grep, head, \
+        tail, wc, …), chained with &&, || or ;, optionally after a `cd <dir>`. Other programs may come after the last of those \
+        git commands, chained with && (`git pull && npm install`). Pipes into those filters, `2>&1` and `>/dev/null` are fine. \
+        No `git -c`, variables, $(), loops or globs in that call, and no other programs before the git commands; run those \
+        separately. Run an `rm` in its own call: the user gets a popup for it.
         """ + AgentRules.hint
+
+    /// An approved safety-file write holds for the whole call, so nothing but git may share it.
+    static let mixedGitSafetyRefusal = """
+        Keyling stopped this before it ran: git would change files that control Claude's safety checks, and the call also runs \
+        other programs. Run the git commands alone in their own Bash call so the user can approve those files, then the rest.
+        """ + AgentRules.hint
+
+    /// Sandbox: Bash runs in keyling-shell, so a delete in the code folders needs a pass and git
+    /// rewrites must be plain calls. Popup-only: without keyling-shell this popup is all there is.
+    enum Mode {
+        case sandbox, popupOnly
+
+        init(environment: [String: String]) {
+            self = environment["CLAUDE_CODE_SHELL_PREFIX"]?.hasSuffix("keyling-shell") == true ? .sandbox : .popupOnly
+        }
+    }
+
+    /// What a delete is judged against: in a code folder its projects start one level down, whatever
+    /// their name, and the folder names the user freed count; elsewhere in home a top-level folder.
+    struct DeleteRules {
+        let mode: Mode
+        let home: String
+        let cwd: String
+        let codeFolders: [String]
+        let allowedNames: [String]
+        let roots: [String]
+
+        init(mode: Mode, home: String, cwd: String, codeFolders: [String], allowedNames: [String]) {
+            (self.mode, self.home, self.cwd, self.codeFolders, self.allowedNames) = (mode, home, cwd, codeFolders, allowedNames)
+            roots = ShellSandbox.guardedRoots(home: home, codeFolders: codeFolders)
+        }
+
+        func isInCodeFolders(_ path: String) -> Bool { roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
+
+        func isFree(_ path: String) -> Bool {
+            let inside = isInCodeFolders(path)
+            return ShellSandbox.isFreeToDelete(path, home: home, codeFolders: inside ? codeFolders : nil, allowedNames: inside ? allowedNames : [])
+        }
+    }
 
     static func decide(_ data: Data, environment: [String: String], home: String, support: String,
                        confirm: (Ask) throws -> Void,
                        issuePass: (String, [String], [String]) throws -> String = {
                            try ShellSandbox.issue(command: $0, paths: $1, writes: $2)
-                       }) -> Decision {
+                       },
+                       previewing: ((_ command: String, _ cwd: String) -> Preview)? = nil) -> Decision {
         let home = canonical(home)
         guard let input = parse(data) else {
             // Unreadable input: the sandbox still refuses the delete, so nothing is lost by passing.
             return Decision(code: 0, log: "unreadable hook input")
         }
-        if fileTools.contains(input.tool) {
-            let raw = input.fields["file_path"] as? String ?? input.fields["notebook_path"] as? String ?? ""
-            let path = canonical(raw.hasPrefix("/") ? raw : (input.cwd as NSString).appendingPathComponent(raw))
-            guard ShellSandbox.isProtected(path, home: home, support: canonical(support)) else { return Decision(code: 0) }
-            do {
-                try confirm(protectedAsk(path, home: home))
-                return Decision(code: 0, log: "approved change of \(path)")
-            } catch {
-                return Decision(code: 2, message: """
-                Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and the user did not approve the change (\(error)).
-                Do not try another way to change it. Tell the user what you wanted to change and why, and wait.\(AgentRules.hint)
-                """, log: "refused change of \(path)")
-            }
+        if fileTools.contains(input.tool) { return decideFileChange(input, home: home, support: support, confirm: confirm) }
+        guard input.tool == "Bash" else { return Decision(code: 0) }
+        let rules = DeleteRules(mode: Mode(environment: environment), home: home, cwd: canonical(input.cwd),
+                                codeFolders: CodeFolders.load(from: URL(fileURLWithPath: support).appendingPathComponent(CodeFolders.fileName)),
+                                allowedNames: SandboxCLI.loadAllowed(support: support))
+        var gitWrites: [String] = []
+        if rules.mode == .sandbox {
+            let git = checkGit(input, rules: rules, support: support, confirm: confirm)
+            if let refusal = git.refusal { return refusal }
+            gitWrites = git.writes
         }
-        // Without keyling-shell this popup is the whole protection: no passes, no git rules.
-        let sandboxed = environment["CLAUDE_CODE_SHELL_PREFIX"]?.hasSuffix("keyling-shell") == true
-        let codeFolders = CodeFolders.load(from: URL(fileURLWithPath: support).appendingPathComponent(CodeFolders.fileName))
-        let roots = ShellSandbox.guardedRoots(home: home, codeFolders: codeFolders)
-        let inCodeFolder = roots.contains { canonical(input.cwd) == $0 || canonical(input.cwd).hasPrefix($0 + "/") }
-        if sandboxed, input.tool == "Bash", ShellSandbox.needsPlainGit(input.command), inCodeFolder {
-            return Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)")
+        let moves = rules.mode == .sandbox && matches([movePattern], input.command)
+        guard looksLikeDelete(input.command) || moves else {
+            return gitWrites.isEmpty ? Decision(code: 0) : withPass(input, deletes: [], writes: gitWrites, reason: "The user approved these changes in Keyling",
+                                                                   log: "approved git change\nCommand: \(input.command)", issuePass: issuePass)
         }
-        if sandboxed, input.tool == "Bash",
-           let git = GitSafetyChanges.predict(input.command, cwd: canonical(input.cwd), home: home, support: canonical(support)) {
-            let question = GitSafetyChanges.ask(git.changes, repo: git.repo, home: home)
-            let log = question.title + "\n" + question.body + "\nCommand: \(input.command)"
-            do {
-                try confirm(question)
-            } catch {
-                return Decision(code: 2, message: """
-                Keyling blocked this command: git would change files that control Claude's safety checks and the user did not approve it (\(error)).
-                Do not retry it or work around it with another command. Tell the user what you wanted to change and why, and wait.\(AgentRules.hint)
-
-                \(question.title)
-                \(question.body)
-                """, log: "refused git change\n" + log)
-            }
-            return withPass(input, deletes: [], writes: git.changes.map(\.path), reason: "The user approved these changes in Keyling",
-                            log: "approved git change\n" + log, issuePass: issuePass)
+        let preview = previewing?(input.command, rules.cwd)
+            ?? preview(command: input.command, cwd: rules.cwd, shell: environment["SHELL"] ?? "/bin/zsh", environment: environment)
+        guard let targets = targets(of: input.command, preview: preview, rules: rules) else {
+            return unlisted(input, mode: rules.mode, cwd: rules.cwd, home: home, confirm: confirm)
         }
-        guard input.tool == "Bash", looksLikeDelete(input.command) else { return Decision(code: 0) }
-
-        let cwd = canonical(input.cwd)
-        let shell = environment["SHELL"] ?? "/bin/zsh"
-        let preview = preview(command: input.command, cwd: cwd, shell: shell, environment: environment)
-        let allowedNames = sandboxed ? SandboxCLI.loadAllowed(support: support) : []
-        // Outside the code folders the kernel lets deletes through, so there the popup-only rules decide.
-        let inRoots = { (path: String) in roots.contains { path == $0 || path.hasPrefix($0 + "/") } }
-        var guarded = preview.targets.map { canonical($0.path) }
-            .filter { !$0.isEmpty && !ShellSandbox.isFreeToDelete($0, home: home, codeFolders: sandboxed && inRoots($0) ? codeFolders : nil,
-                                                                  allowedNames: allowedNames) }
-        let passed = guarded
-        if !guarded.isEmpty {
-            let restorable = RestorableDeletes.find(guarded, since: RestorableDeletes.cutoff(), deadline: Date().addingTimeInterval(factsBudget),
-                                                    maxEntries: sandboxed ? RestorableDeletes.maxSilentEntries : RestorableDeletes.maxEntries)
-            // Unforced, git refuses to remove a worktree with changes or untracked files; its commits stay in the repo.
-            let forced = input.command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
-            let worktrees = forced ? [] : Set(preview.targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
-            // An edit in place replaces a file with new content, which writing to it could do as well.
-            let edited = Set(preview.targets.filter { $0.tool == "sed -i" }.map { canonical($0.path) }.filter(isRegularFile))
-            guarded.removeAll { restorable.contains($0) || worktrees.contains($0) || edited.contains($0)
-                || (sandboxed && missingTarget($0, home: home, cwd: cwd)) }
-        }
-        let summary = "Command: \(input.command)\nTargets: " + preview.targets.map(\.path).joined(separator: ", ")
+        let passed = targets.map { canonical($0.path) }.filter { !$0.isEmpty && !rules.isFree($0) }
+        let lost = losses(passed, targets: targets, command: input.command, rules: rules)
+        let summary = "Command: \(input.command)\nTargets: " + targets.map(\.path).joined(separator: ", ")
             + (preview.notes.isEmpty ? "" : "\nNotes: " + preview.notes.joined(separator: " "))
-        // A script's own deletes can't be listed, so they get no pass: in home the sandbox refuses them.
-        let script = !sandboxed && guarded.isEmpty
-            && ((preview.targets.isEmpty && deletesOutsideQuotes(input.command))
-                || matches(scriptPatterns, withoutDataHeredocs(input.command)))
-        // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
-        if sandboxed && guarded.isEmpty && !passed.isEmpty {
-            return withPass(input, deletes: passed, writes: [], reason: "Keyling checked that git or this session can restore these files",
-                            log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(withoutLeadingCd(input.command)), issuePass: issuePass)
-        }
-        guard !guarded.isEmpty || script else {
+
+        if lost.isEmpty {
+            if passed.isEmpty && !gitWrites.isEmpty {
+                return withPass(input, deletes: [], writes: gitWrites, reason: "The user approved these changes in Keyling",
+                                log: "approved git change\n" + summary, issuePass: issuePass)
+            }
+            // Sandboxed, what's left still needs a pass; nobody has to see one that loses nothing.
+            if rules.mode == .sandbox && !passed.isEmpty {
+                return withPass(input, deletes: passed, writes: gitWrites, reason: "Keyling checked that git or this session can restore these files",
+                                log: "silent pass\n" + summary, silent: runsMoreThanTheDelete(withoutLeadingCd(input.command)), issuePass: issuePass)
+            }
+            // Popup-only, a script's own deletes can't be listed: it runs, and the user hears of it.
+            if rules.mode == .popupOnly && matches(scriptPatterns, withoutDataHeredocs(input.command)) {
+                return Decision(code: 0, log: "allowed-unknown\n" + summary, notice: unlistedNotice(input.command, cwd: rules.cwd, home: home))
+            }
             return Decision(code: 0, log: "free\n" + summary)
         }
-        // Nothing to name, so a popup could only show the command; it runs, and the user hears of it.
-        if script {
-            return Decision(code: 0, log: "allowed-unknown\n" + summary,
-                            notice: unlistedNotice(input.command, cwd: cwd, home: home))
-        }
-
-        var question: Ask
-        do {
-            let gitPath = ["/usr/bin/git", "/opt/homebrew/bin/git"].first { FileManager.default.isExecutableFile(atPath: $0) }
-            let deadline = Date().addingTimeInterval(factsBudget)
-            let listed = Array(guarded.prefix(maxListedTargets))
-            var facts = listed.map { facts(for: $0, home: home, cwd: cwd, gitPath: gitPath, deadline: deadline) }
-            facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
-            question = ask(facts: facts, extra: guarded.count - listed.count, home: home)
-        }
-        // One approval lets the whole command run, so a chained one is shown in full.
-        if runsMoreThanTheDelete(input.command) {
-            let shown = input.command.count > 300 ? String(input.command.prefix(300)) + "…" : input.command
-            let line = "The command also runs other steps:\n" + shown
-            question.closing.insert(line, at: max(question.closing.count - 1, 0))
-            question.body += "\n\n" + line
-        }
+        let question = askToDelete(lost, command: input.command, rules: rules)
         let log = question.title + "\n" + question.body + "\n" + summary
         do {
             try confirm(question)
@@ -916,17 +979,139 @@ enum DeleteGuard {
             \(question.body)
             """, log: "refused\n" + log)
         }
-        guard sandboxed else {
-            let output: [String: Any] = ["hookSpecificOutput": [
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "allow",
-                "permissionDecisionReason": "The user approved this delete in Keyling",
-            ]]
-            let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
-            return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: "approved\n" + log)
-        }
-        return withPass(input, deletes: passed, writes: [], reason: "The user approved this delete in Keyling",
+        guard rules.mode == .sandbox else { return approvedWithoutPass(log: "approved\n" + log) }
+        return withPass(input, deletes: passed, writes: gitWrites, reason: "The user approved this delete in Keyling",
                         log: "approved\n" + log, issuePass: issuePass)
+    }
+
+    /// Write and Edit of a file that controls the protection ask first.
+    private static func decideFileChange(_ input: Input, home: String, support: String, confirm: (Ask) throws -> Void) -> Decision {
+        let raw = input.fields["file_path"] as? String ?? input.fields["notebook_path"] as? String ?? ""
+        let path = canonical(raw.hasPrefix("/") ? raw : (input.cwd as NSString).appendingPathComponent(raw))
+        guard ShellSandbox.isProtected(path, home: home, support: canonical(support)) else { return Decision(code: 0) }
+        do {
+            try confirm(protectedAsk(path, home: home))
+            return Decision(code: 0, log: "approved change of \(path)")
+        } catch {
+            return Decision(code: 2, message: """
+            Keyling blocked this: \(display(path, home: home)) controls Claude's safety checks and the user did not approve the change (\(error)).
+            Do not try another way to change it. Tell the user what you wanted to change and why, and wait.\(AgentRules.hint)
+            """, log: "refused change of \(path)")
+        }
+    }
+
+    /// Sandboxed git: refused before it runs if the sandbox would stop it half-way; the safety files
+    /// a plain call would change need the user. Their pass may also carry the call's deletes (a
+    /// forced checkout), so the approved files come back rather than a decision.
+    private static func checkGit(_ input: Input, rules: DeleteRules, support: String,
+                                 confirm: (Ask) throws -> Void) -> (refusal: Decision?, writes: [String]) {
+        if ShellSandbox.needsPlainGit(input.command), rules.isInCodeFolders(rules.cwd) {
+            return (Decision(code: 2, message: plainGitRefusal, log: "not plain git\nCommand: \(input.command)"), [])
+        }
+        guard let git = GitSafetyChanges.predict(input.command, cwd: rules.cwd, home: rules.home, support: canonical(support)) else { return (nil, []) }
+        let question = GitSafetyChanges.ask(git.changes, repo: git.repo, home: rules.home)
+        let log = question.title + "\n" + question.body + "\nCommand: \(input.command)"
+        if ShellSandbox.plainGit(input.command, cwd: rules.cwd)?.runsOtherPrograms == true {
+            return (Decision(code: 2, message: mixedGitSafetyRefusal, log: "mixed git change\n" + log), [])
+        }
+        do {
+            try confirm(question)
+        } catch {
+            return (Decision(code: 2, message: """
+            Keyling blocked this command: git would change files that control Claude's safety checks and the user did not approve it (\(error)).
+            Do not retry it or work around it with another command. Tell the user what you wanted to change and why, and wait.\(AgentRules.hint)
+
+            \(question.title)
+            \(question.body)
+            """, log: "refused git change\n" + log), [])
+        }
+        return (nil, git.changes.map(\.path))
+    }
+
+    /// What the command deletes or moves, from the preview and the command's own words. Nil when
+    /// it visibly deletes but neither could list what.
+    static func targets(of command: String, preview: Preview, rules: DeleteRules) -> [Target]? {
+        var targets = preview.targets
+        // The preview refuses every write, so a step before the delete can fail there and skip it.
+        if let literal = literalDeleteTargets(command, cwd: rules.cwd, home: rules.home) {
+            targets += literal.filter { !targets.contains($0) }
+        } else if !(preview.reached && preview.finished) && deletesOutsideQuotes(command) {
+            return nil
+        }
+        return targets.flatMap { target -> [Target] in
+            guard target.tool == "mv" else { return [target] }
+            let move = moveLosses(target, sandboxed: rules.mode == .sandbox, isGuarded: rules.isInCodeFolders)
+            return move.lost.map { Target(tool: "mv", path: $0) } + move.kept.map { Target(tool: "mv in repo", path: $0) }
+        }
+    }
+
+    /// The paths that need a pass and would lose work: not those git or this session can restore,
+    /// an unforced worktree remove (git refuses one with changes), an edit in place or a move inside
+    /// its repo (the content stays), or, sandboxed, a path this command must create first.
+    private static func losses(_ paths: [String], targets: [Target], command: String, rules: DeleteRules) -> [String] {
+        guard !paths.isEmpty else { return [] }
+        let restorable = RestorableDeletes.find(paths, since: RestorableDeletes.cutoff(), deadline: Date().addingTimeInterval(factsBudget),
+                                                maxEntries: rules.mode == .sandbox ? RestorableDeletes.maxSilentEntries : RestorableDeletes.maxEntries)
+        let forced = command.range(of: #"\bworktree\s+remove\b[^;&|\n]*\s(-f|--force)\b"#, options: .regularExpression) != nil
+        let worktrees = forced ? [] : Set(targets.filter { $0.tool == "git worktree remove" }.map { canonical($0.path) })
+        // Not when another tool in the call deletes the same file: the pass would let that go too.
+        let keepsContent = { (t: Target) in (t.tool == "sed -i" && isRegularFile(t.path)) || t.tool == "mv in repo" }
+        let deleted = Set(targets.filter { !keepsContent($0) && $0.tool != "sed -i" }.map { canonical($0.path) })
+        let kept = Set(targets.filter(keepsContent).map { canonical($0.path) }).subtracting(deleted)
+        return paths.filter { !(restorable.contains($0) || worktrees.contains($0) || kept.contains($0)
+            || (rules.mode == .sandbox && missingTarget($0, home: rules.home, cwd: rules.cwd))) }
+    }
+
+    /// The popup for what would be lost, biggest and riskiest first.
+    private static func askToDelete(_ lost: [String], command: String, rules: DeleteRules) -> Ask {
+        let deadline = Date().addingTimeInterval(factsBudget)
+        let listed = Array(lost.prefix(maxListedTargets))
+        var facts = listed.map { facts(for: $0, home: rules.home, cwd: rules.cwd, deadline: deadline) }
+        facts.sort { ($0.warning != nil ? 1 : 0, $0.bytes) > ($1.warning != nil ? 1 : 0, $1.bytes) }
+        var question = ask(facts: facts, extra: lost.count - listed.count, home: rules.home)
+        // One approval lets the whole command run, so a chained one is shown in full.
+        if runsMoreThanTheDelete(withoutLeadingCd(command)) {
+            let shown = command.count > 300 ? String(command.prefix(300)) + "…" : command
+            let line = "The command also runs other steps:\n" + shown
+            question.closing.insert(line, at: max(question.closing.count - 1, 0))
+            question.body += "\n\n" + line
+        }
+        return question
+    }
+
+    static let unlistedRefusal = """
+        Keyling stopped this before it ran: it deletes files, and Keyling couldn't list which (the paths are in variables, \
+        globs or $(), or a step before the delete changes files first). Run the rm with the real paths alone in its own \
+        Bash call: then it goes through, or the user is asked.
+        """ + AgentRules.hint
+
+    /// A delete the preview couldn't list. Sandboxed, the agent can split it so the paths show;
+    /// popup-only, the popup can show only the command.
+    private static func unlisted(_ input: Input, mode: Mode, cwd: String, home: String, confirm: (Ask) throws -> Void) -> Decision {
+        guard mode == .popupOnly else { return Decision(code: 2, message: unlistedRefusal, log: "unlisted\nCommand: \(input.command)") }
+        let shown = input.command.count > 300 ? String(input.command.prefix(300)) + "…" : input.command
+        let closing = ["Keyling couldn't list what this command deletes. It runs in \(display(cwd, home: home)):\n" + shown, footer]
+        let question = Ask(title: "Claude wants to run a delete Keyling couldn't preview", body: closing.joined(separator: "\n\n"),
+                           closing: closing)
+        do {
+            try confirm(question)
+        } catch {
+            return Decision(code: 2, message: """
+            Keyling blocked this command: it deletes files Keyling couldn't list and the user did not approve it (\(error)).
+            Run the rm with the real paths alone in its own Bash call, or tell the user what you wanted to delete and wait.\(AgentRules.hint)
+            """, log: "refused unlisted\nCommand: \(input.command)")
+        }
+        return approvedWithoutPass(log: "approved unlisted\nCommand: \(input.command)")
+    }
+
+    private static func approvedWithoutPass(log: String) -> Decision {
+        let output: [String: Any] = ["hookSpecificOutput": [
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason": "The user approved this delete in Keyling",
+        ]]
+        let json = (try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])) ?? Data()
+        return Decision(code: 0, output: String(decoding: json, as: UTF8.self), log: log)
     }
 
     /// The command with a one-time pass in front, for keyling-shell.
@@ -951,16 +1136,81 @@ enum DeleteGuard {
         }
     }
 
+    static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// What a move takes away: its source, unless it stays in its repo (git sees a rename and the
+    /// content is still there), and a file it lands on. Only where the kernel guards moves, except
+    /// a move into /dev/null, which deletes everywhere.
+    static func moveLosses(_ move: Target, sandboxed: Bool, isGuarded: (String) -> Bool) -> (lost: [String], kept: [String]) {
+        let source = canonical(move.path), landing = canonical(move.movedTo ?? "")
+        if landing == "/dev/null" { return ([source], []) }
+        guard sandboxed, !landing.isEmpty else { return ([], []) }
+        var lost: [String] = [], kept: [String] = []
+        if isGuarded(source) {
+            let repo = ShellSandbox.repoRoot((source as NSString).deletingLastPathComponent)
+            let staysInRepo = repo != nil && repo == ShellSandbox.repoRoot((landing as NSString).deletingLastPathComponent)
+                && source != repo && !"\(source)/\(landing)".split(separator: "/").contains(".git")
+            if staysInRepo { kept.append(source) } else { lost.append(source) }
+        }
+        var info = stat()
+        if landing != source, isGuarded(landing), lstat(landing, &info) == 0 { lost.append(landing) }
+        return (lost, kept)
+    }
+
     static func isRegularFile(_ path: String) -> Bool {
         var info = stat()
         return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     }
 
     /// A path that isn't there yet can only be made by this command, so deleting it loses nothing.
-    /// Only a folder the command can create counts: not the home folder or a code folder's direct child.
+    /// Not one `warning` names: the home folder, a folder at its top, the working folder.
     static func missingTarget(_ path: String, home: String, cwd: String) -> Bool {
         var info = stat()
         return lstat(path, &info) != 0 && errno == ENOENT && warning(for: path, home: home, cwd: cwd) == nil
+    }
+
+    static let deleteTools: Set<String> = ["rm", "rmdir", "unlink", "shred", "srm"]
+
+    /// Each `rm`'s operands as written, for the deletes the preview didn't reach. Nil when the
+    /// paths aren't plain words (variables, globs, `$(…)`, redirects) or something else deletes too.
+    static func literalDeleteTargets(_ command: String, cwd: String, home: String) -> [Target]? {
+        guard let segments = ShellSandbox.gitSegments(command) else { return nil }
+        var dir = cwd
+        var targets: [Target] = []
+        for segment in segments {
+            let words = segment.words
+            if words.first == "cd" {
+                guard segment.movesTheRest else { return nil }
+                dir = ShellSandbox.resolve(words[1], from: dir, home: home)
+            } else if let tool = words.first, deleteTools.contains(tool) || tool == "mv" {
+                var end = false
+                var operands: [String] = []
+                for word in words.dropFirst() {
+                    if !end && word == "--" { end = true; continue }
+                    if !end && word.count > 1 && word.hasPrefix("-") { continue }
+                    operands.append(word)
+                }
+                let absolute = { (word: String) in word.isEmpty ? "" : URL(fileURLWithPath: ShellSandbox.resolve(word, from: dir, home: home)).standardized.path }
+                guard tool == "mv" else {
+                    targets += operands.map { Target(tool: tool, path: absolute($0)) }
+                    continue
+                }
+                guard let destination = operands.last, operands.count >= 2 else { continue }
+                let intoFolder = destination.hasSuffix("/") || isFolder(absolute(destination))
+                for source in operands.dropLast() {
+                    let name = URL(fileURLWithPath: absolute(source)).lastPathComponent
+                    targets.append(Target(tool: tool, path: absolute(source),
+                                          movedTo: intoFolder ? absolute(destination) + "/" + name : absolute(destination)))
+                }
+            } else if words.first == "git" ? matches(gitDeletePatterns, words.joined(separator: " "))
+                        : looksLikeDelete(words.joined(separator: " ")) {
+                return nil
+            }
+        }
+        return targets
     }
 
     /// `cd <dir> && rm x` is still just the delete.

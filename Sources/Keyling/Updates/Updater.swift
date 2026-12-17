@@ -301,7 +301,7 @@ enum UpdateCheck {
 
     /// The tag object GitHub listed, byte for byte as git stores it (its hash is what ls-remote named).
     static func tagObject(source: String, object: String) -> String? {
-        guard object.wholeMatch(of: #/[0-9a-f]{40}/#) != nil, let r = SafeGit.run(SafeGit.tool, source, ["cat-file", "tag", object]),
+        guard object.wholeMatch(of: #/[0-9a-f]{40}/#) != nil, let r = SafeGit.run(source, ["cat-file", "tag", object]),
               r.status == 0 else { return nil }
         return r.output
     }
@@ -535,7 +535,7 @@ enum UpdateCommand {
 }
 
 /// The one Touch ID an update asks for. When the release may be downloaded, it is the prompt that
-/// opens Keyling's gh token, in this process only: the agent's unlock window is not opened or extended.
+/// opens Keyling's gh token, in this process only: it opens no grant in the agent.
 enum UpdateToken {
     static let secretID = "gh"
 
@@ -710,7 +710,7 @@ final class UpdateCenter: NSObject, ObservableObject {
             if let text = UpdateCheck.network(UpdateCheck.lsRemoteArguments()) {
                 state = UpdateCheck.parseLsRemote(text)
                 if let s = state, let newest = UpdateCheck.newest(s, installed: installed),
-                   SafeGit.output(SafeGit.tool, installed.sourcePath, ["rev-parse", "--verify", "-q", "refs/tags/\(newest.name)"]) != newest.object {
+                   SafeGit.output(installed.sourcePath, ["rev-parse", "--verify", "-q", "refs/tags/\(newest.name)"]) != newest.object {
                     _ = UpdateCheck.network(UpdateCheck.fetchArguments(source: installed.sourcePath, release: newest.name), timeout: 120)
                 }
             }
@@ -744,7 +744,7 @@ final class UpdateCenter: NSObject, ObservableObject {
         let source = installed.sourcePath
         var isDir: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: source, isDirectory: &isDir) && isDir.boolValue
-        let git: UpdateCheck.Git = { SafeGit.output(SafeGit.tool, source, $0) }
+        let git: UpdateCheck.Git = { SafeGit.output(source, $0) }
         let release = remote.flatMap { r in UpdateCheck.newest(r, installed: installed).map { (r, $0) } }
         let checked = release.map {
             UpdateCheck.releaseOffer($0.1, remoteMain: $0.0.main, installed: installed, exists: exists, git: git,
@@ -775,7 +775,7 @@ final class UpdateCenter: NSObject, ObservableObject {
                     return "Touch ID was not confirmed, so nothing changed."
                 }
                 let source = installed.sourcePath
-                let git: UpdateCheck.Git = { SafeGit.output(SafeGit.tool, source, $0) }
+                let git: UpdateCheck.Git = { SafeGit.output(source, $0) }
                 var offer = shown
                 if case .release(let r) = shown.kind {
                     guard UpdateCheck.network(UpdateCheck.fetchArguments(source: source, release: r.name), timeout: 180) != nil else {
@@ -795,16 +795,16 @@ final class UpdateCenter: NSObject, ObservableObject {
                 switch offer.place {
                 case .checkout: break
                 case .fastForward:
-                    guard let r = SafeGit.run(SafeGit.tool, source, ["merge", "--ff-only", "--quiet", offer.target], writes: true), r.status == 0
+                    guard let r = SafeGit.run(source, ["merge", "--ff-only", "--quiet", offer.target], writes: true), r.status == 0
                     else { return "Could not move main forward to \(offer.title). Nothing changed." }
                 case .worktree:
                     let dir = UpdateCommand.worktree
                     Self.removeWorktree(source: source)
-                    guard let r = SafeGit.run(SafeGit.tool, source, ["worktree", "add", "--detach", "--quiet", dir, offer.target], writes: true),
+                    guard let r = SafeGit.run(source, ["worktree", "add", "--detach", "--quiet", dir, offer.target], writes: true),
                           r.status == 0 else { return "Could not check out \(offer.title) for building. Nothing changed." }
                     buildDir = dir
                 }
-                guard SafeGit.output(SafeGit.tool, buildDir, ["rev-parse", "HEAD"]) == offer.target else {
+                guard SafeGit.output(buildDir, ["rev-parse", "HEAD"]) == offer.target else {
                     return "The build folder is not at \(offer.title). Nothing changed."
                 }
                 return nil
@@ -825,11 +825,11 @@ final class UpdateCenter: NSObject, ObservableObject {
 
     private static func removeWorktree(source: String) {
         guard FileManager.default.fileExists(atPath: UpdateCommand.worktree) else { return }
-        _ = SafeGit.run(SafeGit.tool, source, ["worktree", "remove", "--force", UpdateCommand.worktree], writes: true)
+        _ = SafeGit.run(source, ["worktree", "remove", "--force", UpdateCommand.worktree], writes: true)
         // git knows a worktree by its full path, so after the support folder's rename it no longer
         // recognises this one: then it is only a leftover build folder.
         try? FileManager.default.removeItem(atPath: UpdateCommand.worktree)
-        _ = SafeGit.run(SafeGit.tool, source, ["worktree", "prune"], writes: true)
+        _ = SafeGit.run(source, ["worktree", "prune"], writes: true)
     }
 
     private static func cleanUp(source: String) {

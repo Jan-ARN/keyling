@@ -239,6 +239,14 @@ final class WatchProcessScanner {
 
     /// Decoys planted now, for commands that name one.
     var decoys: [WatchDecoys.Planted] = []
+    /// Decoy path → when a scan reported a command naming it.
+    private var decoysNamed: [String: Date] = [:]
+
+    /// The tripped decoys no scan reported in the last 10 s; each report covers one trip.
+    func notReportedByScan(_ tripped: [WatchDecoys.Planted], now: Date = Date()) -> [WatchDecoys.Planted] {
+        decoysNamed = decoysNamed.filter { now.timeIntervalSince($0.value) < 10 }
+        return tripped.filter { decoysNamed.removeValue(forKey: $0.path) == nil }
+    }
 
     /// Processes Watch should keep an eye on between scans (for the fork/exec burst).
     private(set) var runnerPids: Set<Int32> = []
@@ -285,10 +293,16 @@ final class WatchProcessScanner {
         return findings
     }
 
-    /// A pid the last scan didn't see. Without one a scan finds nothing to judge: a known pid that
-    /// `exec`s keeps its start time, so `scan` would not look at it again either.
+    /// A pid the last scan didn't see. Without one a scan finds nothing to judge.
     func hasNewProcess() -> Bool {
         source.pids().contains { !knownPids.contains($0) }
+    }
+
+    /// A pid that `exec`ed: it keeps its start time, so without this the new program is never judged.
+    func forget(execed pid: Int32) {
+        known = known.filter { $0.key.pid != pid }
+        runnerKeys = runnerKeys.filter { $0.pid != pid }
+        knownPids.remove(pid)
     }
 
     private func evaluate(_ k: Known, byPid: [Int32: WatchProcEntry], enabled: (WatchDetector) -> Bool, firstScan: Bool) -> [Finding] {
@@ -383,7 +397,7 @@ final class WatchProcessScanner {
         let worms = !firstScan && enabled(.worms) ? wormFindings(k, me: me, byPid: byPid) : []
         out += worms
         if enabled(.scanners), !worms.contains(where: { $0.subject.verb == WatchWorms.Marker.scanner.rawValue }) {
-            // The daily scan's own trufflehog, and the copy of itself it starts (its updater
+            // `keyling scan`'s own trufflehog, and the copy of itself it starts (its updater
             // wrapper runs the real scan as a child, even with --no-update).
             if let scanner = WatchRules.scannerName(me), !WatchRules.asksOnlyForHelp(me),
                !KeyScan.isOwnScan(k.entry.pid), !KeyScan.isOwnScan(k.entry.ppid) {
@@ -431,6 +445,7 @@ final class WatchProcessScanner {
         }
         if enabled(.decoys), let decoy = WatchDecoys.match(k.arguments, planted: decoys),
            let finding = decoyFinding(k, decoy: decoy, how: "names", byPid: byPid) {
+            decoysNamed[decoy.path] = Date()
             out.append(finding)
         }
         if !firstScan, enabled(.installs) {

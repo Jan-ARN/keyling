@@ -55,12 +55,17 @@ struct Observing<Model: ObservableObject, Content: View>: View {
 /// A pulsing accent dot: the tool is building or scanning.
 struct BusyDot: View {
     var body: some View {
-        Circle()
-            .fill(Theme.accent)
-            .frame(width: 8, height: 8)
-            .phaseAnimator([1.0, 0.35]) { content, o in content.opacity(o) } animation: { _ in .easeInOut(duration: 0.8) }
-            .help("Busy")
+        MotionGate { moving in
+            if moving {
+                dot.phaseAnimator([1.0, 0.35]) { content, o in content.opacity(o) } animation: { _ in Motion.pulse }
+            } else {
+                dot
+            }
+        }
+        .help("Busy")
     }
+
+    private var dot: some View { Circle().fill(Theme.accent).frame(width: 8, height: 8) }
 }
 
 /// The Tools space: large tabs over the picked tool's page. The tabs pick by selection tag, so

@@ -76,6 +76,8 @@ struct WatchProcess: Codable, Equatable, Hashable {
     var chain: [String]
 
     var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    /// Still running as this process, not a later one that got the same pid.
+    var isRunning: Bool { ProcessStart.of(pid).map { abs(Double($0) / 1e6 - started) < 0.001 } ?? false }
     var chainText: String { chain.isEmpty ? "unknown" : chain.joined(separator: " ← ") }
 }
 
@@ -155,9 +157,6 @@ struct WatchEventLog: Codable, Equatable {
         for i in events.indices where id == nil || events[i].id == id { events[i].seen = true }
     }
 
-    mutating func remove(_ id: UUID) { events.removeAll { $0.id == id } }
-
-    var unseenAlerts: Int { events.filter(\.isNew).count }
 }
 
 // MARK: - Allowlist ("That was me")
@@ -343,6 +342,10 @@ struct WatchSettings: Codable, Equatable {
 /// What a notification is about, each with its own mute on the Watch page's bell.
 enum NotifyKind: String, Codable, CaseIterable, Identifiable {
     case watch, unlock, release
+
+    /// The kinds the bell lists. Nothing in Keyling posts `release` (an add-on may), so a switch for
+    /// it would control nothing; it stays a case so a saved mute still decodes.
+    static var allCases: [NotifyKind] { [.watch, .unlock] }
 
     var id: String { rawValue }
 

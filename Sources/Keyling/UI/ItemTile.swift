@@ -38,7 +38,7 @@ struct ItemTile: View {
                     .accessibilityLabel(environment.label)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: unlocked)
+        .animation(Motion.change, value: unlocked)
         .accessibilityElement(children: .combine)
     }
 
@@ -85,7 +85,7 @@ struct PickableTile: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(Motion.quick, value: hovering)
         .help("Change icon")
         .accessibilityLabel("Change icon")
         .popover(isPresented: $picking, arrowEdge: .bottom) {

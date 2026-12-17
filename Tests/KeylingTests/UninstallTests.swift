@@ -132,7 +132,7 @@ final class UninstallPlanTests: XCTestCase {
         XCTAssertEqual(steps.first, .loginItem)
         XCTAssertTrue(Uninstall.perform(steps, home: home, system: system).ok)
         XCTAssertTrue(unregistered)
-        XCTAssertEqual(services, ["dev-login", "keyling-login", "keyling-login-hidden", "dev-login-secret"])
+        XCTAssertEqual(services, ["dev-login", "keyling-login", "keyling-login-hidden", "dev-login-secret", "keyling-discord-alert"])
         for gone in ["Library/Application Support/Keyling", "Library/Logs/Keyling"] {
             XCTAssertEqual(Uninstall.kind(home + "/" + gone), .missing, gone)
         }
@@ -149,26 +149,37 @@ final class UninstallPlanTests: XCTestCase {
         let steps = try Uninstall.plan(home: home, purge: true, loginItemRegistered: false)
         let removals = steps.filter { if case .skip = $0 { false } else if case .keychain = $0 { false } else { true } }
         XCTAssertEqual(removals, [], "only skips and keychain steps")
+        XCTAssertTrue(steps.contains(.keychain(service: DiscordWebhookStore.service)), "the alert webhook goes too")
         XCTAssertTrue(steps.contains(.skip(home + "/.local/bin/keyling", "leads to \(home)/elsewhere/real-keyling, not Keyling")))
         _ = Uninstall.perform(steps, home: home, system: Uninstall.System(unregisterLoginItem: {}, deleteKeychainItems: { _ in }))
         XCTAssertEqual(try String(contentsOfFile: home + "/elsewhere/precious.txt", encoding: .utf8), "keep")
         XCTAssertEqual(Uninstall.kind(home + "/.local/bin/gh"), .file, "a wrapper with extra lines is the user's")
     }
 
-    func testSettingsItCannotEditStopTheWholeUninstall() throws {
-        try installed()
-        let real = home + "/dotfiles/settings.json"
-        try make("dotfiles/settings.json", try String(contentsOfFile: home + "/.claude/settings.json", encoding: .utf8))
-        try fm.removeItem(atPath: home + "/.claude/settings.json")
-        try link(".claude/settings.json", to: real)
-        XCTAssertThrowsError(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false)) {
+    /// Not under `.claude`: Keyling's sandbox refuses writes to any `.claude/settings.json`.
+    func testLinkedSettingsAreEditedWhereTheyLeadAndForeignBrokenOnesSkipped() throws {
+        let settings = home + "/claude/settings.json", real = home + "/dotfiles/settings.json"
+        func plan() throws -> [Uninstall.Step] {
+            try Uninstall.plan(home: home, purge: false, loginItemRegistered: false, settings: settings)
+        }
+        try make("dotfiles/settings.json", #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/u/.local/bin/keyling-shell"},"theme":"dark"}"#)
+        try link("claude/settings.json", to: real)
+        let steps = try plan()
+        XCTAssertEqual(steps, [.claudeSettings(real)])
+        XCTAssertTrue(steps[0].text(home: home).contains("~/dotfiles/settings.json"), steps[0].text(home: home))
+        XCTAssertTrue(Uninstall.perform(steps, home: home, system: noSystem).ok)
+        XCTAssertEqual(try String(contentsOfFile: real, encoding: .utf8), #"{"theme":"dark"}"#)
+        XCTAssertEqual(Uninstall.kind(settings), .link, "the link stays")
+        XCTAssertEqual(try plan(), [], "a linked file without Keyling's entries needs no edit")
+
+        try Data("theme = dark".utf8).write(to: URL(fileURLWithPath: real))
+        XCTAssertEqual(try plan(), [.skip(settings, "not JSON and names nothing of Keyling's; left as it is")])
+        try Data(#"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/u/.local/bin/keyling-shell""#.utf8).write(to: URL(fileURLWithPath: real))
+        XCTAssertThrowsError(try plan(), "a broken file that names Keyling would point Bash at a removed binary once fixed") {
             XCTAssertEqual(($0 as? CLIError)?.kind, .needsUser)
         }
-        try Data("not json".utf8).write(to: URL(fileURLWithPath: real))
-        XCTAssertThrowsError(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false))
-        try Data(#"{"theme":"dark"}"#.utf8).write(to: URL(fileURLWithPath: real))
-        XCTAssertFalse(try Uninstall.plan(home: home, purge: false, loginItemRegistered: false).isEmpty,
-                       "a linked file without Keyling's entries needs no edit")
+        try fm.removeItem(atPath: real)
+        XCTAssertThrowsError(try plan(), "a link that leads nowhere")
     }
 
     func testALinkSwappedAfterThePlanIsLeftAlone() throws {

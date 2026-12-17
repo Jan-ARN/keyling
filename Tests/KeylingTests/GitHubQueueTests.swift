@@ -168,6 +168,20 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(add(queue(), comment), 2)
     }
 
+    func testAnUnreadableFileIsKeptAsideAndNumbersAreNotReused() throws {
+        var notes: [String] = []
+        let q = GitHubQueue(path: path, now: { self.clock }, log: { _, _, _ in }, note: { notes.append($0) })
+        for n in 1...5 { XCTAssertEqual(add(q, .comment(repo: "a/b", number: n, body: "x")), n) }
+        let good = try Data(contentsOf: URL(fileURLWithPath: path))
+        try Data(good.prefix(good.count / 2)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(q, comment), 6, "the agent remembers the numbers it gave out")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path + ".bad")), good.prefix(good.count / 2))
+        XCTAssertEqual(notes.count, 1, notes.description)
+
+        try (Data(contentsOf: URL(fileURLWithPath: path)) + Data("}".utf8)).write(to: URL(fileURLWithPath: path))
+        XCTAssertEqual(add(queue(), comment), 7, "after a restart the numbers come from what is still readable in the file")
+    }
+
     func testAFullQueueRefuses() {
         let q = queue()
         for n in 1...GitHubQueue.maxWaiting { XCTAssertNotNil(add(q, .comment(repo: "a/b", number: n, body: "x"))) }
@@ -206,13 +220,22 @@ final class GitHubQueueTests: XCTestCase {
         _ = add(q, .comment(repo: "a/b", number: 2, body: "not chosen"))
         let calls = Calls()
         let done = try q.approve([1, 2], by: "Keyling", runner: runner(calls))
-        XCTAssertEqual(calls.unlocks, ["approve 2 queued GitHub actions: comment on a/b#1; merge pull request a/b#12 · asked by Keyling"])
+        XCTAssertEqual(calls.unlocks, ["approve 2 queued GitHub actions (#1, #2): comment on a/b#1; merge pull request a/b#12 · asked by Keyling"])
         XCTAssertEqual(calls.sent, ["POST /repos/a/b/issues/1/comments", "PUT /repos/a/b/pulls/12/merge"])
         XCTAssertEqual(done.map { $0.outcome?.kind }, [.done, .done])
         XCTAssertEqual(done.first?.outcome?.text, "done: https://github.com/a/b/pull/3")
         XCTAssertEqual(q.entries.filter(\.isWaiting).map(\.id), [3])
         XCTAssertEqual(logged, ["#1 done 201", "#2 done 201"])
         XCTAssertThrowsError(try q.approve([1], by: "Keyling", runner: runner(calls)), "nothing waits under #1 any more")
+    }
+
+    func testABatchTooLongForThePromptStillNamesEveryNumber() throws {
+        let q = queue()
+        for n in 1...3 { _ = add(q, .comment(repo: "some-owner/some-repository", number: n, body: "x")) }
+        let calls = Calls()
+        _ = try q.approve([1, 2, 3], by: "Keyling", runner: runner(calls))
+        XCTAssertTrue(calls.unlocks[0].hasPrefix("approve 3 queued GitHub actions (#1, #2, #3): comment on some-owner/some-repository#1"),
+                      calls.unlocks[0])
     }
 
     func testADeniedTouchIDLeavesTheQueueAsItWas() {
@@ -224,6 +247,23 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(q.entries[0].isWaiting)
     }
 
+    func testWhatEndedDuringThePromptIsNotSent() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        let calls = Calls()
+        var inner = runner(calls)
+        inner.unlock = { _, _ in "token T" }
+        var outer = runner(calls)
+        outer.unlock = { _, _ in
+            q.reject([1])
+            _ = try q.approve([2], by: "Keyling", runner: inner)
+            return "token T"
+        }
+        _ = try q.approve([1, 2], by: "Keyling", runner: outer)
+        XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"], "a rejected entry isn't sent, an approved one only once")
+    }
+
     func testRejectNeedsNoPromptAndSendsNothing() {
         let q = queue()
         _ = add(q, comment)
@@ -231,6 +271,31 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(q.entries[0].outcome?.kind, .rejected)
         XCTAssertFalse(q.hasWaiting)
         XCTAssertEqual(logged, ["#1 rejected 0"])
+    }
+
+    func testAnEntryChangedInTheFileIsSkippedNotRun() throws {
+        let q = queue()
+        _ = add(q, comment)
+        _ = add(q, merge)
+        var file = QueueFile.load(from: path, now: clock)
+        file.entries[0].intent = .comment(repo: "a/b", number: 1, body: "something else")
+        file.entries.append(QueueEntry(id: 3, intent: comment, secretId: "gh", digest: record.digest, caller: .claudeCode,
+                                       askedBy: "forged", asked: clock))
+        try file.save(to: path)
+        let calls = Calls()
+        let done = try q.approve([1, 2, 3], by: "Keyling", runner: runner(calls))
+        XCTAssertEqual(done.map { $0.outcome?.kind }, [.skipped, .done, .skipped])
+        XCTAssertEqual(done[0].outcome?.text, "it changed in the queue file since Keyling queued it")
+        XCTAssertEqual(calls.sent, ["PUT /repos/a/b/pulls/12/merge"])
+        XCTAssertEqual(calls.unlocks, ["approve merge pull request a/b#12 · asked by Keyling"], "the prompt names only what runs")
+
+        XCTAssertEqual(done[2].outcome?.text, "Keyling has no record of queueing it (it restarted, or something else wrote the entry)")
+
+        _ = add(q, .comment(repo: "a/b", number: 4, body: "x"))
+        let restarted = queue()
+        _ = add(restarted, .comment(repo: "a/b", number: 5, body: "x"))
+        XCTAssertEqual(try restarted.approve([4, 5], by: "Keyling", runner: runner(calls)).map { $0.outcome?.kind }, [.skipped, .done],
+                       "after a restart only what the agent asked for again runs")
     }
 
     func testTargetsAreCheckedAgainWhenTheyRun() throws {
@@ -261,8 +326,20 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("#1  open a pull request in a/b from fix into main\n    asked by Claude Code session in ~/x · "), text)
         XCTAssertTrue(text.contains(" · waiting\n    \"Fix it\"\n"), text)
         XCTAssertEqual(QueueText.list([]), "Nothing queued.\n")
-        XCTAssertEqual(MenuBarLock.summary([], waiting: 2).title, "2 queued")
-        XCTAssertEqual(MenuBarLock.summary([], waiting: 1).spoken, "Keyling: locked, 1 GitHub action waiting for you")
+        XCTAssertEqual(MenuBarGlyph.describe(grants: [], waiting: 1, hasAlert: false, pausedUntil: nil), "Keyling: locked, 1 GitHub action waiting for you")
+    }
+}
+
+final class QueueRejectCallerTests: XCTestCase {
+    func testOnlyTheUserOrTheAppRejects() {
+        let app = ["/Applications/Keyling.app/Contents/MacOS/keyling"]
+        XCTAssertTrue(AgentServer.mayRejectQueued(.human, peerArguments: ["/x/keyling", "queue", "reject", "1"]))
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app), "the menu bar app, started by launchd")
+        XCTAssertTrue(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["-psn_0_12345"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: app + ["queue", "reject", "1"]), "an orphaned agent process")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: ["/x/keyling-shell"]))
+        XCTAssertFalse(AgentServer.mayRejectQueued(.unknown, peerArguments: nil), "arguments it can't read")
+        XCTAssertFalse(AgentServer.mayRejectQueued(.claudeCode, peerArguments: app))
     }
 }
 

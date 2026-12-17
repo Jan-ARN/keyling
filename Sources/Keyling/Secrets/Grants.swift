@@ -159,10 +159,10 @@ final class GrantStore {
         }
     }
 
-    /// Only Claude Code sessions share: another agent or an unknown program may be anything.
     /// GitHub names are case-insensitive: "Jan-ARN/x" and "jan-arn/x" are one repo.
     private static func canonical(_ repos: Set<String>) -> Set<String> { Set(repos.map { $0.lowercased() }) }
 
+    /// Only Claude Code sessions share: another agent or an unknown program may be anything.
     private func approve(_ key: Key, _ repos: Set<String>) {
         guard key.grantee.callerClass == .claudeCode else { return }
         for repo in repos { repoApprovals[RepoKey(id: key.id, digest: key.digest, repo: repo)] = now() }
@@ -257,7 +257,13 @@ final class GrantStore {
         }
     }
 
-    var isEmpty: Bool { lock.withLock { grants.isEmpty } }
+    /// No grant and no live repo approval: the agent may stop, since both live only in its memory.
+    var isIdle: Bool {
+        lock.withLock {
+            let t = now()
+            return grants.isEmpty && !repoApprovals.values.contains { t.timeIntervalSince($0) < Self.repoApprovalLife }
+        }
+    }
 
     /// Screen lock and switching to another user.
     static let screenLockNotifications: [Notification.Name] = [

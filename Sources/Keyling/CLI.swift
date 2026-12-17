@@ -41,12 +41,8 @@ usage:
   keyling notify "<message>"
       Tell the user you are blocked and why. On their Discord while they are away, else a Mac notification.
       At most 200 characters; links, mentions and keys are removed; a few per hour.
-  keyling prompt-check
-      Claude Code hook: add `keyling prompt-check` as a UserPromptSubmit command in ~/.claude/settings.json
-      to stop prompts that contain a key before they reach the model.
-  keyling sandbox-hint
-      Claude Code hook: add `keyling sandbox-hint` as a PostToolUse and PostToolUseFailure command (matcher Bash) so agents learn that
-      an "Operation not permitted" came from Keyling.
+  keyling prompt-check | sandbox-hint | delete-guard
+      Claude Code hooks; `keyling setup claude` adds them to ~/.claude/settings.json.
   keyling            (no arguments) opens the app
 
 exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later, 77 refused by policy, 1 other
@@ -55,10 +51,31 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 /// Every command's usage, for `keyling help` and `--help`.
 var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
 
+/// Setup and uninstall change the hooks that guard an agent, so an agent may not run them. A
+/// caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N at a
+/// terminal itself; `--yes` is only for a proven one.
+enum UsersTerminal {
+    static func allows(yes: Bool) -> Bool {
+        guard ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] != "1" else { return false }
+        let caller = Callers.describe(pid: getpid()).callerClass
+        return caller == .human || (caller != .claudeCode && isatty(0) == 1 && !yes)
+    }
+
+    /// Asks "`question` [y/N]". The answer comes only from a terminal: one read from a pipe could
+    /// be anyone's. `--yes` skips the question.
+    static func confirm(_ question: String, yes: Bool, isTerminal: Bool = isatty(0) == 1,
+                        read: () -> String? = { readLine() }) throws -> Bool {
+        if yes { return true }
+        guard isTerminal else { throw CLIError("no terminal to answer y/N in; pass --yes to go ahead without asking", kind: .usage) }
+        print(question + " [y/N] ", terminator: "")
+        return read().map { ["y", "yes"].contains($0.lowercased()) } ?? false
+    }
+}
+
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
     /// Commands whose second word picks a subcommand.
-    static let groups: Set = ["secret", "config", "policy", "sandbox"]
+    static let groups: Set = ["secret", "policy", "sandbox"]
 
     /// The words to look up, or nil when `args` doesn't ask for help.
     static func request(_ args: [String]) -> [String]? {
@@ -71,6 +88,14 @@ enum CLIHelp {
         let words = own.filter { !$0.hasPrefix("-") }
         if first == "secret", words.dropFirst().first == "repin" { return ["repin"] } // an alias
         return groups.contains(first) && words.count > 1 ? Array(words.prefix(2)) : [first]
+    }
+
+    /// The help `args` asks for, or nil. A hook answers only at a terminal: Claude Code pipes it
+    /// the payload, so a settings entry with a stray `--help` still runs the hook.
+    static func answer(_ args: [String], isTerminal: Bool) -> String? {
+        guard let first = args.first, let words = request(args) else { return nil }
+        if Doctor.hookCommands.contains(first) { return isTerminal ? text(for: words) : nil }
+        return cliCommands.contains(first) ? text(for: words) : nil
     }
 
     /// The usage entries for `words` (a command, or a group and its subcommand), else the whole text.
@@ -238,7 +263,7 @@ struct CommandArgs {
         "clear": (["device"], []),
         "add": (["email", "name", "env", "role", "description", "server", "platform"], ["no-agent"]),
         "remove": ([], []),
-        AgentRules.command: ([], ["json"]),
+        AgentRules.command: ([], ["json", "brief"]),
         "notify": ([], []),
         "uninstall": ([], ["yes", "purge"]),
         "setup": (["mode"], ["yes"]),
@@ -287,7 +312,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             try SecretCLI.run(raw)
             return 0
         }
-        // Unknown commands only print the usage, so their words are not checked.
+        // `sandbox` parses its own words.
         let args = CommandArgs.login[command] == nil ? CommandArgs() : try CommandArgs(login: command, Array(raw.dropFirst()))
         switch command {
         case "list": try list(json: args.flags.contains("json"))
@@ -299,7 +324,9 @@ func runCLI(_ raw: [String]) -> Int32 {
             _ = try Keychain.get(id)
             try Keychain.delete(id)
             print("removed \(id)")
-        case AgentRules.command: print(args.flags.contains("json") ? try AgentRules.json() : AgentRules.text(), terminator: "")
+        case AgentRules.command:
+            print(args.flags.contains("json") ? try AgentRules.json() : args.flags.contains("brief") ? AgentRules.brief : AgentRules.text(),
+                  terminator: "")
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         case "uninstall": try Uninstall.main(args)
         case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")

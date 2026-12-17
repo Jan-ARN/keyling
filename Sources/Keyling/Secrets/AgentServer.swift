@@ -37,7 +37,7 @@ enum AgentServer {
             grants.sweep()
             sessions.drain()
             alerts.tick()
-            if Date().timeIntervalSince(started) > 30, grants.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
+            if Date().timeIntervalSince(started) > 30, grants.isIdle, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
                !queue.hasWaiting { stop() }
         }
         sweep.resume()
@@ -220,6 +220,15 @@ enum AgentServer {
             requestsRunning.enter()
             defer { requestsRunning.leave() }
             if request.op == "queue-reject" {
+                // No Touch ID guards a reject, so only a caller that is surely the user may: the app (its
+                // menu and window) or a terminal. Read after the arguments, the signature check fails
+                // if the pid is no longer that process.
+                guard mayRejectQueued(caller.callerClass, peerArguments: SystemProcessSource().arguments(peer.pid)),
+                      PeerCheck.ownRequirement.map(peer.satisfies) == true
+                else {
+                    throw CLIError("only the user rejects queued GitHub actions: in the Keyling menu or window, or with "
+                        + "`keyling queue reject` in a terminal", kind: .refused)
+                }
                 queue.reject(Set(request.ids ?? []))
                 response.queue = queue.entries
             } else {
@@ -236,6 +245,15 @@ enum AgentServer {
             throw CLIError("unknown op")
         }
         return response
+    }
+
+    /// `peerArguments`: the peer's argv. Keyling's binary is the app only without a command
+    /// (main.swift), so an orphaned `keyling queue reject` re-parented to launchd isn't taken for it.
+    static func mayRejectQueued(_ caller: CallerClass, peerArguments: [String]?) -> Bool {
+        if caller == .human { return true }
+        guard caller == .unknown, let argv = peerArguments, let zero = argv.first,
+              URL(fileURLWithPath: zero).lastPathComponent != ShellSandbox.executableName else { return false }
+        return argv.dropFirst().first.map(isAppLaunchArgument) ?? true
     }
 
     static func webFillRequest(_ request: Agent.Request) throws -> (id: String, field: String) {

@@ -97,6 +97,22 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertEqual((chainedJSON?["hookSpecificOutput"] as? [String: Any])?["permissionDecision"] as? String, "allow")
     }
 
+    /// A forced checkout asks for the safety file and for the changes it discards, and one pass carries both.
+    func testADiscardingCheckoutAsksForBothInOnePass() throws {
+        try repoWithMCPBranch()
+        let app = DeleteGuard.canonical(home + "/workspace/app")
+        try "mine".write(toFile: app + "/main.rs", atomically: false, encoding: .utf8)
+        var asked: [DeleteGuard.Ask] = []
+        var paths: [String]?
+        var writes: [String]?
+        let result = decide(input("git checkout -f two"), confirm: { asked.append($0) }, issued: { paths = $1 }, wrote: { writes = $0 })
+        XCTAssertEqual(result.code, 0)
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(paths, [app + "/main.rs"])
+        XCTAssertEqual(writes, [app + "/.mcp.json"])
+        XCTAssertTrue(asks("git checkout .", sandboxed: false), "popup-only asks too")
+    }
+
     func testAMergeOfOrdinaryFilesDoesNotAsk() throws {
         try repoWithMCPBranch()
         for command in ["git merge --no-edit plain", "git checkout plain", "git merge --abort", "git checkout -b new"] {
@@ -334,13 +350,22 @@ final class DeleteGuardTests: XCTestCase {
     func testARewriteMixedWithOtherProgramsIsRefusedBeforeAnyPopup() {
         for command in [#"git status --porcelain | awk '/^\?\?/{print $2}' | xargs rm && git merge --no-edit origin/master 2>&1 | tail -15; git status -sb | head -20"#,
                         "xargs rm < /tmp/list.txt && git merge --no-edit origin/master 2>&1 | tail -8; git status -sb | head -15; git submodule status",
-                        "git stash && npm test"] {
+                        "npm test && git stash", "git pull; npm install"] {
             let result = decide(input(command)) { _ in XCTFail("asked: \(command)") }
             XCTAssertEqual(result.code, 2, command)
             XCTAssertTrue(result.message.contains("keyling rules"), command)
         }
         XCTAssertEqual(decide(input("git stash list | cat")) { _ in XCTFail("asked") }.code, 0)
         XCTAssertEqual(decide(input(#"git commit -qam "fix(x): y" && git merge x 2>&1 | tail -5"#)) { _ in XCTFail("asked") }.code, 0)
+        XCTAssertEqual(decide(input("git pull && npm install")) { _ in XCTFail("asked") }.code, 0)
+    }
+
+    /// The pass for an approved safety file holds for the whole call, so other programs may not share it.
+    func testASafetyFileChangeMixedWithOtherProgramsIsRefused() throws {
+        try repoWithMCPBranch()
+        let result = decide(input("git merge --no-edit two && npm install")) { _ in XCTFail("asked") }
+        XCTAssertEqual(result.code, 2)
+        XCTAssertTrue(result.message.contains("alone in their own Bash call"))
     }
 
     func testDataHeredocsAreNotCode() {
@@ -406,11 +431,14 @@ final class DeleteGuardTests: XCTestCase {
         try committedRepo()
         let app = home + "/workspace/app"
         try "new".write(toFile: app + "/Tmp1.swift", atomically: false, encoding: .utf8)
-        try FileManager.default.createDirectory(atPath: app + "/.claude/worktrees/w", withIntermediateDirectories: true)
-        try "work".write(toFile: app + "/.claude/worktrees/w/x", atomically: false, encoding: .utf8)
+        git("worktree", "add", "-q", "-b", "w", ".claude/worktrees/w")
+        git("worktree", "add", "-q", "-b", "dirty", ".claude/worktrees/dirty")
+        try "work".write(toFile: app + "/.claude/worktrees/dirty/x", atomically: false, encoding: .utf8)
         for command in ["rm src/a.rs", "rm -rf src", "rm Tmp1.swift", "rm -rf .claude/worktrees/w"] {
             XCTAssertFalse(asks(command), command)
         }
+        XCTAssertTrue(asks("rm -rf .claude/worktrees/dirty"), "its uncommitted work exists only there")
+        XCTAssertTrue(asks("rm -rf .claude/worktrees/dirty", sandboxed: true))
     }
 
     /// Sandboxed, a delete that loses nothing gets its pass without a popup. Alone it is allowed;
@@ -486,6 +514,7 @@ final class DeleteGuardTests: XCTestCase {
         }
         XCTAssertEqual(decide(input("sed -n p src/b.rs"), confirm: { _ in XCTFail("asked") }).output, "", "no -i: nothing to pass")
         XCTAssertFalse(asks("sed -i '' s/a/b/ src/b.rs"), "popup-only: no popup either")
+        XCTAssertTrue(asks("sed -i '' s/a/b/ src/b.rs; rm src/b.rs", sandboxed: true), "the edit's pass must not cover the rm")
     }
 
     func testAFolderNameTheUserAllowedGoesFree() throws {

@@ -14,7 +14,8 @@ enum SafeGit {
         var output: String
     }
 
-    static func run(_ tool: String = tool, _ root: String, _ args: [String], writes: Bool = false) -> Result? {
+    /// `deadline`: a huge or broken repo must not hold up a hook; nil when it runs past it.
+    static func run(_ root: String, _ args: [String], writes: Bool = false, deadline: Date? = nil) -> Result? {
         let p = Process()
         let git = [tool, "-C", root] + off + args
         if writes {
@@ -30,14 +31,24 @@ enum SafeGit {
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        var data = Data()
+        let read = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            data = pipe.fileHandleForReading.readDataToEndOfFile()
+            read.signal()
+        }
+        let timeout = deadline.map { DispatchTime.now() + max(0, $0.timeIntervalSinceNow) } ?? .distantFuture
+        guard read.wait(timeout: timeout) == .success else {
+            p.terminate()
+            return nil
+        }
         p.waitUntilExit()
         return Result(status: p.terminationStatus, output: String(decoding: data, as: UTF8.self))
     }
 
     /// Trimmed output of a read that succeeded.
-    static func output(_ tool: String = tool, _ root: String, _ args: [String]) -> String? {
-        guard let r = run(tool, root, args), r.status == 0 else { return nil }
+    static func output(_ root: String, _ args: [String]) -> String? {
+        guard let r = run(root, args), r.status == 0 else { return nil }
         return r.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

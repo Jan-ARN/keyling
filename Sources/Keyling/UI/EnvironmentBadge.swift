@@ -64,7 +64,7 @@ struct EnvironmentCard: View {
             }
             .padding(14)
         }
-        .animation(.easeInOut(duration: 0.2), value: draft)
+        .animation(Motion.fade, value: draft)
         .onChange(of: current) { _, new in draft = new }
     }
 

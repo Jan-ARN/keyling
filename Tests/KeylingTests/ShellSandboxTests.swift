@@ -147,6 +147,8 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertFalse(exists("/workspace/app/.claude/settings.local.json"))
         run("echo '{}' > \(home!)/workspace/app/.mcp.json")
         XCTAssertFalse(exists("/workspace/app/.mcp.json"))
+        XCTAssertEqual(run("mkdir -p \(root!)/fake/.claude && echo '{}' > \(root!)/fake/.claude/settings.json && rm \(root!)/fake/.claude/settings.json"), 0,
+                       "a fake home outside home is a test's")
         XCTAssertNotEqual(run("/usr/bin/open -g /System/Applications/Calculator.app"), 0)
         XCTAssertNotEqual(run("/usr/bin/osascript -e 'return 1'"), 0)
         XCTAssertNotEqual(run("/bin/launchctl list"), 0)
@@ -200,18 +202,18 @@ final class ShellSandboxTests: XCTestCase {
         let repo = home + "/workspace/app"
         run("cd app && git init -q")
         let top = DeleteGuard.canonical(repo)
-        let plain = ShellSandbox.PlainGit(repo: top, stashes: false)
+        let plain = ShellSandbox.PlainGit(repo: top)
         XCTAssertEqual(ShellSandbox.plainGit("git checkout main", cwd: repo), plain)
         XCTAssertEqual(ShellSandbox.plainGit("cd \(repo) && git pull --rebase", cwd: home), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git checkout main && git pull && git checkout -b fix && git commit -am x", cwd: repo), plain)
         XCTAssertEqual(ShellSandbox.plainGit("git -C app switch main; git status", cwd: home + "/workspace"), plain)
-        XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, true)
-        XCTAssertEqual(ShellSandbox.plainGit("git stash -q && git stash pop -q", cwd: repo)?.stashes, true)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash && git pull && git stash pop", cwd: repo)?.stashes, .changes)
+        XCTAssertEqual(ShellSandbox.plainGit("git stash -q && git stash pop -q", cwd: repo)?.stashes, .changes)
         XCTAssertNil(ShellSandbox.plainGit("git status && git log", cwd: repo), "nothing to rewrite")
-        for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~", "git checkout -f main",
-                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | cat", "git stash -q drop",
-                        "git checkout x &", "git reset --hard && git checkout x", "git stash -u", "git -c core.fsmonitor=x checkout y",
-                        "git checkout x && cd /", "git restore src && git checkout x"] {
+        for command in ["git checkout -- .", "git reset --hard", "git stash drop", "git pull; rm -rf ~",
+                        "git clean -fdx", "git worktree remove x", "git rebase --exec 'rm -rf ~' main", "git checkout x | sh", "git stash -q drop",
+                        "git checkout x &", "git reset --hard && git checkout x", "git -c core.fsmonitor=x checkout y",
+                        "git restore src && git checkout x"] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
     }
@@ -221,7 +223,7 @@ final class ShellSandboxTests: XCTestCase {
         git("init", "-q")
         let top = DeleteGuard.canonical(repo)
         let failing = #"cd \#(repo) && git commit -q -am "test(personal-chat): drop the mock" && git merge --no-edit origin/perf/x"#
-        XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, stashes: false, commitsFirst: .all))
+        XCTAssertEqual(ShellSandbox.plainGit(failing, cwd: home), ShellSandbox.PlainGit(repo: top, commitsFirst: .all))
         let wrapped = "source /s.sh && eval '" + "git commit -m 'a; b && c' && git merge x".replacingOccurrences(of: "'", with: #"'\''"#)
             + "' < /dev/null && pwd -P >| /tmp/cwd"
         let payload = try XCTUnwrap(ShellSandbox.evalPayload(wrapped))
@@ -230,20 +232,41 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertEqual(ShellSandbox.plainGit(payload, cwd: repo)?.commitsFirst, .staged)
         XCTAssertEqual(ShellSandbox.plainGit("git fetch 2>&1 && git merge x 2>&1 | tail -20", cwd: repo)?.repo, top)
         XCTAssertEqual(ShellSandbox.plainGit("git pull | grep -v 'Already up'", cwd: repo)?.repo, top)
+        XCTAssertEqual(ShellSandbox.plainGit("git merge x 2>&1 | grep -i conflict; git status --short | grep -v '^??' | head", cwd: repo)?.repo, top)
+        XCTAssertEqual(ShellSandbox.plainGit("git merge x || git merge --abort", cwd: repo)?.repo, top)
+        XCTAssertEqual(ShellSandbox.plainGit("git commit -qam x && echo ok && git merge y", cwd: repo)?.commitsFirst, .all)
+        XCTAssertNil(ShellSandbox.plainGit("git commit -qam x; echo ok && git merge y", cwd: repo)?.commitsFirst, "the commit may fail")
+        XCTAssertNil(ShellSandbox.plainGit("git commit -qam x || git merge y", cwd: repo)?.commitsFirst, "runs when the commit failed")
+        XCTAssertNil(ShellSandbox.plainGit("git commit -qam x 2>&1 | tail -1 && git merge y", cwd: repo)?.commitsFirst, "tail's status, not the commit's")
+        XCTAssertNil(ShellSandbox.plainGit("cd /tmp | cat; git merge y", cwd: repo), "a piped cd moves nothing")
+        XCTAssertNil(ShellSandbox.plainGit("cd /tmp || cd \(repo) && git merge y", cwd: repo), "which cd ran is unknown")
         XCTAssertNil(ShellSandbox.plainGit("git commit -am x; git merge y", cwd: repo)?.commitsFirst, "the commit may fail")
         XCTAssertNil(ShellSandbox.plainGit("git merge y && git commit -am x", cwd: repo)?.commitsFirst, "after the rewrite")
         for command in [#"git commit -m "$(rm -rf src)" && git merge x"#, "git commit -m \"`rm -rf src`\" && git merge x",
-                        #"git merge "--force" x"#, "git checkout 'src'", #"git checkout "x && rm -rf ~"#, "git merge x | cat",
-                        "git merge x | tail | sh", "git merge x || git merge --abort", "git merge x > out", "git checkout src/*",
+                        #"git merge "--force" x"#, "git checkout 'src'", #"git checkout "x && rm -rf ~"#, "git merge x | xargs rm",
+                        "git merge x | tail | sh", "git merge x || rm -rf src", "git merge x > out", "git checkout src/*",
+                        "git merge x 2>/dev/null >out", "git merge x; ls src/*", "git merge x; rg --pre rm x",
                         "git merge x 2>&1 >out", #"git commit -m "a\" && git merge x"#] {
             XCTAssertNil(ShellSandbox.plainGit(command, cwd: repo), command)
         }
     }
 
     func testNonPlainRewritesAreCaughtBeforeTheyRun() {
-        XCTAssertTrue(ShellSandbox.needsPlainGit("git merge x && npm test"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("npm test && git merge x"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git merge x; npm test"), "npm runs even if the merge failed")
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull && npm i; git checkout main"))
         XCTAssertTrue(ShellSandbox.needsPlainGit("git checkout $BRANCH"))
-        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull || true"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull || npm ci"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull | sh"))
+        XCTAssertTrue(ShellSandbox.needsPlainGit("git pull; cd .. && git merge x"), "a cd after git")
+        XCTAssertTrue(ShellSandbox.needsPlainGit("cd x | cat; git merge y"), "a piped cd")
+        XCTAssertTrue(ShellSandbox.needsPlainGit("for b in a c; do git checkout $b; done"))
+        for command in ["git pull || true", "git checkout main && git pull && git merge origin/x 2>&1 | grep -i conflict; git status --short | grep -v '^??'",
+                        "git stash && git pull 2>/dev/null && git stash pop; git log --oneline -3 | head -5 | cat",
+                        "git switch -c fix && ls && echo done", "git merge x | grep -E 'a|b' | wc -l",
+                        "grep -B2 FAIL /tmp/out.log | head; cd ~/workspace/app && git stash -q && echo stashed"] {
+            XCTAssertFalse(ShellSandbox.needsPlainGit(command), command)
+        }
         XCTAssertFalse(ShellSandbox.needsPlainGit(#"git commit -m "fix(x): explain git merge" && npm test"#), "only quoted")
         XCTAssertFalse(ShellSandbox.needsPlainGit("git stash list | cat"))
         XCTAssertFalse(ShellSandbox.needsPlainGit("git log --merges | cat"))
@@ -357,6 +380,15 @@ final class ShellSandboxTests: XCTestCase {
         XCTAssertTrue(exists("/workspace/app/.env"), "ignored")
         XCTAssertTrue(exists("/workspace/app/.git/objects"), "history")
         XCTAssertNil(ShellSandbox.plainGitAllowance("git checkout main", cwd: home + "/workspace", home: home), "no repo at ~/workspace itself")
+
+        let canonicalApp = DeleteGuard.canonical(app)
+        for command in ["git stash -u", "git add -A && git commit -qm x && git checkout two"] {
+            let saved = try XCTUnwrap(ShellSandbox.plainGitAllowance(command, cwd: app, home: DeleteGuard.canonical(home)), command)
+            XCTAssertFalse(saved.keep.contains(canonicalApp + "/src/new.rs"), "\(command) saves it first")
+            XCTAssertTrue(saved.keep.contains(canonicalApp + "/.env"), "\(command) leaves ignored files")
+        }
+        let popped = try XCTUnwrap(ShellSandbox.plainGitAllowance("git stash pop", cwd: app, home: DeleteGuard.canonical(home)))
+        XCTAssertTrue(popped.keep.contains(canonicalApp + "/src/a.rs"), "pop saves nothing")
     }
 
     /// An approved git change may write exactly the approved safety file, and nothing else protected.

@@ -24,7 +24,7 @@ final class DoctorClaudeCodeTests: XCTestCase {
     }
 
     func testDeleteHook() {
-        func settings(_ command: String, matcher: String? = "Bash|Write|Edit") -> [String: Any] {
+        func settings(_ command: String, matcher: String? = ClaudeSetup.deleteGuard.matcher) -> [String: Any] {
             var group: [String: Any] = ["hooks": [["type": "command", "command": command]]]
             group["matcher"] = matcher
             return ["hooks": ["PreToolUse": [group]]]
@@ -36,10 +36,29 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(check(settings("~/.local/bin/keyling delete-guard"), linked).state, .ok)
         XCTAssertEqual(check(settings("/Users/x/.local/bin/keyling delete-guard", matcher: nil), linked).state, .ok)
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard", matcher: "Write|Edit"), linked).detail.contains("leaves out Bash"))
+        let bashOnly = check(settings("~/.local/bin/keyling delete-guard", matcher: "Bash"), linked)
+        XCTAssertEqual(bashOnly.state, .fix, "doctor wants every tool setup installs the hook for")
+        XCTAssertTrue(bashOnly.detail.contains("leaves out Write, Edit, MultiEdit, NotebookEdit"), bashOnly.detail)
         XCTAssertTrue(check(settings("keyling delete-guard"), linked).detail.contains("without a full path"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("is missing"))
+        XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("./build.sh install"), "setup can't fix a broken install")
+        let stale = check(settings("/old/build/keyling delete-guard"), [cli: installed, "/old/build/keyling": "/old/build/keyling"])
+        XCTAssertTrue(stale.detail.contains("the user runs `keyling setup claude`"), stale.detail)
+        XCTAssertTrue(check(settings("/gone/keyling delete-guard"), linked).detail.contains("`keyling setup claude`"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling sandbox-hint"), linked).detail.hasPrefix("not registered"))
         XCTAssertEqual(check(nil).state, .fix)
+    }
+
+    func testOffModeIsOneLineNotAFix() {
+        func checks(_ settings: String?) -> [Doctor.Check] {
+            Doctor.claudeCodeChecks(settings.map { Data($0.utf8) }, home: home, installed: installed,
+                                    resolve: resolve([cli: installed]), isSigned: { _ in true })
+        }
+        XCTAssertEqual(checks(#"{"model":"x"}"#).map(\.state), [.info])
+        XCTAssertEqual(checks(nil).map(\.state), [.info])
+        XCTAssertEqual(checks("{ broken").map(\.state), [.fix], "a broken file is no choice")
+        let popup = #"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.local/bin/keyling delete-guard"}]}]}}"#
+        XCTAssertEqual(checks(popup).map(\.name), ["Prompt hook", "Shell sandbox", "Delete hook"], "popup mode still checks each hook")
     }
 
     func testKeylingHookIsTheProgramAndItsFirstWord() {
@@ -53,5 +72,19 @@ final class DoctorClaudeCodeTests: XCTestCase {
         let hook: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "~/.local/bin/keyling sandbox-hint"]]]
         XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
         XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook], "PostToolUseFailure": [hook]]]).state, .ok)
+    }
+
+    func testTheSessionBriefIsChecked() {
+        let hook: [String: Any] = ["hooks": [["type": "command", "command": "~/.local/bin/keyling rules --brief"]]]
+        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["SessionStart": [hook]]]).state, .ok)
+        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
+        XCTAssertEqual(Doctor.sessionBriefCheck(nil).state, .fix)
+    }
+
+    /// Every session pays for the brief in context.
+    func testTheSessionBriefIsShort() {
+        XCTAssertLessThanOrEqual(AgentRules.brief.split(separator: "\n").count, 15)
+        XCTAssertLessThan(AgentRules.brief.count, 1500)
+        XCTAssertTrue(AgentRules.brief.contains("keyling rules"))
     }
 }

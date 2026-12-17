@@ -70,10 +70,19 @@ private struct QueueRow: View {
     let isIdle: Bool
     let onApprove: () -> Void
     let onReject: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Stage: Hashable { case waiting, running, finished(QueueEntry.Outcome.Kind?) }
+
+    private var stage: Stage { entry.isWaiting ? (isRunning ? .running : .waiting) : .finished(entry.outcome?.kind) }
+
+    private var checkmarkArrives: AnyTransition {
+        (reduceMotion ? AnyTransition.opacity : .scale(scale: 0.4).combined(with: .opacity)).animation(Motion.pop)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: QueueRow.symbol(entry.intent))
+            Image(systemName: entry.intent.symbolName)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(entry.isWaiting ? Theme.accent : Theme.faint)
                 .frame(width: 20)
@@ -97,31 +106,45 @@ private struct QueueRow: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            if entry.isWaiting {
-                if isRunning {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if stage == .finished(.done) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.ok)
+                        .transition(checkmarkArrives)
+                }
+                switch stage {
+                case .running:
                     ProgressView().controlSize(.small)
-                } else {
+                        .transition(.arrive)
+                case .waiting:
                     HStack(spacing: 6) {
                         Button("Reject", action: onReject).buttonStyle(.soft)
                         Button("Approve", action: onApprove).buttonStyle(.soft(Theme.accent))
                     }
                     .disabled(!isIdle)
                     .fixedSize()
+                    .transition(.arrive)
+                case .finished(let kind):
+                    Text(QueueText.state(entry))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(kind == .done ? Theme.ok : kind == .rejected ? Theme.muted : Theme.warning)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.arrive)
                 }
-            } else {
-                Text(QueueText.state(entry))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(entry.outcome?.kind == .done ? Theme.ok : entry.outcome?.kind == .rejected ? Theme.muted : Theme.warning)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 220, alignment: .trailing)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: 240, alignment: .trailing)
         }
         .padding(.vertical, 9)
+        .animation(Motion.change, value: stage)
     }
+}
 
-    static func symbol(_ intent: GitHubIntent) -> String {
-        switch intent {
+extension GitHubIntent {
+    /// The SF Symbol the queue card and the menu bar menu show for it.
+    var symbolName: String {
+        switch self {
         case .openPullRequest: "arrow.triangle.pull"
         case .merge: "arrow.triangle.merge"
         case .review: "checkmark.seal"

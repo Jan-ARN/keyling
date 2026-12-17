@@ -231,15 +231,15 @@ struct ContentView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: showingPalette)
+        .animation(Motion.quick, value: showingPalette)
         .overlay(alignment: .top) {
             if let toast {
                 ToastView(text: toast)
                     .padding(.top, VaultStrip.height + 12)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(.arrive)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: toast)
+        .animation(Motion.change, value: toast)
         .alert("Keychain error", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: {
@@ -313,7 +313,7 @@ struct ContentView: View {
 
     /// A rail button: the space, on what was picked there last (or its first entry).
     private func go(_ target: Space) {
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(Motion.quick) {
             page = .browse
             switch target {
             case .home:
@@ -345,7 +345,7 @@ struct ContentView: View {
     }
 
     private func openHelp() {
-        withAnimation(.easeOut(duration: 0.2)) { page = .help }
+        withAnimation(Motion.quick) { page = .help }
     }
 
     /// The menu bar's "Open Watch…" and a tapped alert ask for the Watch screen. The window may be
@@ -432,7 +432,7 @@ struct ContentView: View {
     }
 
     private func startCreating() {
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(Motion.quick) {
             selection = nil
             page = .newLogin
             space = .logins
@@ -440,7 +440,7 @@ struct ContentView: View {
     }
 
     private func startCreatingSecret() {
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(Motion.quick) {
             selection = nil
             page = .newSecret
             space = .secrets

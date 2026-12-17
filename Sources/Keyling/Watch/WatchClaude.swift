@@ -151,21 +151,45 @@ enum ClaudeReview {
             stdin.fileHandleForWriting.write(Data(input.utf8))
             try? stdin.fileHandleForWriting.close()
             let pid = process.processIdentifier
-            let timer = DispatchSource.makeTimerSource(queue: .global())
-            nonisolated(unsafe) var timedOut = false
-            timer.schedule(deadline: .now() + timeout)
-            timer.setEventHandler {
-                timedOut = true
-                kill(pid, SIGTERM)
-                DispatchQueue.global().asyncAfter(deadline: .now() + 2) { kill(pid, SIGKILL) }
+            let deadline = Deadline(pid: pid, timeout: timeout) { pid, signal in
+                if process.isRunning { kill(pid, signal) }
             }
-            timer.resume()
             let data = stdout.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            timer.cancel()
-            if timedOut { return .failure(.timedOut) }
+            if deadline.processEnded() { return .failure(.timedOut) }
             return parse(data)
         }.value
+    }
+
+    /// SIGTERM after `timeout`, SIGKILL `grace` later. Once the process has ended neither is sent:
+    /// its pid may belong to another program by then.
+    final class Deadline: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "keyling.claude-review.deadline")
+        private let timer: DispatchSourceTimer
+        private var timedOut = false
+        private var ended = false
+
+        init(pid: pid_t, timeout: TimeInterval, grace: TimeInterval = 2, signal: @escaping @Sendable (pid_t, Int32) -> Void) {
+            timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + timeout)
+            timer.setEventHandler { [self] in
+                guard !ended else { return }
+                if timedOut { return signal(pid, SIGKILL) }
+                timedOut = true
+                signal(pid, SIGTERM)
+                timer.schedule(deadline: .now() + grace)
+            }
+            timer.resume()
+        }
+
+        /// Whether it timed out.
+        func processEnded() -> Bool {
+            queue.sync {
+                ended = true
+                timer.cancel()
+                return timedOut
+            }
+        }
     }
 
     private static func makeEmptyFolder() throws -> URL {
@@ -247,11 +271,28 @@ final class ClaudeReviewModel: ObservableObject {
 struct ClaudeMark: View {
     var size: CGFloat = 14
     var spinning = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let color = Color(red: 0.85, green: 0.47, blue: 0.34)
+    /// Seconds for one turn while Claude reads.
+    private static let turn = 2.4
 
     var body: some View {
+        Group {
+            if spinning {
+                MotionGate { moving in
+                    TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
+                        rays.rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.turn) / Self.turn * 360))
+                    }
+                }
+            } else {
+                rays
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var rays: some View {
         Canvas { context, canvas in
             let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
             let rays = 10
@@ -265,10 +306,6 @@ struct ClaudeMark: View {
                 context.stroke(path, with: .color(Self.color), style: StrokeStyle(lineWidth: canvas.width * 0.12, lineCap: .round))
             }
         }
-        .frame(width: size, height: size)
-        .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
-        .animation(spinning && !reduceMotion ? .linear(duration: 2.4).repeatForever(autoreverses: false) : .default, value: spinning)
-        .accessibilityHidden(true)
     }
 }
 
@@ -336,9 +373,9 @@ struct ClaudeAnswerBox: View {
         .scaleEffect(shown || reduceMotion ? 1 : 0.97, anchor: .top)
         .opacity(shown ? 1 : 0)
         .onAppear {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.78)) { shown = true }
+            withAnimation(Motion.change) { shown = true }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.8), value: state)
+        .animation(Motion.change, value: state)
     }
 
     private var title: String {
@@ -357,7 +394,7 @@ struct ClaudeAnswerBox: View {
                 .transition(.opacity)
         case .answered(let answer):
             TypedText(text: answer.text.isEmpty ? "Claude gave no reason." : answer.text)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.arrive)
         case .failed(let why):
             Text(verbatim: why)
                 .font(.system(size: 12.5))

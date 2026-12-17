@@ -82,3 +82,35 @@ final class SecretOrderTests: XCTestCase {
         XCTAssertEqual(Array(ids.dropFirst()), ids.dropFirst().sorted())
     }
 }
+
+extension ClaudeReviewTests {
+    /// After the process is gone its pid may belong to another program: no SIGKILL may follow.
+    func testATimedOutRunThatEndsOnSIGTERMGetsNoSIGKILL() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "trap 'exit 0' TERM; sleep 5 & wait"]
+        try process.run()
+        let sent = NSLock()
+        nonisolated(unsafe) var signals: [Int32] = []
+        let deadline = ClaudeReview.Deadline(pid: process.processIdentifier, timeout: 0.2, grace: 0.3) { pid, signal in
+            sent.withLock { signals.append(signal) }
+            kill(pid, signal)
+        }
+        process.waitUntilExit()
+        XCTAssertTrue(deadline.processEnded())
+        usleep(600_000)
+        XCTAssertEqual(sent.withLock { signals }, [SIGTERM])
+    }
+
+    func testARunThatIgnoresSIGTERMIsKilled() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "trap '' TERM; exec /bin/sleep 5"]
+        try process.run()
+        let deadline = ClaudeReview.Deadline(pid: process.processIdentifier, timeout: 0.2, grace: 0.2) { kill($0, $1) }
+        process.waitUntilExit()
+        XCTAssertTrue(deadline.processEnded())
+        XCTAssertEqual(process.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(process.terminationStatus, SIGKILL)
+    }
+}

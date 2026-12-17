@@ -72,12 +72,15 @@ extension WatchDevHooks {
     // MARK: Browser extensions
 
     static let chromiumBrowsers = ["Google/Chrome", "BraveSoftware/Brave-Browser", "Vivaldi", "Arc/User Data", "Microsoft Edge"]
+        + chromiumBrowsersSince8
+    static let chromiumBrowsersSince8 = ["Chromium", "com.operasoftware.Opera"]
 
     /// Each Chromium profile's `Extensions` and each Firefox profile's `extensions` folder.
     static func browserExtensionDirs(home: String, files: WatchFileSource) -> [String] {
         let support = home + "/Library/Application Support/"
+        // Opera's default profile is the browser folder itself.
         let chromium = chromiumBrowsers.flatMap { browser in
-            (files.list(support + browser) ?? []).map { $0 + "/Extensions" }
+            ([support + browser] + (files.list(support + browser) ?? [])).map { $0 + "/Extensions" }
         }
         let firefox = (files.list(support + "Firefox/Profiles") ?? []).map { $0 + "/extensions" }
         return (chromium + firefox).filter { files.entry($0) == .directory }.sorted()
