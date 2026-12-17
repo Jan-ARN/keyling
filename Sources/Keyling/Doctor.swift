@@ -318,7 +318,7 @@ enum Doctor {
         checks += claudeCodeChecks(FileManager.default.contents(atPath: home + "/.claude/settings.json"), home: home,
                                    installed: home + "/Applications/Keyling.app/Contents/MacOS/keyling",
                                    resolve: resolvedPath, isSigned: { CodeHash.ofFile($0) != nil })
-        checks.append(toolCheck("trufflehog", path: KeyScan.trufflehog(), missing: "not installed; `keyling scan` and Watch's daily scan need it"))
+        checks.append(toolCheck("trufflehog", path: KeyScan.trufflehog(), missing: "not installed; `keyling scan` needs it"))
         checks.append(toolCheck("adb", path: FillTools.adbCandidates.first(where: FileManager.default.isExecutableFile(atPath:)),
                                 missing: "not found; Android fill needs it"))
         checks.append(toolCheck("xcrun", path: FileManager.default.isExecutableFile(atPath: FillTools.xcrun) ? FillTools.xcrun : nil,

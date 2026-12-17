@@ -199,11 +199,11 @@ final class WatchLogTests: XCTestCase {
         for i in 0..<(WatchEventLog.cap + 20) { log.add(event("e\(i)", at: Double(i))) }
         XCTAssertEqual(log.events.count, WatchEventLog.cap)
         XCTAssertEqual(log.events.first?.title, "e20")
-        XCTAssertEqual(log.unseenAlerts, WatchEventLog.cap)
+        XCTAssertEqual(log.events.filter(\.isNew).count, WatchEventLog.cap)
         log.markSeen(log.events[0].id)
-        XCTAssertEqual(log.unseenAlerts, WatchEventLog.cap - 1)
+        XCTAssertEqual(log.events.filter(\.isNew).count, WatchEventLog.cap - 1)
         log.markSeen()
-        XCTAssertEqual(log.unseenAlerts, 0)
+        XCTAssertEqual(log.events.filter(\.isNew).count, 0)
     }
 
     func testSavedFilesArePrivate() throws {
