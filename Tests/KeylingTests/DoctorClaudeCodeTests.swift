@@ -49,6 +49,7 @@ final class DoctorClaudeCodeTests: XCTestCase {
         }
         XCTAssertEqual(checks(#"{"model":"x"}"#).map(\.state), [.info])
         XCTAssertEqual(checks(nil).map(\.state), [.info])
+        XCTAssertEqual(checks("{ broken").map(\.state), [.fix], "a broken file is no choice")
         let popup = #"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.local/bin/keyling delete-guard"}]}]}}"#
         XCTAssertEqual(checks(popup).map(\.name), ["Prompt hook", "Shell sandbox", "Delete hook"], "popup mode still checks each hook")
     }

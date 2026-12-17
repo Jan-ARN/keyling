@@ -94,8 +94,8 @@ enum Doctor {
     static let hookCommands: Set = [DeleteGuard.command, SandboxHint.command, PromptGuard.command]
 
     /// The hook a Claude Code command runs when its program is keyling (or devlogin, the old
-    /// name) and its first argument one of `hookCommands`; else nil. Shared with uninstall, so
-    /// doctor and uninstall agree on which entries are Keyling's.
+    /// name) and its first argument one of `hookCommands`; else nil. Doctor, setup and uninstall
+    /// all ask this, so they agree on which entries are Keyling's.
     static func keylingHook(_ command: String) -> String? {
         let words = hookWords(command)
         guard words.count >= 2, ["keyling", "devlogin"].contains((words[0] as NSString).lastPathComponent),
@@ -206,6 +206,9 @@ enum Doctor {
     /// Off is a documented mode: one line, not a fix for each hook it leaves out.
     static func claudeCodeChecks(_ settings: Data?, home: String, installed: String,
                                  resolve: (String) -> String?, isSigned: (String) -> Bool) -> [Check] {
+        guard settings == nil || settingsObject(settings) != nil else {
+            return [Check(.fix, "Claude Code", "~/.claude/settings.json is not JSON, so its hooks don't run; fix the file, then run `keyling setup claude`")]
+        }
         guard ClaudeSetup.currentMode(settings) != .off else {
             return [Check(.info, "Claude Code", "off: Keyling doesn't guard it; to turn it on, the user runs `keyling setup claude`")]
         }
