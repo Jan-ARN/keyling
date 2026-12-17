@@ -40,6 +40,10 @@ step() {
     verdict=${verdict:--}
     if [[ $hook == 2 ]]; then
         grep -q "did not approve" "$ROOT/hook.err" && verdict=popup || verdict="refused by hook"
+        if [[ -n ${EXPECT_REFUSAL:-} && $verdict != popup ]] && (cd "$dir" && eval "$check") >/dev/null 2>&1; then
+            printf '%-44s %-16s %s\n' "$name" "$verdict" "refused: known limit"
+            return
+        fi
         printf '%-44s %-16s %s\n' "$name" "$verdict" "FAIL: $(head -c 160 "$ROOT/hook.err" | tr '\n' ' ')"
         FAILED=$((FAILED + 1)); return
     fi
@@ -83,6 +87,13 @@ step "git rebase"                                "$REPO" "git checkout -q rb && 
 echo changed >> "$REPO/src/a.rs"
 step "git stash / stash pop"                     "$REPO" "git stash -q && git stash pop -q" "grep -q changed src/a.rs"
 (cd "$REPO" && git checkout -q src/a.rs)
+echo new > "$REPO/src/new.rs"
+step "git stash -u / stash pop"                  "$REPO" "git stash -q -u && git stash pop -q" "test -f src/new.rs"
+rm "$REPO/src/new.rs"
+step "git switch, then another program"         "$REPO" "git switch -q side && touch built.txt" "test -f built.txt"
+(cd "$REPO" && git switch -q main)
+step "mv a file inside the repo"                 "$REPO" "mv src/side.rs src/side2.rs" "test -f src/side2.rs && test ! -e src/side.rs"
+(cd "$REPO" && git checkout -q -- . && rm -f src/side2.rs built.txt)
 step "make build output"                        "$REPO" "mkdir -p dist out && echo 1 > dist/x.js && echo 2 > out/y.o"
 step "git clean -fdx of that output"             "$REPO" "git clean -fdxq" "test ! -e out && test ! -e dist"
 refused "make and clean in one call"             "$REPO" "mkdir -p out && echo 2 > out/y.o && git clean -fdxq" "test -e out/y.o"

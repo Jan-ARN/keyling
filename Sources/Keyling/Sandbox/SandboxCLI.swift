@@ -68,7 +68,12 @@ enum SandboxCLI {
             return "Deletes in folders named \(name) need a pass again.\n"
         case ("on", 1), ("off", 1):
             guard isUser() else { throw refusal(sub) }
-            return try switchSandbox(on: sub == "on", settings: settings ?? home + "/.claude/settings.json", home: home)
+            let link = settings ?? home + "/.claude/settings.json"
+            guard let target = editTarget(link) else {
+                throw CLIError("\(Home.tilde(link, home: home)) is a link that leads nowhere, or not a file; edit it yourself (docs/setup.md)")
+            }
+            let linked = target == link ? "" : "\(Home.tilde(link, home: home)) links to \(Home.tilde(target, home: home)); changed there.\n"
+            return try linked + switchSandbox(on: sub == "on", settings: target, home: home)
         default:
             throw usageError
         }
@@ -83,6 +88,22 @@ enum SandboxCLI {
         guard ProcessInfo.processInfo.environment["KEYLING_SANDBOX"] != "1" else { return false }
         let caller = Callers.describe(pid: getpid()).callerClass
         return caller == .human || (caller != .claudeCode && isatty(0) == 1)
+    }
+
+    /// The file a switch lands in: the settings file, or, when it or its folder is a link
+    /// (dotfiles), the file the link leads to, so the link stays. nil when a link leads nowhere.
+    /// (fix/proxy-watch-findings adds `ClaudeSettings.editTarget` for setup and uninstall; once
+    /// both are merged this should use it.)
+    static func editTarget(_ settings: String) -> String? {
+        if Uninstall.kind(settings) == .file && Uninstall.isDirect(settings) { return settings }
+        let folder = (settings as NSString).deletingLastPathComponent
+        let target: String? = switch Uninstall.kind(settings) {
+        case .missing where Uninstall.kind(folder) == .missing: settings
+        case .missing: Doctor.resolvedPath(folder).map { $0 + "/" + (settings as NSString).lastPathComponent }
+        case .file, .link: Doctor.resolvedPath(settings)
+        case .folder, .other: nil
+        }
+        return target.flatMap { [.file, .missing].contains(Uninstall.kind($0)) ? $0 : nil }
     }
 
     /// Renames the prefix's key in `env`, leaving every other byte of the file as it was. Turning

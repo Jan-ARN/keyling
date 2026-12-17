@@ -17,10 +17,11 @@ SessionStart hook). A bare `Operation not permitted` in a Bash call comes from t
 
 Nothing in your code folders (`~/workspace` unless you pick others), `/Applications` or `/Volumes`
 is deleted or renamed without a pass from Keyling. Rebuildable folders (`node_modules`, `build`,
-caches) and temp files are the exception. Elsewhere in your home folder deletes work as usual,
-except for the safety files below.
+caches) and temp files are the exception. Elsewhere in your home folder the sandbox lets deletes
+through, but the delete guard below still asks before one that loses work, as in popup-only mode.
+Caches such as `~/Library/Caches` go without asking.
 
-When an agent runs `rm`, the delete guard previews it. If git can restore every file, or the
+When an agent runs `rm` (or `git clean`, `find -delete`, a discard), the delete guard previews it. If git can restore every file, or the
 agent made them in this session, the pass goes out silently. Otherwise it shows what would go,
 its size, and any work that exists only on this Mac: a repo root, a top-level folder, uncommitted
 or unpushed work, or more than 500 files. **Don't Delete** is the default and the answer after
@@ -34,12 +35,19 @@ off` switches back to popup-only; `keyling sandbox on` back again.
   <img src="assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="420">
 </p>
 
-A script whose deletes can't be previewed gets no popup: it runs, and the sandbox refuses the
-delete. The `sandbox-hint` hook tells the agent to run a plain `rm` with real paths in its own call
-instead, or to ask you.
+A plain `mv` in the code folders goes through when it stays in its repo; a file it replaces, or
+one it moves out of the repo, counts as a delete. Popup-only mode leaves moves alone.
+
+A delete the preview can't list (paths in variables or globs, after a step that writes files) is
+refused before it runs in sandbox mode and asks in popup-only mode. A script that deletes files
+itself (`python`, `node`) runs: in the code folders the sandbox refuses the delete, and popup-only
+mode tells you afterwards. The `sandbox-hint` hook tells the agent to run a plain `rm` with real
+paths in its own call instead, or to ask you.
 
 Plain git commands (`checkout`, `pull`, `rebase`, `stash`, ...) may change tracked files in their
-repo. Discards (`git restore`, `reset --hard`) ask you first. So does a checkout, switch, merge,
+repo, and other programs may follow them with `&&` (`git pull && npm install`). Discards that lose
+uncommitted work (`git restore`, `checkout .`, `checkout -f`, `reset --hard`, `git rm`, `stash
+drop`) ask you first, in either mode. So does a checkout, switch, merge,
 rebase, cherry-pick or pull that would change a write-protected file such as `.mcp.json`: the popup
 names each file and any MCP server or hook it would newly start.
 

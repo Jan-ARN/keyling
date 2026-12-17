@@ -64,4 +64,18 @@ final class SandboxCLITests: XCTestCase {
         _ = try run("on")
         XCTAssertEqual(try String(contentsOfFile: dir + "/settings.json", encoding: .utf8), original)
     }
+
+    /// Dotfiles: the link stays, the file it leads to changes, and the output names that file.
+    func testALinkedSettingsFileIsSwitchedWhereItLeads() throws {
+        let real = dir + "/dotfiles/claude.json", link = dir + "/linked.json"
+        try FileManager.default.createDirectory(atPath: dir + "/dotfiles", withIntermediateDirectories: true)
+        try #"{ "env": { "CLAUDE_CODE_SHELL_PREFIX": "/x/keyling-shell" } }"#.write(toFile: real, atomically: false, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+        let out = try SandboxCLI.run(["off"], support: dir, home: dir, settings: link, isUser: { true })
+        XCTAssertTrue(out.contains("~/dotfiles/claude.json"), out)
+        XCTAssertEqual(Uninstall.kind(link), .link)
+        XCTAssertTrue(try String(contentsOfFile: real, encoding: .utf8).contains(SandboxCLI.parkedKey))
+        try FileManager.default.removeItem(atPath: real)
+        XCTAssertThrowsError(try SandboxCLI.run(["on"], support: dir, home: dir, settings: link, isUser: { true }))
+    }
 }

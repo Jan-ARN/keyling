@@ -41,7 +41,7 @@ final class SandboxHintTests: XCTestCase {
             ("perl -pi -e s/a/b/ src/a.rs", "failed to rename work file: " + eperm, .renameSave),
             ("swift format -i src/a.swift", "You don’t have permission to save the file “a.swift”", .renameSave),
             ("npx prettier --write src", "EPERM: operation not permitted, rename", .renameSave),
-            ("mv src/.a.swp src/a.rs", "mv: rename src/.a.swp to src/a.rs: " + eperm, .renameSave),
+            ("mkdir -p out && mv src/a.rs out/", "mv: rename src/a.rs to out/a.rs: " + eperm, .deleteTheGuardCantSee),
             ("swift build", "sandbox-exec: sandbox_apply: " + eperm, .swiftBuild),
             ("swift test --filter X", "sandbox_apply: " + eperm, .swiftBuild),
             ("xcodebuild -scheme App build", "error: The directory x does not contain an Xcode project, workspace or package.", .xcodebuild),

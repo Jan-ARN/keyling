@@ -24,8 +24,8 @@ enum SandboxHint {
             case .renameSave:
                 "this tool saves by renaming a new copy over the file, which the sandbox refuses. Use the Edit tool or write the file in place."
             case .deleteTheGuardCantSee:
-                "run the rm with the real paths alone in its own Bash call. Keyling can't see paths inside a chain, script or variable; "
-                    + "on its own the rm goes through or the user is asked."
+                "run the rm or mv with the real paths alone in its own Bash call. Keyling can't see paths inside a chain, script or "
+                    + "variable; on its own it goes through or the user is asked."
             case .toolDeletesItsFolder:
                 "a tool deleted a folder it generates. Ask the user to run `keyling sandbox allow <folder name>` in their terminal."
             case .processList:
@@ -47,7 +47,8 @@ enum SandboxHint {
             || has(command, #"\bgit\s+(-C\s+\S+\s+)?(checkout|switch|merge|pull|rebase|cherry-pick|revert|am|stash)\b"#) { return .git }
         if has(command, #"\bxcodebuild\b"#) { return .xcodebuild }
         if has(command, #"\bswift\s+(build|test|run)\b"#) && !command.contains("--disable-sandbox") { return .swiftBuild }
-        if has(output, "permission to save the file|rename") || has(command, #"\bperl\b[^\n;&|]*\s-[A-Za-z]*i|\bswift[- ]format\b[^\n;&|]*\s-i\b|--write\b|(^|[;&|(\s])mv\s"#) {
+        if DeleteGuard.matches([DeleteGuard.movePattern], command) { return .deleteTheGuardCantSee }
+        if has(output, "permission to save the file|rename") || has(command, #"\bperl\b[^\n;&|]*\s-[A-Za-z]*i|\bswift[- ]format\b[^\n;&|]*\s-i\b|--write\b"#) {
             return .renameSave
         }
         if DeleteGuard.looksLikeDelete(command) || has(command, #"\$[A-Za-z_{(]"#) { return .deleteTheGuardCantSee }

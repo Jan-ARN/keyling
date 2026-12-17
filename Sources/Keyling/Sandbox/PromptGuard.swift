@@ -16,7 +16,7 @@ enum PromptGuard {
         ("GitHub token", #"\bgh[pousr]_[A-Za-z0-9]{36,}"#),
         ("GitHub token", #"github_pat_[A-Za-z0-9_]{50,}"#),
         ("Anthropic API key", #"sk-ant-[A-Za-z0-9_\-]{30,}"#),
-        ("OpenAI API key", #"\bsk-(proj-)?[A-Za-z0-9_\-]{40,}"#),
+        ("OpenAI API key", #"\bsk-(?!ant-)(proj-)?[A-Za-z0-9_\-]{40,}"#),
         ("AWS access key", #"\b(AKIA|ASIA)[0-9A-Z]{16}\b"#),
         ("Slack token", #"\bxox[abprs]-[A-Za-z0-9\-]{20,}"#),
         ("Slack webhook", #"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}"#),

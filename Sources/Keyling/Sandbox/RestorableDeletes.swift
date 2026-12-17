@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
 
-/// Deletes that lose nothing, for the popup-only mode: files git restores (tracked and unchanged
-/// since HEAD), files Claude made recently that git doesn't track yet, and Claude Code's worktrees
-/// under `.claude/worktrees/`. A path it can't prove that for still asks: a repo root, anything in
+/// Deletes that lose nothing: files git restores (tracked and unchanged since HEAD), files Claude
+/// made recently that git doesn't track yet, and Claude Code's worktrees under `.claude/worktrees/`
+/// with nothing uncommitted. A path it can't prove that for still asks: a repo root, anything in
 /// `.git`, changed or ignored files, a missing path, a folder over `maxEntries`, or a git that is slow.
 enum RestorableDeletes {
     static let maxEntries = 5000
@@ -24,7 +24,10 @@ enum RestorableDeletes {
         var byRepo: [String: [(path: String, files: [String])]] = [:]
         var tops: [String: String?] = [:]
         for path in paths {
-            if isInClaudeWorktree(path) { found.insert(path); continue }
+            if isClaudeWorktree(path) {
+                if isClean(worktree: path, deadline: deadline) { found.insert(path) }
+                continue
+            }
             guard !path.split(separator: "/").contains(".git"), let kind = fileType(path) else { continue }
             let dir = kind == S_IFDIR ? path : (path as NSString).deletingLastPathComponent
             if tops[dir] == nil { tops[dir] = git(dir, ["rev-parse", "--show-toplevel"], deadline: deadline)
@@ -57,9 +60,18 @@ enum RestorableDeletes {
         return found
     }
 
-    static func isInClaudeWorktree(_ path: String) -> Bool {
+    static func isClaudeWorktree(_ path: String) -> Bool {
         guard let r = path.range(of: "/.claude/worktrees/") else { return false }
-        return !path[r.upperBound...].isEmpty
+        let name = path[r.upperBound...]
+        return !name.isEmpty && !name.contains("/")
+    }
+
+    /// Nothing uncommitted, and every commit on a branch: removing the folder then loses nothing,
+    /// since the branches live in the main repo.
+    private static func isClean(worktree: String, deadline: Date) -> Bool {
+        guard FileManager.default.fileExists(atPath: worktree + "/.git") else { return false }
+        return git(worktree, ["status", "--porcelain"], deadline: deadline) == ""
+            && git(worktree, ["log", "--oneline", "-n", "1", "HEAD", "--not", "--branches", "--remotes"], deadline: deadline) == ""
     }
 
     /// Every non-folder entry, or nil when it holds a `.git`, is too big, or the walk runs out of time.
@@ -87,30 +99,9 @@ enum RestorableDeletes {
         return Date(timeIntervalSince1970: TimeInterval(st.st_birthtimespec.tv_sec))
     }
 
-    /// `SafeGit`'s read, with a deadline: a huge or broken repo must not hold up the hook.
     private static func git(_ dir: String, _ args: [String], deadline: Date) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-        p.arguments = ["-p", DeleteGuard.sandboxProfile(writable: "/var/empty/keyling-none"), SafeGit.tool, "-C", dir]
-            + SafeGit.off + ["--literal-pathspecs"] + args
-        p.environment = SafeGit.environment
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        var data = Data()
-        let read = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            data = pipe.fileHandleForReading.readDataToEndOfFile()
-            read.signal()
-        }
-        guard read.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success else {
-            p.terminate()
-            return nil
-        }
-        p.waitUntilExit()
-        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+        guard let r = SafeGit.run(dir, ["--literal-pathspecs"] + args, deadline: deadline), r.status == 0 else { return nil }
+        return r.output
     }
 
     /// The nearest ancestor named `claude`: Claude Code, which runs this hook.
