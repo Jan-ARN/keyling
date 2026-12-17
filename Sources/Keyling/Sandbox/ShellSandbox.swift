@@ -180,8 +180,9 @@ enum ShellSandbox {
     static func protectedWrites(home: String, support: String) -> [String] {
         let file = { (path: String) in caselessRegex("^" + escapeRegex(path) + "$") }
         let folder = { (path: String) in caselessRegex("^" + escapeRegex(path) + "(/|$)") }
-        return protectedFiles.map { file(home + "/" + $0) }
-            + protectedFolders.map { folder(home + "/" + $0) }
+        let linked = linkTargets(home: home)
+        return protectedFiles.map { file(home + "/" + $0) } + linked.files.map(file)
+            + protectedFolders.map { folder(home + "/" + $0) } + linked.folders.map(folder)
             + protectedPatterns.map { caselessRegex(underHome($0, home: home)) }
             + protectedSupportFiles.map { folder(support + "/" + $0) }
             + (Support.otherName(of: support).map { [folder($0)] } ?? [])
@@ -191,7 +192,25 @@ enum ShellSandbox {
     private static func caselessRegex(_ pattern: String) -> String { "(regex \(re(SecretReads.caseless(pattern))))" }
 
     /// Case-insensitive, like APFS: `.claude/Settings.local.json` is the same file to Claude Code.
+    /// Where safety files and folders that are links (dotfiles) lead. The kernel checks the path a
+    /// write lands on, so a rule for the link alone would leave its target open. Read when the
+    /// profile is built, for each call.
+    static func linkTargets(home: String) -> (files: [String], folders: [String]) {
+        let target = { (relative: String) -> String? in
+            let path = home + "/" + relative
+            return Doctor.resolvedPath(path).flatMap { $0 == path || $0 == DeleteGuard.canonical(home) + "/" + relative ? nil : $0 }
+        }
+        // The settings files' rule is a pattern that a dotfiles path (`dotfiles/claude/settings.json`) misses.
+        let settings = [".claude/settings.json", ".claude/settings.local.json"]
+        return ((protectedFiles + settings).compactMap(target), protectedFolders.compactMap(target))
+    }
+
     static func isProtected(_ path: String, home: String, support: String) -> Bool {
+        let linked = linkTargets(home: home)
+        if linked.files.contains(where: { $0.lowercased() == path.lowercased() })
+            || linked.folders.contains(where: { path.lowercased() == $0.lowercased() || path.lowercased().hasPrefix($0.lowercased() + "/") }) {
+            return true
+        }
         let other = Support.otherName(of: support)?.lowercased()
         let path = path.lowercased(), home = home.lowercased(), support = support.lowercased()
         let under = { (folder: String) in path == folder || path.hasPrefix(folder + "/") }

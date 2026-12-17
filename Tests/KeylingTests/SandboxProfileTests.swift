@@ -57,6 +57,31 @@ final class SandboxProfileTests: XCTestCase {
         }
     }
 
+    /// Dotfiles: `~/.zshrc` or `~/.claude` linking into a repo. The kernel checks
+    /// the path a write lands on, so the link's target must be protected too.
+    func testSafetyFilesThatAreLinksProtectTheirTarget() throws {
+        let root = DeleteGuard.canonical(NSTemporaryDirectory()) + "/links-\(UUID().uuidString)"
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: root) }
+        let home = root + "/home", dotfiles = root + "/dotfiles"
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: dotfiles + "/claude/hooks", withIntermediateDirectories: true)
+        fm.createFile(atPath: dotfiles + "/zshrc", contents: Data("x".utf8))
+        fm.createFile(atPath: dotfiles + "/claude/settings.json", contents: Data("{}".utf8))
+        try fm.createSymbolicLink(atPath: home + "/.zshrc", withDestinationPath: dotfiles + "/zshrc")
+        try fm.createSymbolicLink(atPath: home + "/.claude", withDestinationPath: dotfiles + "/claude")
+        let support = home + "/Library/Application Support/Keyling"
+        for path in [dotfiles + "/zshrc", dotfiles + "/claude/hooks/pre.sh", dotfiles + "/claude/settings.json"] {
+            XCTAssertTrue(ShellSandbox.isProtected(path, home: home, support: support), path)
+            let rules = ShellSandbox.protectedWrites(home: home, support: support)
+            XCTAssertTrue(rules.contains { rule in
+                guard let r = rule.range(of: #"(?<=#").*(?="\)$)"#, options: .regularExpression) else { return false }
+                return path.range(of: String(rule[r]), options: .regularExpression) != nil
+            }, path)
+        }
+        XCTAssertFalse(ShellSandbox.isProtected(dotfiles + "/claude/other.json", home: home, support: support))
+    }
+
     private func tempRepo() throws -> String {
         let repo = DeleteGuard.canonical(NSTemporaryDirectory()) + "/plain-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)
