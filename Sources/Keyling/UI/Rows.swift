@@ -71,7 +71,7 @@ struct EnvironmentDot: View {
     }
 }
 
-/// "12:40" until the unlock window closes; plain "Open" when the agent doesn't report the time.
+/// "12:40" until the last open approval ends at the latest; plain "Open" when the agent doesn't report the time.
 struct UnlockCountdown: View {
     let until: Date?
 

@@ -505,7 +505,7 @@ enum SecretOps {
 
     static func setWindow(_ id: String, minutes: Int, presence: Presence = .touchID) throws -> SecretPolicy {
         guard (0...24 * 60).contains(minutes) else { throw CLIError("minutes must be 0…1440") }
-        return try change(id, presence: presence, reason: { "keep \(id) unlocked for \(PromptText.duration($0.windowSeconds)) after each use" }) {
+        return try change(id, presence: presence, reason: { "end your own approvals of \(id) after \(PromptText.duration($0.windowSeconds)) away from the Mac" }) {
             $0.windowSeconds = minutes * 60
         }.0
     }

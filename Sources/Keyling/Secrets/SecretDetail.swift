@@ -98,16 +98,16 @@ struct SecretDetail: View {
     private var windowCard: some View {
         switch tier {
         case .b?:
-            FormSection("Unlock window", symbol: "timer") {
-                RowText("One Touch ID lasts 8 hours (tier B). It survives screen lock and closes on sleep, logout and Lock.")
+            FormSection("How long an approval lasts", symbol: "timer") {
+                RowText("One Touch ID per caller (tier B): a Claude Code session, your terminal or another program. It lasts until that caller exits, 8 hours at most, and ends on sleep, logout and Lock. Screen lock keeps it.")
             }
         case .c?:
-            FormSection("Unlock window", symbol: "timer") {
+            FormSection("How long an approval lasts", symbol: "timer") {
                 RowText("No Touch ID (tier C). The value stays sealed; only a `keyling exec` session of the pinned program can use it, and it never sees the value.")
             }
         default:
-            FormSection("Unlock window", symbol: "timer",
-                        footer: "How long one fingerprint lasts while it is in use. Screen lock, sleep and Lock end it early; 8 h is the most in a row. Applying asks for Touch ID.") {
+            FormSection("How long an approval lasts", symbol: "timer",
+                        footer: "Each caller approves with its own Touch ID. A Claude Code session keeps it until the session exits, 8 h at most; sleep, logout and Lock end it, screen lock does not. In your own terminal it ends after this long away from the Mac, or on screen lock. A write to a repo approved in one session covers the others for 12 h. Applying asks for Touch ID.") {
                 VStack(alignment: .leading, spacing: 12) {
                     WindowPresetPicker(minutes: $windowMinutes, allowsZero: !policy.isProxy)
                     if windowMinutes != policy.windowSeconds / 60 {

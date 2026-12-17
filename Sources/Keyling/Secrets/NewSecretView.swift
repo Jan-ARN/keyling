@@ -46,8 +46,8 @@ struct NewSecretView: View {
                 RowDivider()
                 FormRow("Variable") { TextField("Variable", text: $envVar, prompt: hint("e.g. MY_API_KEY")).font(.body.monospaced()) }
             }
-            FormSection("Unlock window", symbol: "timer",
-                        footer: "How long one fingerprint lasts while it is in use. Screen lock, sleep and Lock end it early.") {
+            FormSection("How long an approval lasts", symbol: "timer",
+                        footer: "In your own terminal, one Touch ID lasts until you are away from the Mac this long, or the screen locks. A Claude Code session keeps its approval until it exits, 8 h at most.") {
                 WindowPresetPicker(minutes: $windowMinutes, allowsZero: !viaProxy)
                     .padding(14)
             }
