@@ -16,7 +16,7 @@ enum WatchDevHooks {
     static let brewKinds: Set<Kind> = [.brewEnv, .brewTrust, .brewTaps]
     /// Bump it when a kind is added or a kind's lines change format, and say in `isNew` what the
     /// new version records.
-    static let baselineVersion = 7
+    static let baselineVersion = 8
 
     /// A change a baseline recorded with `version` could not have seen, because its kind or line
     /// format came later. It is learned silently once; everything else alerts as usual.
@@ -30,6 +30,8 @@ enum WatchDevHooks {
         case .workflow, .claudePlugin, .browserExtensions: if version < 7 { return true }
         default: break
         }
+        if version < 8, kind == .browserExtensions,
+           chromiumBrowsersSince8.contains(where: { change.path.contains("/Library/Application Support/\($0)/") }) { return true }
         // Programs that hooks and MCP servers start are pinned since 6, core.hooksPath scripts since 7.
         return onlyPinsChanged(change) && (version < 6 || version < 7 && [.gitConfig, .repoGitConfig].contains(kind))
     }

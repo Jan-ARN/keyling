@@ -79,6 +79,15 @@ final class WatchSupplyChainTests: XCTestCase {
         XCTAssertEqual(WatchDevHooks.kind(of: home + "/.vscode-oss/extensions"), .extensions, "editors keep their own kind")
     }
 
+    /// Opera keeps its default profile in the browser's own folder, not in a `Default` below it.
+    func testChromiumAndOperaExtensionsAreFound() {
+        let support = home + "/Library/Application Support/"
+        let chromium = support + "Chromium", opera = support + "com.operasoftware.Opera"
+        let fs = Files(dirs: [chromium: [chromium + "/Default"], chromium + "/Default/Extensions": [],
+                              opera: [opera + "/Extensions", opera + "/Local State"], opera + "/Extensions": []])
+        XCTAssertEqual(WatchDevHooks.browserExtensionDirs(home: home, files: fs), [chromium + "/Default/Extensions", opera + "/Extensions"])
+    }
+
     /// Chrome deletes an old version folder some time after the update; that alone says nothing.
     func testAnOldVersionGoingAwayIsQuiet() {
         let chrome = home + "/Library/Application Support/Google/Chrome"
@@ -109,7 +118,7 @@ final class WatchSupplyChainTests: XCTestCase {
     }
 
     func testNewKindsLearnSilentlyOnUpgrade() {
-        XCTAssertEqual(WatchDevHooks.baselineVersion, 7)
+        XCTAssertEqual(WatchDevHooks.baselineVersion, 8)
         for path in [code + "/app/.github/workflows/x.yml", WatchDevHooks.pluginKey(home: home, id: "p@m"),
                      home + "/Library/Application Support/Google/Chrome/Default/Extensions"] {
             let added = WatchAutostartChange(kind: .added, path: path, hash: "h", shows: ["x"], isText: true)
@@ -152,5 +161,17 @@ final class WatchUpgradeTests: XCTestCase {
         let titles = try titlesAfterStart(home, storedVersion: 6)
         XCTAssertTrue(titles.contains("New Claude Code skill or command"), "skills are recorded since v4: \(titles)")
         XCTAssertFalse(titles.contains("New browser extension"), "browser extensions came with v7: \(titles)")
+    }
+
+    func testChromiumAndOperaLearnSilentlyWhileChromeStillAlerts() throws {
+        let home = try home()
+        let support = home + "/Library/Application Support/"
+        for profile in ["Chromium/Default", "com.operasoftware.Opera", "Google/Chrome/Default"] {
+            try make(support + profile + "/Extensions/abcdefghijklmnop/1.0_0/manifest.json")
+        }
+        let titles = try titlesAfterStart(home, storedVersion: 7)
+        XCTAssertEqual(titles.filter { $0 == "New browser extension" }.count, 1, "only Chrome's, which v7 already watched: \(titles)")
+        let opera = WatchAutostartChange(kind: .added, path: support + "com.operasoftware.Opera/Extensions", hash: "h", shows: ["ext x"], isText: true)
+        XCTAssertFalse(WatchDevHooks.isNew(opera, since: 8), "once recorded, a new Opera extension alerts")
     }
 }
