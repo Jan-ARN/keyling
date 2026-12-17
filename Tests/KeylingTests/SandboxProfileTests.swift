@@ -49,6 +49,14 @@ final class SandboxProfileTests: XCTestCase {
         }
     }
 
+    /// APFS takes `.git/objects/AB/CD…` for the lowercase object, so the history rules must too.
+    func testGitHistoryRulesIgnoreCase() {
+        for path in ["/r/.git/objects/AB/CDEF0123", "/r/.GIT/Objects/ab/cdef0123", "/r/.git/objects/pack/pack-ABCDEF.pack",
+                     "/r/.git/modules/m/objects/Ab/cd"] {
+            XCTAssertTrue(ShellSandbox.gitHistory.contains { path.range(of: SecretReads.caseless($0), options: .regularExpression) != nil }, path)
+        }
+    }
+
     func testRebaseRunningCommandsIsNotPlain() throws {
         let repo = NSTemporaryDirectory() + "rebase-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)

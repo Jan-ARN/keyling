@@ -324,8 +324,8 @@ enum ShellSandbox {
     /// git's objects and the folders that hold them and the refs: moving or deleting these loses
     /// history. Also inside submodules (`.git/modules/<name>/`).
     static let gitHistory: [String] = {
-        let inside = [#"objects/[0-9a-f][0-9a-f]/[0-9a-f]+$"#, #"objects/pack/pack-[0-9a-f]+\.(pack|idx|rev|bitmap|promisor|mtimes)$"#,
-                      #"objects$"#, #"objects/[0-9a-f][0-9a-f]$"#, #"objects/pack$"#, #"objects/info$"#, #"refs$"#, #"logs$"#]
+        let inside = [#"objects/[0-9a-fA-F][0-9a-fA-F]/[0-9a-fA-F]+$"#, #"objects/pack/pack-[0-9a-fA-F]+\.(pack|idx|rev|bitmap|promisor|mtimes)$"#,
+                      #"objects$"#, #"objects/[0-9a-fA-F][0-9a-fA-F]$"#, #"objects/pack$"#, #"objects/info$"#, #"refs$"#, #"logs$"#]
         return inside.flatMap { [#"/\.git/"# + $0, #"/\.git/modules/.+/"# + $0] }
     }()
 
