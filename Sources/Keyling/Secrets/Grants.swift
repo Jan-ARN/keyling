@@ -257,7 +257,13 @@ final class GrantStore {
         }
     }
 
-    var isEmpty: Bool { lock.withLock { grants.isEmpty } }
+    /// No grant and no live repo approval: the agent may stop, since both live only in its memory.
+    var isIdle: Bool {
+        lock.withLock {
+            let t = now()
+            return grants.isEmpty && !repoApprovals.values.contains { t.timeIntervalSince($0) < Self.repoApprovalLife }
+        }
+    }
 
     /// Screen lock and switching to another user.
     static let screenLockNotifications: [Notification.Name] = [

@@ -37,7 +37,7 @@ enum AgentServer {
             grants.sweep()
             sessions.drain()
             alerts.tick()
-            if Date().timeIntervalSince(started) > 30, grants.isEmpty, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
+            if Date().timeIntervalSince(started) > 30, grants.isIdle, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
                !queue.hasWaiting { stop() }
         }
         sweep.resume()

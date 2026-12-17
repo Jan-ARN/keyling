@@ -234,6 +234,7 @@ final class GrantStoreTests: XCTestCase {
         XCTAssertEqual(store.approvedRepos().first?.until, clock.now.addingTimeInterval(GrantStore.repoApprovalLife))
 
         store.closeAll()
+        XCTAssertFalse(store.isIdle, "the agent stays up for the day's repo approvals: they live only in its memory")
         let sessionC = Grantee(callerClass: .claudeCode, pid: 1000, started: 4)
         store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
         XCTAssertTrue(store.hasWritten(key(sessionC), ["a/b"]), "sleep ends grants, not the day's repo approvals")
@@ -241,6 +242,8 @@ final class GrantStoreTests: XCTestCase {
         store.open(key(sessionC), value: "v", label: "C", presenceIdle: nil)
         XCTAssertFalse(store.hasWritten(key(sessionC), ["a/b"]), "12 h")
         XCTAssertTrue(store.approvedRepos().isEmpty)
+        store.closeAll()
+        XCTAssertTrue(store.isIdle)
     }
 
     func testRepoNamesCompareWithoutCase() {
