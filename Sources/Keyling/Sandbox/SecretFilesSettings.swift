@@ -121,9 +121,9 @@ struct SecretFilesSettings: View {
                     }
                 }
             } header: {
-                Text("Agents can't read these secret files")
+                Text("Agents ask before reading these secret files")
             } footer: {
-                Text("Commands agents run (Bash) get \"Operation not permitted\". You still can, and so can Keyling.")
+                Text("Keyling asks you before an agent reads one through Claude Code. You still can, and so can Keyling.")
             }
             Section {
                 ForEach(model.codeFolders, id: \.self) { folder in
@@ -143,7 +143,7 @@ struct SecretFilesSettings: View {
             }
             Section {
                 if model.exceptions.isEmpty {
-                    Text("None. Agents can read none of the files above.").foregroundStyle(.secondary)
+                    Text("None. Agents ask before reading any file above.").foregroundStyle(.secondary)
                 }
                 ForEach(model.exceptions) { exception in
                     ExceptionRow(exception: exception) { model.remove(exception) }
@@ -164,7 +164,7 @@ struct SecretFilesSettings: View {
                     Text(problem).foregroundStyle(.red).font(.callout)
                 }
             } header: {
-                Text("Agents may read these anyway")
+                Text("Agents may read these without asking")
             } footer: {
                 Text("For a file with fake data, like a dev .env. Adding one needs Touch ID.")
             }
