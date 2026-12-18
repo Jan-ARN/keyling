@@ -2,8 +2,7 @@ import AppKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox", "setup",
-                                    AgentBrowser.command]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "setup", "protect"]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -50,7 +49,7 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 """
 
 /// Every command's usage, for `keyling help` and `--help`.
-var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage + "\n" + AgentBrowser.usage }
+var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + ProtectedPaths.usage }
 
 /// Setup and uninstall change the hooks that guard an agent, so an agent may not run them. A
 /// caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N at a
@@ -76,7 +75,7 @@ enum UsersTerminal {
 /// `--help` / `-h` (before any `--`) and `keyling help <command>`: the command's own lines, nothing run.
 enum CLIHelp {
     /// Commands whose second word picks a subcommand.
-    static let groups: Set = ["secret", "policy", "sandbox"]
+    static let groups: Set = ["secret", "policy", "protect"]
 
     /// The words to look up, or nil when `args` doesn't ask for help.
     static func request(_ args: [String]) -> [String]? {
@@ -268,7 +267,6 @@ struct CommandArgs {
         "notify": ([], []),
         "uninstall": ([], ["yes", "purge"]),
         "setup": (["mode"], ["yes"]),
-        AgentBrowser.command: ([], ["headless"]),
     ]
 
     init() {}
@@ -314,7 +312,7 @@ func runCLI(_ raw: [String]) -> Int32 {
             try SecretCLI.run(raw)
             return 0
         }
-        // `sandbox` parses its own words.
+        // `protect` parses its own words.
         let args = CommandArgs.login[command] == nil ? CommandArgs() : try CommandArgs(login: command, Array(raw.dropFirst()))
         switch command {
         case "list": try list(json: args.flags.contains("json"))
@@ -327,13 +325,12 @@ func runCLI(_ raw: [String]) -> Int32 {
             try Keychain.delete(id)
             print("removed \(id)")
         case AgentRules.command:
-            print(args.flags.contains("json") ? try AgentRules.json() : args.flags.contains("brief") ? AgentRules.brief : AgentRules.text(),
+            print(args.flags.contains("json") ? try AgentRules.json() : args.flags.contains("brief") ? "" : AgentRules.text(),
                   terminator: "")
         case "notify": print(try Agent.notify(args.positional.joined(separator: " ")))
         case "uninstall": try Uninstall.main(args)
-        case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")
+        case "protect": print(try ProtectedPaths.run(Array(raw.dropFirst())), terminator: "")
         case "setup": try ClaudeSetup.main(args)
-        case AgentBrowser.command: try AgentBrowser.main(args)
         default: print(fullUsage)
         }
         return 0

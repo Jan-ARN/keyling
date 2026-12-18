@@ -64,7 +64,7 @@ enum Uninstall {
             }
         }
         let bin = home + "/.local/bin"
-        steps += ["keyling", ShellSandbox.executableName, "devlogin"].compactMap { linkStep(bin + "/" + $0, home: home) }
+        steps += ["keyling", LegacyHooks.shellName, "devlogin"].compactMap { linkStep(bin + "/" + $0, home: home) }
         if let wrapper = ghWrapperStep(bin + "/gh") { steps.append(wrapper) }
         let apps = ["Keyling.app", "DevLogin.app", "Keyling.app.old", "Keyling.app.new"].map { home + "/Applications/" + $0 }
         let support = ["Keyling", "DevLogin", "Keyling-Debug", "DevLogin-Debug"].map { home + "/Library/Application Support/" + $0 }
@@ -320,7 +320,7 @@ enum ClaudeSettings {
     }
 
     static func isKeylingShellPrefix(_ value: String) -> Bool {
-        (value as NSString).lastPathComponent == ShellSandbox.executableName
+        (value as NSString).lastPathComponent == LegacyHooks.shellName
     }
 
     /// The byte range of the outermost selected entry, or nil when none is left.
@@ -358,7 +358,7 @@ enum ClaudeSettings {
 
     /// The shell prefix, or the copy `keyling sandbox off` set aside, naming keyling-shell.
     static func isOwnPrefix(_ key: String, _ value: JSONSpan) -> Bool {
-        guard key == Doctor.shellPrefixKey || key == SandboxCLI.parkedKey, case .string(let path, _) = value else { return false }
+        guard key == Doctor.shellPrefixKey || key == LegacyHooks.parkedPrefixKey, case .string(let path, _) = value else { return false }
         return isKeylingShellPrefix(path)
     }
 

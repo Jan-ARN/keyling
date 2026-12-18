@@ -139,12 +139,11 @@ final class DeleteGuardRenderTests: XCTestCase {
         giveUp.invalidate()
     }
 
-    func testTheGitPopupRefusesWithoutSayingDelete() {
+    func testTheReadPopupRefusesWithoutSayingDelete() {
         _ = NSApplication.shared
-        let change = GitSafetyChanges.Change(path: "/Users/me/app/.mcp.json", state: .changed, starts: [])
-        let ask = GitSafetyChanges.ask([change], repo: "/Users/me/app", home: home)
+        let ask = DeleteGuard.readAsk("/Users/me/.ssh/id_ed25519", home: home)
         let session = DeleteGuard.popup(ask)
-        XCTAssertEqual(session.buttonTitles, ["Don't Change", "Approve…"])
+        XCTAssertEqual(session.buttonTitles, ["Don't Allow", "Approve…"])
         XCTAssertFalse((ask.title + ask.body + ask.refuse).contains("Delete"))
     }
 }

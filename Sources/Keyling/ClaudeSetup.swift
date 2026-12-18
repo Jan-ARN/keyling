@@ -1,11 +1,16 @@
 import Foundation
 
-/// `keyling setup claude [--mode sandbox|popup|off]`: writes Keyling's env and hook entries into
+/// `keyling setup claude [--mode on|off]`: writes Keyling's env and hook entries into
 /// Claude Code's settings, the counterpart of what `keyling uninstall` takes out. Like uninstall it
 /// edits the file in place: Keyling's entries are cut or added, every other byte stays.
 enum ClaudeSetup {
     enum Mode: String, CaseIterable {
-        case sandbox, popup, off
+        case on, off
+
+        /// The modes before the shell sandbox was removed both mean on now.
+        init?(named name: String) {
+            self.init(rawValue: ["sandbox", "popup"].contains(name) ? "on" : name)
+        }
     }
 
     struct Hook: Equatable {
@@ -20,31 +25,18 @@ enum ClaudeSetup {
         var purpose: String
     }
 
-    static let deleteGuard = Hook(event: "PreToolUse", matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
-                                  tools: ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"], command: DeleteGuard.command,
-                                  timeout: nil, purpose: "asks you before a delete")
+    static let deleteGuard = Hook(event: "PreToolUse", matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob",
+                                  tools: ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob"],
+                                  command: DeleteGuard.command, timeout: nil,
+                                  purpose: "asks you before Claude deletes or changes what you protect, or reads a secret file")
     static let promptCheck = Hook(event: "UserPromptSubmit", matcher: nil, tools: [], command: PromptGuard.command, timeout: nil,
                                   purpose: "stops prompts that contain a key")
-    static func sandboxHint(_ event: String) -> Hook {
-        Hook(event: event, matcher: "Bash", tools: ["Bash"], command: SandboxHint.command, timeout: 5,
-             purpose: "tells the agent when the sandbox refused something")
-    }
-
-    static let sessionBrief = Hook(event: "SessionStart", matcher: nil, tools: [], command: AgentRules.command, arguments: "--brief",
-                                   timeout: 5, purpose: "tells each new session the sandbox rules agents trip on")
-
     static func hooks(_ mode: Mode) -> [Hook] {
-        switch mode {
-        case .sandbox: [deleteGuard, sandboxHint("PostToolUse"), sandboxHint("PostToolUseFailure"), promptCheck, sessionBrief]
-        case .popup: [deleteGuard, promptCheck]
-        case .off: []
-        }
+        mode == .on ? [deleteGuard, promptCheck] : []
     }
 
     /// Hooks run with a fixed PATH, so the program is named in full; the shell expands `~`.
     static let program = "~/.local/bin/keyling"
-
-    static func shellPrefix(home: String) -> String { home + "/.local/bin/" + ShellSandbox.executableName }
 
     struct Plan: Equatable {
         var edited: Data
@@ -55,20 +47,13 @@ enum ClaudeSetup {
     // MARK: Plan (pure)
 
     /// The settings in `mode`. `data` nil is a missing file. Throws when the settings are not a JSON
-    /// object, or hold a shell prefix that is not Keyling's and sandbox mode would replace it.
+    /// object. Keyling's old shell prefix and sandbox hooks go in either mode.
     static func plan(_ data: Data?, mode: Mode, home: String, resolve: @escaping (String) -> String? = Doctor.resolvedPath) throws -> Plan {
         let original = data ?? Data("{}\n".utf8)
         guard let object = Doctor.settingsObject(original) else { throw CLIError("~/.claude/settings.json is not a JSON object") }
         let wanted = hooks(mode)
-        let env = object["env"] as? [String: Any]
-        if mode == .sandbox, let prefix = env?[Doctor.shellPrefixKey] as? String, !ClaudeSettings.isKeylingShellPrefix(prefix) {
-            throw CLIError("env.\(Doctor.shellPrefixKey) in ~/.claude/settings.json already runs \(prefix); remove it first, "
-                + "or use --mode popup", kind: .needsUser)
-        }
         let selection = ClaudeSettings.Selection(
-            env: { key, value in
-                ClaudeSettings.isOwnPrefix(key, value) && !(mode == .sandbox && key == Doctor.shellPrefixKey && isFullPath(value))
-            },
+            env: { key, value in ClaudeSettings.isOwnPrefix(key, value) },
             hook: { event, matcher, hook in
                 guard let command = ClaudeSettings.hookCommand(hook), let name = Doctor.keylingHook(command) else { return false }
                 return !wanted.contains { wanted in
@@ -79,10 +64,6 @@ enum ClaudeSetup {
         var bytes = [UInt8](original)
         if case .edited(let cut)? = ClaudeSettings.removingKeyling(original, selection) { bytes = [UInt8](cut) }
 
-        if mode == .sandbox, (Doctor.settingsObject(Data(bytes))?["env"] as? [String: Any])?[Doctor.shellPrefixKey] == nil {
-            bytes = try insert(member: Doctor.shellPrefixKey, .string(shellPrefix(home: home)), at: ["env"], in: bytes)
-            changes.append("+ env \(Doctor.shellPrefixKey): \(Home.tilde(shellPrefix(home: home), home: home)) (Bash runs in the sandbox)")
-        }
         for hook in wanted {
             let present = Doctor.hookEntries(Doctor.settingsObject(Data(bytes)) ?? [:], event: hook.event)
                 .contains { Doctor.keylingHook($0.command) == hook.command }
@@ -104,17 +85,12 @@ enum ClaudeSetup {
             && hook.tools.allSatisfy { Doctor.matches(matcher, tool: $0) }
     }
 
-    private static func isFullPath(_ value: JSONSpan) -> Bool {
-        if case .string(let path, _) = value { return path.hasPrefix("/") }
-        return false
-    }
-
     /// What the selection will cut, as "- …" lines.
     private static func removals(_ object: [String: Any], selection: ClaudeSettings.Selection) -> [String] {
         var lines: [String] = []
         for (key, value) in (object["env"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {
             guard let text = value as? String, selection.env(key, .string(text, 0..<0)) else { continue }
-            lines.append("- env \(key)" + (key == SandboxCLI.parkedKey ? " (the prefix `keyling sandbox off` set aside)" : ""))
+            lines.append("- env \(key) (Keyling's old shell sandbox)")
         }
         for event in (object["hooks"] as? [String: Any] ?? [:]).keys.sorted() {
             for entry in Doctor.hookEntries(object, event: event) {
@@ -250,23 +226,18 @@ enum ClaudeSetup {
 
     // MARK: Reading the mode
 
-    /// The mode the settings are in: the sandbox when the shell prefix names keyling-shell, popup
-    /// only when the delete hook is there, else off.
+    /// On when the delete hook is there.
     static func currentMode(_ data: Data?) -> Mode {
         guard let object = Doctor.settingsObject(data) else { return .off }
-        if let prefix = (object["env"] as? [String: Any])?[Doctor.shellPrefixKey] as? String, ClaudeSettings.isKeylingShellPrefix(prefix) {
-            return .sandbox
-        }
         let guarded = Doctor.hookEntries(object, event: "PreToolUse").contains { Doctor.keylingHook($0.command) == DeleteGuard.command }
-        return guarded ? .popup : .off
+        return guarded ? .on : .off
     }
 
     // MARK: Files
 
     /// Reads the settings under `home` and plans `mode`. Refuses a settings file that is a link or
     /// reached through one (`main` passes the file a link leads to, after showing it), and, unless
-    /// the mode is off, an install the entries would not reach: a shell prefix that leads nowhere
-    /// breaks every Bash call.
+    /// the mode is off, an install the hooks would not reach.
     static func prepare(settings: String, home: String, mode: Mode) throws -> Plan {
         let kind = Uninstall.kind(settings)
         let folder = (settings as NSString).deletingLastPathComponent
@@ -277,9 +248,8 @@ enum ClaudeSetup {
         }
         if mode != .off {
             let installed = Doctor.resolvedPath(Doctor.installedBinary(home: home))
-            let links = ["keyling"] + (mode == .sandbox ? [ShellSandbox.executableName] : [])
-            for name in links where installed == nil || Doctor.resolvedPath(home + "/.local/bin/" + name) != installed {
-                throw CLIError("~/.local/bin/\(name) does not lead to the installed Keyling; run ./build.sh install first", kind: .needsUser)
+            if installed == nil || Doctor.resolvedPath(home + "/.local/bin/keyling") != installed {
+                throw CLIError("~/.local/bin/keyling does not lead to the installed Keyling; run ./build.sh install first", kind: .needsUser)
             }
         }
         return try plan(kind == .missing ? nil : FileManager.default.contents(atPath: settings), mode: mode, home: home)
@@ -294,18 +264,19 @@ enum ClaudeSetup {
     // MARK: Command
 
     static let usage = """
-          keyling setup [claude] [--mode sandbox|popup|off] [--yes]
-              Writes Keyling's entries into ~/.claude/settings.json and keeps the rest of the file as it is.
-              sandbox (default): Bash runs in Keyling's sandbox, deletes in your code folders need a pass.
-              popup: no sandbox; Keyling asks before deletes it can preview. off: removes Keyling's entries.
-              Shows the changes and asks y/N. Only from the user's own terminal.
+          keyling setup [claude] [--mode on|off] [--yes]
+              Writes Keyling's hooks into ~/.claude/settings.json and keeps the rest of the file as it is.
+              on (default): Keyling asks before Claude deletes or changes what you protect, or reads a
+              secret file, and stops prompts that contain a key. off: removes Keyling's entries.
+              Either one takes out the shell sandbox of older versions. Shows the changes and asks y/N.
+              Only from the user's own terminal.
         """
 
     /// Claude Code is the only target, so `keyling setup` alone means it.
     static func mode(_ args: CommandArgs) throws -> Mode {
         guard args.positional.isEmpty || args.positional == ["claude"] else { throw CLIError("usage:\n" + usage, kind: .usage) }
-        guard let mode = Mode(rawValue: args.options["mode"] ?? Mode.sandbox.rawValue) else {
-            throw CLIError("--mode is sandbox, popup or off", kind: .usage)
+        guard let mode = Mode(named: args.options["mode"] ?? Mode.on.rawValue) else {
+            throw CLIError("--mode is on or off", kind: .usage)
         }
         return mode
     }

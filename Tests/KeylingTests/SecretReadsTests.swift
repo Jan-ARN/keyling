@@ -39,25 +39,9 @@ final class SecretReadsTests: XCTestCase {
         XCTAssertTrue(denied("workspace/fake2/.env", exceptions: [home + "/workspace/fake"]))
     }
 
-    func testProfileOrder() {
-        let exception = home + "/workspace/app/.env.development"
-        let text = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [exception])
-        let deny = try! XCTUnwrap(text.range(of: "(deny file-read-data file-link file-clone ")).lowerBound
-        let readable = try! XCTUnwrap(text.range(of: "(allow file-read-data file-link file-clone (regex")).lowerBound
-        let allowed = try! XCTUnwrap(text.range(of: "(allow file-read-data file-link file-clone (subpath \"\(exception)\"))")).lowerBound
-        let passes = try! XCTUnwrap(text.range(of: "(deny file-read* (subpath \"\(support)/delete-passes\"))")).lowerBound
-        XCTAssertLessThan(deny, readable)
-        XCTAssertLessThan(readable, allowed, "an exception must come after the denial: the last match wins")
-        XCTAssertLessThan(allowed, passes, "no exception may open the delete passes")
-        XCTAssertTrue(text.contains(#"[sS][sS][hH]/"#), "case-insensitive like APFS")
-        XCTAssertFalse(text.contains("npmrc"), "~/.npmrc holds the npm release-age guard")
-        XCTAssertFalse(text.contains("Keychains"), "the keychain is read in-process; denying it breaks security and gh")
-    }
-
     /// sandbox-exec compiles the profile before applying it; nested, only applying fails (71).
-    func testProfileCompiles() throws {
-        let text = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [home + "/workspace/a b/\"q\".env"])
-            + "\n" + DeleteGuard.sandboxProfile(writable: "/tmp/x")
+    func testPreviewProfileCompiles() throws {
+        let text = DeleteGuard.sandboxProfile(writable: "/tmp/x")
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         p.arguments = ["-p", text, "/usr/bin/true"]
@@ -69,24 +53,11 @@ final class SecretReadsTests: XCTestCase {
         XCTAssertTrue(p.terminationStatus == 0 || message.contains("sandbox_apply"), message)
     }
 
-    func testHooksMayReadOnlyClaudeMem() {
-        let bash = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [])
-        let hook = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [], hook: true)
-        XCTAssertTrue(bash.contains(SecretReads.caseless("claude-mem")))
-        XCTAssertFalse(hook.contains(SecretReads.caseless("claude-mem")))
-        XCTAssertTrue(hook.contains(#"[sS][sS][hH]/"#))
-        XCTAssertTrue(hook.contains("(deny file-read* (subpath \"\(support)/delete-passes\"))"))
-    }
-
-    func testExceptionsFileAndSupportFolderAreWriteProtected() {
-        let text = ShellSandbox.profile(home: home, support: support, secretReadExceptions: [])
-        XCTAssertTrue(ShellSandbox.isProtected(support + "/" + SecretReads.exceptionsName, home: home, support: support))
-        XCTAssertTrue(ShellSandbox.isProtected(support + "/" + CodeFolders.fileName, home: home, support: support),
+    func testExceptionsAndCodeFoldersAreChangeProtected() {
+        XCTAssertTrue(Protection.isProtected(support + "/" + SecretReads.exceptionsName, home: home, support: support))
+        XCTAssertTrue(Protection.isProtected(support + "/" + CodeFolders.fileName, home: home, support: support),
                       "the code folders decide where .env files are guarded")
-        XCTAssertTrue(text.contains(SecretReads.caseless(NSRegularExpression.escapedPattern(for: support + "/" + CodeFolders.fileName))))
-        let allowSupport = try! XCTUnwrap(text.range(of: "(subpath \"\(support)\")")).lowerBound
-        let denyRename = try! XCTUnwrap(text.range(of: "(deny file-write-unlink (literal \"\(support)\"))")).lowerBound
-        XCTAssertLessThan(allowSupport, denyRename)
+        XCTAssertTrue(Protection.isProtected(support + "/" + ProtectedPaths.fileName, home: home, support: support))
     }
 
     func testRegexesCompileAndMatchCaseInsensitively() throws {

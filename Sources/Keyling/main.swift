@@ -4,9 +4,9 @@ import AppKit
 // readable by the CLI without an extra "Allow" prompt.
 DebugSeams.refuseHalfConfigured()
 let arguments = Array(CommandLine.arguments.dropFirst())
-// Claude Code's shell prefix: every command it runs goes through the sandbox.
-if URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == ShellSandbox.executableName {
-    exit(ShellSandbox.main(arguments))
+// Older settings name keyling-shell as Claude Code's shell prefix.
+if URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == LegacyHooks.shellName {
+    exit(LegacyHooks.runShell(arguments))
 }
 // Build-time only: build.sh renders the app icon (AppIcon.swift) into an iconset.
 if arguments.first == "__render-icon", arguments.count == 2 {
@@ -32,9 +32,8 @@ if arguments.first == PromptGuard.command {
 if arguments.first == DeleteGuard.command {
     exit(DeleteGuard.main())
 }
-// Claude Code's after-tool hook: names Keyling when the sandbox refused something.
-if arguments.first == SandboxHint.command {
-    exit(SandboxHint.main())
+if arguments.first == LegacyHooks.sandboxHintCommand {
+    exit(LegacyHooks.sandboxHint())
 }
 if arguments.first == "__stop-agent" {
     Agent.shutdown()

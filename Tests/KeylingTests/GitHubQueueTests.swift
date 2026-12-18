@@ -155,7 +155,7 @@ final class GitHubQueueTests: XCTestCase {
         XCTAssertEqual(entries.first?.askedBy, "Claude Code session in ~/x")
         let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
-        XCTAssertTrue(ShellSandbox.protectedSupportFiles.contains(QueueFile.fileName), "agents can't rewrite what the user approves")
+        XCTAssertTrue(Protection.protectedSupportFiles.contains(QueueFile.fileName), "agents can't rewrite what the user approves")
     }
 
     func testEntriesExpireAfterADayAndNumbersAreNotReused() {

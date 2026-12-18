@@ -1005,7 +1005,7 @@ final class RepoGitConfigTests: XCTestCase {
     }
 
     func testAgentsCantWriteTheUpdatersCheckout() {
-        XCTAssertTrue(ShellSandbox.isProtected("/s/update-build/Sources/x.swift", home: "/h", support: "/s"))
+        XCTAssertTrue(Protection.isProtected("/s/update-build/Sources/x.swift", home: "/h", support: "/s"))
     }
 }
 

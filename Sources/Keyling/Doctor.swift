@@ -91,7 +91,7 @@ enum Doctor {
     }
 
     /// Keyling's hook commands that Claude Code's settings may name.
-    static let hookCommands: Set = [DeleteGuard.command, SandboxHint.command, PromptGuard.command, AgentRules.command]
+    static let hookCommands: Set = [DeleteGuard.command, LegacyHooks.sandboxHintCommand, PromptGuard.command, AgentRules.command]
 
     /// The hook a Claude Code command runs when its program is keyling (or devlogin, the old
     /// name) and its first argument one of `hookCommands`; else nil. Doctor, setup and uninstall
@@ -159,30 +159,14 @@ enum Doctor {
         return String(cString: resolved)
     }
 
-    /// `env.CLAUDE_CODE_SHELL_PREFIX`: unset is popup-only mode (setup.md), a choice, not a fault.
-    /// Set, it must be the full path of a keyling-shell that leads to the installed, validly signed
-    /// app binary. `resolve` follows links (nil: missing); `isSigned` checks the code signature.
-    static func shellPrefixCheck(_ value: String?, home: String, installed: String,
-                                 resolve: (String) -> String?, isSigned: (String) -> Bool) -> Check {
-        let name = "Shell sandbox", link = home + "/.local/bin/" + ShellSandbox.executableName
-        let setIt = "the user runs `keyling setup claude` (sets env.CLAUDE_CODE_SHELL_PREFIX to \(link))"
-        guard let value else {
-            return Check(.info, name, "off (popup only): CLAUDE_CODE_SHELL_PREFIX is not set; to turn it on, \(setIt)")
+    /// The shell sandbox of older versions: its prefix still runs every Bash call through a shim.
+    static func oldSandboxCheck(_ settings: [String: Any]?) -> Check? {
+        let prefix = (settings?["env"] as? [String: Any])?[shellPrefixKey] as? String
+        let hints = ["PostToolUse", "PostToolUseFailure"].contains { event in
+            hookEntries(settings ?? [:], event: event).contains { keylingHook($0.command) == LegacyHooks.sandboxHintCommand }
         }
-        guard value.hasPrefix("/"), (value as NSString).lastPathComponent == ShellSandbox.executableName else {
-            return Check(.fix, name, "CLAUDE_CODE_SHELL_PREFIX is \(value), not a full path to keyling-shell; \(setIt)")
-        }
-        guard let target = resolve(value) else {
-            return Check(.fix, name, "\(Home.tilde(value, home: home)) is missing; the user runs ./build.sh install")
-        }
-        guard target == resolve(installed) else {
-            return Check(.fix, name, "\(Home.tilde(value, home: home)) leads to \(Home.tilde(target, home: home)), not the installed "
-                + "Keyling; the user runs ./build.sh install")
-        }
-        guard isSigned(target) else {
-            return Check(.fix, name, "\(Home.tilde(target, home: home)) has no valid code signature; the user runs ./build.sh install")
-        }
-        return Check(.ok, name, "Claude Code runs Bash through \(Home.tilde(value, home: home))")
+        guard (prefix.map(ClaudeSettings.isKeylingShellPrefix) ?? false) || hints else { return nil }
+        return Check(.fix, "Old shell sandbox", "~/.claude/settings.json still names it; the user runs `keyling setup claude` to take it out")
     }
 
     /// The PreToolUse `keyling delete-guard` hook: present, covering every tool setup installs it for, and running a full path
@@ -190,7 +174,7 @@ enum Doctor {
     static func deleteHookCheck(_ settings: [String: Any]?, home: String, installed: String,
                                 resolve: (String) -> String?) -> Check {
         let name = "Delete hook", link = home + "/.local/bin/keyling"
-        let addIt = "the user runs `keyling setup claude` (or `--mode popup`)"
+        let addIt = "the user runs `keyling setup claude`"
         guard let settings else { return Check(.fix, name, "~/.claude/settings.json is missing or not JSON; " + addIt) }
         let hooks = hookEntries(settings, event: "PreToolUse").filter { keylingHook($0.command) == DeleteGuard.command }
         let tools = ClaudeSetup.deleteGuard.tools
@@ -225,36 +209,9 @@ enum Doctor {
             return [Check(.info, "Claude Code", "off: Keyling doesn't guard it; to turn it on, the user runs `keyling setup claude`")]
         }
         let object = settingsObject(settings)
-        let prefix = (object?["env"] as? [String: Any])?[shellPrefixKey] as? String
-        var checks = [promptHookCheck(promptHookInstalled(settings)),
-                      shellPrefixCheck(prefix, home: home, installed: installed, resolve: resolve, isSigned: isSigned),
-                      deleteHookCheck(object, home: home, installed: installed, resolve: resolve)]
-        if prefix != nil { checks += [sandboxHintCheck(object), sessionBriefCheck(object)] }
+        var checks = [promptHookCheck(promptHookInstalled(settings)), deleteHookCheck(object, home: home, installed: installed, resolve: resolve)]
+        if let old = oldSandboxCheck(object) { checks.append(old) }
         return checks
-    }
-
-    /// With the sandbox on, the agent needs `sandbox-hint` after both a finished and a failed Bash
-    /// call, or a refused delete reads as a broken disk.
-    static func sandboxHintCheck(_ settings: [String: Any]?) -> Check {
-        let name = "Sandbox hint"
-        let missing = ["PostToolUse", "PostToolUseFailure"].filter { event in
-            !hookEntries(settings ?? [:], event: event).contains { keylingHook($0.command) == SandboxHint.command && matches($0.matcher, tool: "Bash") }
-        }
-        guard missing.isEmpty else {
-            return Check(.fix, name, "missing under " + missing.joined(separator: " and ")
-                + ", so agents don't learn what to do when the sandbox refuses; the user runs `keyling setup claude`")
-        }
-        return Check(.ok, name, "agents are told what to do when the sandbox refuses something")
-    }
-
-    /// With the sandbox on, each session should hear the few rules agents trip on before the first refusal.
-    static func sessionBriefCheck(_ settings: [String: Any]?) -> Check {
-        let name = "Session brief"
-        guard hookEntries(settings ?? [:], event: "SessionStart").contains(where: { keylingHook($0.command) == AgentRules.command }) else {
-            return Check(.fix, name, "not in ~/.claude/settings.json, so agents learn the sandbox rules only from refusals; "
-                + "the user runs `keyling setup claude`")
-        }
-        return Check(.ok, name, "each Claude Code session starts with the sandbox rules (keyling rules --brief)")
     }
 
     /// Claude Code's matcher: empty or "*" is every tool, else a regular expression over the tool name.
