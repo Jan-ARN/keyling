@@ -32,7 +32,8 @@ enum ProtectedPaths {
     /// settings that hold the release-age cooldown.
     static func defaults(home: String) -> [ProtectedPath] {
         ["Documents", "Desktop"].map { ProtectedPath(path: home + "/" + $0, delete: true, change: false, watch: false) }
-            + [".npmrc", ".bunfig.toml"].map { ProtectedPath(path: home + "/" + $0, delete: true, change: true, watch: true) }
+            // npm and bun read these on every run, so watching them for opens would alert on every install.
+            + [".npmrc", ".bunfig.toml"].map { ProtectedPath(path: home + "/" + $0, delete: true, change: true, watch: false) }
     }
 
     /// Missing: the defaults. Broken: the defaults too, so a damaged file never turns protection off.

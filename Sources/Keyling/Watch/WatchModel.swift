@@ -4,7 +4,7 @@ import Foundation
 
 /// What Watch looks for. Each can be switched off on its own.
 enum WatchDetector: String, Codable, CaseIterable, Identifiable {
-    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys, worms
+    case passwordPrompts, keychain, autostart, switches, scanners, cookies, unlockUse, plaintextKeys, installs, decoys, worms, protectedFiles
 
     /// Checks that no longer run. Their cases stay so saved settings and old events still decode:
     /// unlock notices were all noise, and the plain-text key scan is `keyling scan` on demand.
@@ -12,7 +12,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
 
     /// The checks that run, for every list of switches.
     static var allCases: [WatchDetector] {
-        [.passwordPrompts, .keychain, .autostart, .worms, .switches, .scanners, .cookies, .unlockUse, .plaintextKeys, .installs, .decoys]
+        [.passwordPrompts, .keychain, .autostart, .worms, .switches, .scanners, .cookies, .unlockUse, .plaintextKeys, .installs, .decoys, .protectedFiles]
             .filter { !retired.contains($0) }
     }
 
@@ -31,6 +31,7 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
         case .installs: "Installers and Homebrew"
         case .decoys: "Decoy secrets"
         case .worms: "npm and AI-agent worms"
+        case .protectedFiles: "Files you watch"
         }
     }
 
@@ -58,6 +59,8 @@ enum WatchDetector: String, Codable, CaseIterable, Identifiable {
             "Fake wallets, browser logins, cloud tokens and an SSH key where only stealers and worms look. A program that reads or copies one makes an alert. Off until you turn it on: it adds files to your home folder."
         case .worms:
             "What npm install worms start: a Bun download from an install script, a secret scanner no terminal started, a GitHub Actions runner being registered, an AI coding agent started with its permission checks off. Also a one-time note when ~/.npmrc holds a token."
+        case .protectedFiles:
+            "The files you marked \"watch\" with keyling protect: an alert when one changes, is deleted, or is opened by a program that isn't yours. Opens by Finder, Spotlight, backups, your editor or your terminal stay quiet."
         }
     }
 }

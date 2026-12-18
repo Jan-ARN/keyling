@@ -529,6 +529,30 @@ final class WatchProcessScanner {
         return nil
     }
 
+    struct Opener {
+        var process: WatchProcess
+        var name: String
+        /// Started from the user's terminal, or one of `WatchProtected.usersOwnOpeners`.
+        var isUsers: Bool
+        var byClaudeCode: Bool
+    }
+
+    /// Who has `file` open, else whose command names it. Nil when that program is gone.
+    func opener(of file: String) -> Opener? {
+        let entries = source.list()
+        let byPid = Dictionary(entries.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        let found = entries.first { source.openFiles($0.pid).contains(file) }
+            ?? entries.first { e in (known[e.key] ?? learn(e)).arguments.dropFirst().contains { $0.contains(file) } }
+        guard let found else { return nil }
+        let k = known[found.key] ?? learn(found)
+        let chain = self.chain(of: found, byPid: byPid)
+        let name = WatchRules.base(k.path)
+        let claude = isClaudeCode(found, path: k.path) || chain.contains(where: \.isClaudeCode)
+        let isUsers = source.isKeyling(found.pid, path: k.path) || WatchProtected.usersOwnOpeners.contains(name)
+            || (!claude && WatchRules.isInteractive(chain, home: home))
+        return Opener(process: record(k, chain: chain), name: name, isUsers: isUsers, byClaudeCode: claude)
+    }
+
     private func decoyFinding(_ k: Known, decoy: WatchDecoys.Planted, how: String, byPid: [Int32: WatchProcEntry]) -> Finding? {
         let chain = self.chain(of: k.entry, byPid: byPid)
         var me = WatchProc(pid: k.entry.pid, name: WatchRules.base(k.path), path: k.path, arguments: k.arguments)
