@@ -2,7 +2,8 @@ import AppKit
 import Foundation
 
 let cliCommands: Set<String> = Set(["list", "fill", "clear", "add", "remove", "scan", "help", "--help", "-h",
-                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox", "setup"]).union(SecretCLI.commands)
+                                    "doctor", "status", "version", "--version", AgentRules.command, "notify", "uninstall", "sandbox", "setup",
+                                    AgentBrowser.command]).union(SecretCLI.commands)
 
 private let usage = """
 usage:
@@ -49,7 +50,7 @@ exit codes: 0 ok, 64 usage, 69 needs the user (do not retry), 75 try again later
 """
 
 /// Every command's usage, for `keyling help` and `--help`.
-var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage }
+var fullUsage: String { usage + "\n" + ClaudeSetup.usage + "\n" + KeyScan.usage + "\n" + SecretCLI.usage + "\n" + SandboxCLI.usage + "\n" + AgentBrowser.usage }
 
 /// Setup and uninstall change the hooks that guard an agent, so an agent may not run them. A
 /// caller not proven to be a person (tmux, ssh, an unlisted terminal) must answer y/N at a
@@ -267,6 +268,7 @@ struct CommandArgs {
         "notify": ([], []),
         "uninstall": ([], ["yes", "purge"]),
         "setup": (["mode"], ["yes"]),
+        AgentBrowser.command: ([], ["headless"]),
     ]
 
     init() {}
@@ -331,6 +333,7 @@ func runCLI(_ raw: [String]) -> Int32 {
         case "uninstall": try Uninstall.main(args)
         case "sandbox": print(try SandboxCLI.run(Array(raw.dropFirst())), terminator: "")
         case "setup": try ClaudeSetup.main(args)
+        case AgentBrowser.command: try AgentBrowser.main(args)
         default: print(fullUsage)
         }
         return 0

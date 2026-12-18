@@ -210,6 +210,12 @@ enum AgentServer {
             requestsRunning.enter()
             defer { requestsRunning.leave() }
             response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
+        case "browser":
+            requestsRunning.enter()
+            defer { requestsRunning.leave() }
+            response.value = try AgentBrowser.launch(headless: request.headless ?? false)
+        case "browser-stop":
+            response.value = AgentBrowser.stopAll()
         case "queue-approve", "queue-reject":
             // The queue is the user's: an agent running `keyling queue` may neither approve nor reject
             // (rejecting needs no Touch ID, and could drop another session's work).
