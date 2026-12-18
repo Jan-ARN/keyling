@@ -84,7 +84,7 @@ def overview():
     cv.add(neutral_tile(rx + 20, top + 20, 40, "cpu"))
     cv.text(rx + 72, top + 38, "Your Mac", 19, TEXT, 700, maxw=rw - 84)
     cv.text(rx + 72, top + 58, "and your APIs", 15, MUTED, maxw=rw - 84)
-    targets = [("Your files", "~/.ssh, .env, home"), ("Your APIs", "GitHub, PostHog, Discord"),
+    targets = [("Your files", "~/.ssh, .env, ~/workspace"), ("Your APIs", "GitHub, PostHog, Discord"),
                ("This Mac", "keychain, browsers"), ("Apps you test", "iOS, Android, Firefox")]
     for c, (title, sub) in zip(centers, targets):
         cv.add(row_card(rx + 16, c - 30, rw - 32, 60))
@@ -285,7 +285,7 @@ def proxy_detail():
 def sandbox_simple():
     h = 610
     cv = Canvas("sandbox-simple", h, "Shell sandbox. Builds, tests, git and gh run as usual, and rebuildable folders can be "
-                "deleted. Deletes in your home folder and git discards ask you first with Touch ID. Reading keys and .env "
+                "deleted. Deletes in your code folders and git discards ask you first with Touch ID. Reading keys and .env "
                 "files, changing agent settings and hooks, and running osascript, launchctl or sudo are refused.",
                 [(600, 120, 520, 0.22)])
     cv.header("SHELL SANDBOX", "Every Bash call runs in keyling-shell under sandbox-exec")
@@ -295,7 +295,7 @@ def sandbox_simple():
             ("DELETES THAT PASS", ["node_modules, build, DerivedData", "caches and temp files"]),
         ]),
         ("touch", "Asks you first", AMBER, [
-            ("", ["rm in your home folder,", "/Applications or /Volumes", "git restore, reset --hard"]),
+            ("", ["rm in your code folders,", "/Applications or /Volumes", "git restore, reset --hard"]),
             ("WITH TOUCH ID", ["that command, those paths, once"]),
             ("NO ANSWER IN 110 S", ["nothing is deleted"]),
         ]),
@@ -378,7 +378,7 @@ def sandbox_detail():
     cv.para(L + 24, 702, "Every child inherits the sandbox; nothing inside can start its own.", 15, cw - 48, lh=20)
 
     cv.add(card(R, 480, cw, 262, 18))
-    cv.eyebrow(R + 24, 516, "CAN'T DELETE · HOME, /APPLICATIONS, /VOLUMES", MUTED, ROSE, maxw=cw - 48)
+    cv.eyebrow(R + 24, 516, "CAN'T DELETE · CODE, /APPLICATIONS, /VOLUMES", MUTED, ROSE, maxw=cw - 48)
     cv.text(R + 24, 546, "Nothing unlinked or renamed, by any program. Except:", 15, TEXT, maxw=cw - 48)
     x, y = R + 24, 562
     for name in ["node_modules", "build", "DerivedData", "caches", "temp files", "renamed lockfiles", "SQLite journals",
