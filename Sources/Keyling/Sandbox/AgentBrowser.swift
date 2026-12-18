@@ -102,7 +102,7 @@ enum AgentBrowser {
         return quit
     }
 
-    private static func running() -> [pid_t] {
+    static func running() -> [pid_t] {
         profiles().compactMap(\.pid).filter(isOurChrome)
     }
 

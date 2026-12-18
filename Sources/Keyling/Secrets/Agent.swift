@@ -158,15 +158,31 @@ enum Agent {
         return value
     }
 
+    static var isRunning: Bool {
+        let fd = UnixSocket.connect(socketPath)
+        if fd >= 0 { close(fd) }
+        return fd >= 0
+    }
+
+    /// The app starts the agent itself while it runs: one that an agent's gh call started is
+    /// sandboxed like that call, and can't start Chrome.
+    static func keepRunning() {
+        if !isRunning { try? launch() }
+    }
+
+    static let openTheApp = "Keyling's agent is not running. Ask the user to open the Keyling app; do not retry until they did"
+
     /// `keyling browser chrome` from inside the sandbox. Never starts the agent: one started from
     /// the sandbox is sandboxed too, and Chrome would abort in it.
     static func browser(headless: Bool) throws -> String {
+        guard isRunning else { throw CLIError(openTheApp, kind: .needsUser) }
         let r = try send(Request(op: "browser", headless: headless), startIfNeeded: false, timeout: Int(AgentBrowser.startWait) + 30)
         guard r.ok, let value = r.value else { throw CLIError(r.error ?? "the Keyling agent did not answer", kind: r.kind) }
         return value
     }
 
     static func browserStop() throws -> String {
+        guard isRunning else { throw CLIError(openTheApp, kind: .needsUser) }
         let r = try send(Request(op: "browser-stop"), startIfNeeded: false)
         guard r.ok, let value = r.value else { throw CLIError(r.error ?? "the Keyling agent did not answer", kind: r.kind) }
         return value
