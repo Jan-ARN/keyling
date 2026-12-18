@@ -113,6 +113,48 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertTrue(asks("git checkout .", sandboxed: false), "popup-only asks too")
     }
 
+    /// master and `plain` both change main.rs and notes.md, and merging stops on the conflicts.
+    private func conflictedMerge() throws {
+        try repoWithMCPBranch()
+        let app = home + "/workspace/app"
+        try "m".write(toFile: app + "/main.rs", atomically: false, encoding: .utf8)
+        try "notes from master".write(toFile: app + "/notes.md", atomically: false, encoding: .utf8)
+        git("add", "-A")
+        git("commit", "-qm", "master side")
+        git("checkout", "-q", "plain")
+        try "notes from plain".write(toFile: app + "/notes.md", atomically: false, encoding: .utf8)
+        git("add", "-A")
+        git("commit", "-qm", "plain side")
+        git("checkout", "-q", "master")
+        git("merge", "-q", "--no-edit", "plain")
+    }
+
+    /// Taking one side of a conflict overwrites only git's conflict markers, which `git checkout -m` brings back.
+    func testTakingOneSideOfAConflictDoesNotAsk() throws {
+        try conflictedMerge()
+        let app = home + "/workspace/app"
+        for side in ["--ours", "--theirs"] {
+            let command = "cd \(app) && git checkout \(side) main.rs notes.md && git add -A && git commit -q --no-edit && git log --oneline -1"
+            XCTAssertFalse(asks(command), command)
+            XCTAssertFalse(asks(command, sandboxed: true), command)
+        }
+    }
+
+    /// Restoring from the index loses only what is not staged: staged work stays, uncommitted edits ask.
+    func testCheckingOutAPathAsksOnlyForUnstagedChanges() throws {
+        try repoWithMCPBranch()
+        let app = home + "/workspace/app"
+        try "staged".write(toFile: app + "/main.rs", atomically: false, encoding: .utf8)
+        git("add", "main.rs")
+        for command in ["git checkout -- main.rs", "git restore main.rs"] {
+            XCTAssertFalse(asks(command), "staged, nothing to lose: \(command)")
+        }
+        try "mine".write(toFile: app + "/main.rs", atomically: false, encoding: .utf8)
+        for command in ["git checkout -- main.rs", "git restore main.rs", "git checkout --ours main.rs", "git checkout HEAD -- main.rs"] {
+            XCTAssertTrue(asks(command), "uncommitted edits are lost: \(command)")
+        }
+    }
+
     func testAMergeOfOrdinaryFilesDoesNotAsk() throws {
         try repoWithMCPBranch()
         for command in ["git merge --no-edit plain", "git checkout plain", "git merge --abort", "git checkout -b new"] {

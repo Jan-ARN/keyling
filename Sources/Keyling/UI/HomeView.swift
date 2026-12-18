@@ -31,9 +31,9 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: Self.gap) {
                 // Waiting actions come first; once none waits, their results move below the hero.
-                if queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
+                if queue.contains(where: \.isWaiting) { QueueCard(entries: queue, onChange: show) }
                 hero
-                if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue) }
+                if !queue.isEmpty, !queue.contains(where: \.isWaiting) { QueueCard(entries: queue, onChange: show) }
                 // The add-on mockup: their cards in a row under the hero, Logins last.
                 if !AddOns.homeCards.isEmpty {
                     HStack(alignment: .top, spacing: Self.gap) {
@@ -61,14 +61,16 @@ struct HomeView: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .task {
             while !Task.isCancelled {
-                let latest = QueueFile.load().entries
-                if latest != queue {
-                    queuePulse = Self.pulse(from: queue, to: latest, id: (queuePulse?.id ?? 0) + 1) ?? queuePulse
-                    queue = latest
-                }
+                show(QueueFile.load().entries)
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+    }
+
+    private func show(_ latest: [QueueEntry]) {
+        guard latest != queue else { return }
+        queuePulse = Self.pulse(from: queue, to: latest, id: (queuePulse?.id ?? 0) + 1) ?? queuePulse
+        queue = latest
     }
 
     private var loginsCard: some View {

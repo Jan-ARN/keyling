@@ -86,9 +86,7 @@ struct WatchView: View {
     private var header: some View {
         let warnings = snapshot.unseenAlerts
         return HStack(alignment: .center, spacing: 16) {
-            WatchShield(alerting: warnings > 0)
-                .frame(width: 96, height: 96)
-                .padding(.vertical, -8)
+            lensSpace
             VStack(alignment: .leading, spacing: 4) {
                 Eyebrow(text: "Watch")
                 Text(center.summary)
@@ -108,14 +106,13 @@ struct WatchView: View {
             .padding(.top, 4)
         }
         .padding(16)
-        .fieldBanner(warnings > 0 ? .alert : .locked, shape: .shield, lens: .leading(64), lensHeight: 52, restingHue: Theme.ok)
+        .fieldBanner(warnings > 0 ? .alert : .guarding, shape: .shield, lens: Self.lens, lensHeight: Self.lensHeight, restingHue: Theme.ok)
     }
 
     /// No events at all: the shield at rest instead of an empty log.
     private var quiet: some View {
         HStack(spacing: 18) {
-            WatchShield(alerting: false)
-                .frame(width: 96, height: 96)
+            lensSpace
             VStack(alignment: .leading, spacing: 4) {
                 Text("All quiet").font(Theme.titleFont)
                 Text("Keyling watches for password stealers and warns you. It hasn't seen anything unusual.")
@@ -126,22 +123,22 @@ struct WatchView: View {
             snoozeMenu
         }
         .padding(16)
-        .fieldBanner(.locked, shape: .shield, lens: .leading(64), lensHeight: 52, restingHue: Theme.ok)
+        .fieldBanner(.guarding, shape: .shield, lens: Self.lens, lensHeight: Self.lensHeight, restingHue: Theme.ok)
+    }
+
+    /// The field's shield lens sits here, the same in the quiet page and the log, so it stays put
+    /// when the first event arrives.
+    private static let lens = BannerLens.leading(64, top: 56)
+    private static let lensHeight: CGFloat = 68
+
+    private var lensSpace: some View {
+        Color.clear.frame(width: 96, height: 80)
+            .accessibilityElement()
+            .accessibilityLabel(snapshot.unseenAlerts > 0 ? "Watch has warnings" : "Watch is quiet")
     }
 
     private var snoozeMenu: some View {
         NotificationBellButton(center: center)
-    }
-}
-
-/// Watch's shield of field lines: breathing slowly in green while all is quiet, rippling rose
-/// while a warning waits.
-struct WatchShield: View {
-    let alerting: Bool
-
-    var body: some View {
-        FieldArt(.shield, state: alerting ? .alert : .locked, breath: Theme.ok,
-                 label: alerting ? "Watch has warnings" : "Watch is quiet")
     }
 }
 

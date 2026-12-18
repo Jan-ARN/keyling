@@ -15,12 +15,14 @@ import SwiftUI
 struct LivingField: View {
     enum Mood: Equatable, CaseIterable {
         case locked, scanning, unlocked, working, success, alert, failure
+        /// Watch with nothing to report: calm like locked, the lens lit in the page's resting hue.
+        case guarding
 
         /// How long the mood keeps drifting before it may settle (the mockup's SETTLE_HOLD_MS);
         /// nil while work runs, which never settles.
         var hold: Double? {
             switch self {
-            case .locked, .unlocked, .success: 3
+            case .locked, .unlocked, .success, .guarding: 3
             case .alert: 6
             case .failure: 3.5
             case .scanning, .working: nil
@@ -67,7 +69,7 @@ struct LivingField: View {
     var body: some View {
         Group {
             if let fixed = debugFrame {
-                GeometryReader { geo in draw(fixed, size: geo.size, center: point(in: geo.size)) }
+                GeometryReader { geo in draw(fixed, size: geo.size) }
             } else if let still {
                 stillFrame(time: still)
             } else if reduceMotion {
@@ -87,7 +89,7 @@ struct LivingField: View {
                             let center = point(in: geo.size)
                             let now = context.date.timeIntervalSinceReferenceDate
                             let frame = engine.advance(to: live ? now : nil, size: geo.size, lens: center, unit: unit)
-                            draw(frame, size: geo.size, center: center)
+                            draw(frame, size: geo.size)
                                 .onChange(of: frame.halted) { _, halted in if halted { settled = true } }
                         }
                     }
@@ -109,6 +111,7 @@ struct LivingField: View {
             }
             settled = false
         }
+        .onChange(of: lens) { settled = false }
         .onChange(of: progress) { _, new in
             engine.setProgress(new)
             settled = false
@@ -140,14 +143,15 @@ struct LivingField: View {
             let center = point(in: geo.size)
             let still = FieldEngine()
             let frame = still.settled(mood, progress: progress, time: time, size: geo.size, lens: center, unit: unit)
-            draw(frame, size: geo.size, center: center)
+            draw(frame, size: geo.size)
         }
     }
 
     // MARK: Frame
 
-    private func draw(_ f: FieldFrame, size: CGSize, center: CGPoint) -> some View {
-        ZStack {
+    private func draw(_ f: FieldFrame, size: CGSize) -> some View {
+        let center = f.lens
+        return ZStack {
             if let library = FieldShader.library {
                 Rectangle().fill(.black).colorEffect(shader(library, f, size: size, center: center))
             } else {
@@ -255,6 +259,7 @@ struct FieldLevels: Equatable {
         case .working: (energy, open, gather, lensOpen) = (0.3 + 0.6 * p, 0.6, 0.25 + 0.65 * p, 0.5 + 0.5 * p)
         case .alert: (energy, open, alert, lensOpen) = (0.22, 0.3, 1, 0.6)
         case .failure: (energy, open, fail, lensOpen) = (0.06, 0.1, 1, 0.2)
+        case .guarding: lensOpen = 0.8
         }
     }
 
@@ -275,6 +280,8 @@ struct FieldFrame: Equatable {
     var rippleAge = -1.0, rippleAmp = 0.0
     var rippleColor = Color.Resolved(red: 1, green: 0.36, blue: 0.52)
     var particles: [FieldParticle] = []
+    /// Where the lens is drawn: it glides to a new place instead of jumping there.
+    var lens = CGPoint.zero
     /// The drift has died out and nothing is left to show: the timeline may pause.
     var halted = false
 }
@@ -292,7 +299,9 @@ final class FieldEngine {
     private var last: Double?
     private var particles: [FieldParticle] = []
     private var size = CGSize.zero
-    private var lens = CGPoint.zero, unit: CGFloat = 60
+    private var lens = CGPoint.zero, lensTarget = CGPoint.zero, unit: CGFloat = 60
+    /// The next lens position is taken as it is: a new page, or no frame drawn yet.
+    private var snapLens = true
     private var random = SplitMix(seed: 0x4b65_796c)
     /// A push from a bloom or ripple set off before the first frame had a size; applied once it does.
     private var pendingPushes: [(force: Double, falloff: Double)] = []
@@ -312,6 +321,7 @@ final class FieldEngine {
 
     /// Another page: its mood, eased to, with no one-shot.
     func move(to mood: LivingField.Mood, progress: Double, now: Double) {
+        snapLens = true
         self.mood = mood
         self.progress = progress
         tgt = FieldLevels(mood, progress: progress)
@@ -380,14 +390,16 @@ final class FieldEngine {
 
     private func isSettled(_ now: Double) -> Bool {
         guard mood.hold != nil, now >= holdUntil else { return false }
-        if bloom > 0.004 || okFlash > 0.01 || rippleAge >= 0 { return false }
+        if bloom > 0.004 || okFlash > 0.01 || rippleAge >= 0 || lens != lensTarget { return false }
         return FieldLevels.keys.allSatisfy { abs(cur[keyPath: $0] - tgt[keyPath: $0]) < 0.004 }
     }
 
     /// Steps to `now` (nil: holds still, as the mockup's halted loop) and returns the frame to draw.
     func advance(to now: Double?, size: CGSize, lens: CGPoint, unit: CGFloat) -> FieldFrame {
         resize(to: size)
-        self.lens = lens
+        lensTarget = lens
+        if snapLens { self.lens = lens }
+        snapLens = false
         self.unit = unit
         if let now {
             let dt = last.map { min(0.05, max(0, now - $0)) } ?? 0
@@ -403,6 +415,7 @@ final class FieldEngine {
     func settled(_ mood: LivingField.Mood, progress: Double, time: Double, size: CGSize, lens: CGPoint, unit: CGFloat) -> FieldFrame {
         resize(to: size)
         self.lens = lens
+        lensTarget = lens
         self.unit = unit
         self.mood = mood
         tgt = FieldLevels(mood, progress: progress)
@@ -416,7 +429,7 @@ final class FieldEngine {
 
     private var frame: FieldFrame {
         FieldFrame(levels: cur, time: fieldTime, bloom: bloom, okFlash: okFlash, rippleAge: rippleAge, rippleAmp: rippleAmp,
-                   rippleColor: rippleColor, particles: particles, halted: driftTarget == 0 && drift < 0.008)
+                   rippleColor: rippleColor, particles: particles, lens: lens, halted: driftTarget == 0 && drift < 0.008)
     }
 
     private func resize(to new: CGSize) {
@@ -438,6 +451,10 @@ final class FieldEngine {
     private func step(_ dt: Double, now: Double) {
         let ease = 1 - exp(-dt * 2.2)
         for key in FieldLevels.keys { cur[keyPath: key] += (tgt[keyPath: key] - cur[keyPath: key]) * ease }
+        // Nearly there (97%) in 0.6 s.
+        let glide = 1 - exp(-dt * 6)
+        lens = CGPoint(x: lens.x + (lensTarget.x - lens.x) * glide, y: lens.y + (lensTarget.y - lens.y) * glide)
+        if hypot(lensTarget.x - lens.x, lensTarget.y - lens.y) < 0.5 { lens = lensTarget }
         bloom *= exp(-dt * 1.6); if bloom < 0.001 { bloom = 0 }
         okFlash *= exp(-dt * 0.45); if okFlash < 0.005 { okFlash = 0 }
         if rippleAge >= 0 { rippleAge += dt; if rippleAge > 3.2 { rippleAge = -1 } }
@@ -517,9 +534,10 @@ struct SplitMix {
     }
 }
 
-/// Where a banner's lens sits: its centre this many points in from one side, halfway down.
+/// Where a banner's lens sits: its centre this many points in from one side and `top` points down.
+/// Pinned to the top, not centred, so the lens stays put when the banner grows.
 enum BannerLens {
-    case leading(CGFloat), trailing(CGFloat)
+    case leading(CGFloat, top: CGFloat = 50), trailing(CGFloat, top: CGFloat = 50)
 }
 
 extension View {
@@ -539,15 +557,16 @@ extension View {
                      lensHeight: CGFloat = 64, progress: Double = 0, restingHue: Color? = nil, page: String = #fileID) -> some View {
         let alignment: Alignment
         let edge: Edge.Set
-        let inset: CGFloat
+        let inset: CGFloat, top: CGFloat
         switch lens {
-        case .leading(let x): (alignment, edge, inset) = (.leading, .leading, x)
-        case .trailing(let x): (alignment, edge, inset) = (.trailing, .trailing, x)
+        case .leading(let x, let y): (alignment, edge, inset, top) = (.topLeading, .leading, x, y)
+        case .trailing(let x, let y): (alignment, edge, inset, top) = (.topTrailing, .trailing, x, y)
         }
         return overlay(alignment: alignment) {
             Color.clear.frame(width: lensHeight, height: lensHeight)
                 .fieldLens(mood, shape: shape, progress: progress, restingHue: restingHue, page: page)
                 .padding(edge, max(0, inset - lensHeight / 2))
+                .padding(.top, max(0, top - lensHeight / 2))
         }
         .heroPanel(radius: Theme.cardRadius)
     }
@@ -562,6 +581,8 @@ struct SeparateHosting<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> NSHostingView<AnyView> {
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
+        // Its own safe area would inset the field by the hidden title bar, leaving a flat strip above a hard edge.
+        host.safeAreaRegions = []
         return host
     }
 
@@ -644,6 +665,17 @@ extension View {
                                                          progress: progress, restingHue: restingHue, pulse: pulse, page: page))
             }
         }
+    }
+}
+
+extension View {
+    /// The window's field behind this view, which runs up under the hidden title bar.
+    func windowField(mood: LivingField.Mood) -> some View {
+        // Named inside ignoresSafeArea: outside it the space starts below the title bar while the
+        // content and the field start at the window's top, and every lens sits a title bar too high.
+        coordinateSpace(.named(WindowField.space))
+            .ignoresSafeArea(.container, edges: .top)
+            .backgroundPreferenceValue(FieldSceneKey.self) { WindowField(scene: $0, mood: mood) }
     }
 }
 

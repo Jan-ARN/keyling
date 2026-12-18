@@ -22,7 +22,7 @@ final class FieldArtTests: XCTestCase {
             return Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1e6 + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1e6
         }
         _ = NSApplication.shared
-        for (name, shape, side, fps) in [("hero", FieldShape.keyhole, 480.0, 30.0), ("shield", .shield, 96, 20)] {
+        for (name, shape, side, fps) in [("hero", FieldShape.keyhole, 480.0, 30.0)] {
             for state in [FieldArt.State.locked, .unlocked, .alert] {
                 func frame(_ t: Double) -> ImageRenderer<some View> {
                     let renderer = ImageRenderer(content: FieldArt(shape, state: state, still: t).frame(width: side, height: side))
