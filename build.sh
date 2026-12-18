@@ -308,7 +308,9 @@ else
     cp "$METALLIB" "$APP/Contents/Resources/" 2>>"$LOG" || fail "The build has no field shader (default.metallib)"
     rm -rf build/AppIcon.iconset
     "$PRODUCTS/keyling" __render-icon build/AppIcon.iconset >>"$LOG" 2>&1 || fail "Icon failed"
-    iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 || fail "Icon failed"
+    iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 \
+        || python3 -I scripts/pack-icns.py build/AppIcon.iconset "$APP/Contents/Resources/AppIcon.icns" >>"$LOG" 2>&1 \
+        || fail "Icon failed"
     cp Info.plist "$APP/Contents/"
     # Before signing: the signature seals Info.plist. Read by BuildStamp (Updater.swift).
     PLIST=$APP/Contents/Info.plist

@@ -44,7 +44,7 @@ How Watch spots stealer and worm behaviour, and where it is blind. The overview 
   plugin (`~/.claude/plugins/installed_plugins.json`) is recorded by version, a hash of its hook
   and MCP declarations and a hash of its scripts and skills: an update that changes only scripts is
   info, new hooks or MCP servers alert, and a change without a new version alerts as an edit in
-  place. Browser extensions in Chrome, Brave, Vivaldi, Arc, Edge and Firefox profiles: a new
+  place. Browser extensions in Chrome, Brave, Vivaldi, Arc, Edge, Chromium, Opera and Firefox profiles: a new
   extension alerts, an update is info (browsers update extensions on their own every week). The scripts in a `core.hooksPath` folder (global or per
   repo) are pinned by hash, so an edited hook alerts. MCP servers that `npx`, `uvx`, `bunx` or
   `pnpx` start without an exact version get one info note each. Installs from before these checks

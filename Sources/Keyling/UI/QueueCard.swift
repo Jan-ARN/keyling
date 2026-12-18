@@ -5,6 +5,8 @@ import SwiftUI
 /// and asks one Touch ID that names every action again. Results stay for the day.
 struct QueueCard: View {
     let entries: [QueueEntry]
+    /// The queue as the file has it after each Approve or Reject, so the row changes at once.
+    var onChange: ([QueueEntry]) -> Void = { _ in }
     @State private var running: Set<Int> = []
     @State private var problem: String?
     @State private var outcome = LivingField.Mood.locked
@@ -76,7 +78,9 @@ struct QueueCard: View {
             } catch {
                 failure = ExitKind.message(for: error)
             }
+            let latest = QueueFile.load().entries
             DispatchQueue.main.async {
+                onChange(latest)
                 running = []
                 problem = failure
                 outcome = failure != nil ? .failure : !approve ? .locked : allDone ? .success : .failure

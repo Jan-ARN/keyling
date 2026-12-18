@@ -366,7 +366,7 @@ enum DeleteGuard {
       exit 0
     fi
     top=$(cd "$dir" && "$real" rev-parse --show-toplevel 2>/dev/null)
-    discard=0; paths=(); dashes=0; words=(); skip=0; action=
+    discard=0; paths=(); dashes=0; words=(); skip=0; action=; fromIndex=0; merge=0
     if [[ $sub == rm && " ${rest[*]} " != *" --cached "* ]]; then
       for a in "${rest[@]}"; do if (( dashes )); then paths+=("$a"); elif [[ $a == -- ]]; then dashes=1; elif [[ $a != -* ]]; then paths+=("$a"); fi; done
       (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" ls-files -z --full-name -- "${paths[@]}") 2>/dev/null | while IFS= read -r -d '' p; do
@@ -385,8 +385,9 @@ enum DeleteGuard {
     # Discards: the changed files they would overwrite with the committed version.
     case $sub in
       reset) for a in "${rest[@]}"; do [[ $a == --hard ]] && discard=1; done;;
-      restore) discard=1
+      restore) discard=1; fromIndex=1
         for a in "${rest[@]}"; do case $a in --staged|-S) discard=0;; esac; done
+        for a in "${rest[@]}"; do case $a in --staged|-S|--source*|-s*) fromIndex=0;; -m|--merge) merge=1;; esac; done
         for a in "${rest[@]}"; do case $a in --worktree|-W) discard=1;; -*) ;; *) paths+=("$a");; esac; done;;
       checkout|switch)
         for a in "${rest[@]}"; do
@@ -395,19 +396,29 @@ enum DeleteGuard {
           case $a in
             --) dashes=1; discard=1;;
             -f|--force|--discard-changes) discard=1;;
+            -m|--merge) merge=1;;
             -b|-B|-c|-C|--orphan) skip=1;;
             -*) ;;
             *) words+=("$a");;
           esac
         done
         # git's own rule: the first word is a commit if it names one; what follows are paths.
+        # Paths with no commit before them come from the index.
         if [[ $sub == checkout ]] && (( ! dashes && ${#words[@]} )); then
-          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && words=("${words[@]:1}")
+          fromIndex=1
+          (cd "$dir" && "$real" rev-parse -q --verify "${words[0]}^{commit}") >/dev/null 2>&1 && { words=("${words[@]:1}"); fromIndex=0; }
           (( ${#words[@]} )) && { paths=("${words[@]}"); discard=1; }
+        elif [[ $sub == checkout ]] && (( dashes && ! ${#words[@]} )); then
+          fromIndex=1
         fi;;
     esac
+    # From the index only unstaged changes are lost. A conflicted file holds git's markers, which
+    # `checkout --ours/--theirs` replaces and `checkout -m` brings back, so it is not counted;
+    # -m itself overwrites whatever was resolved by hand, so it is.
+    against=(HEAD); conflicted=; (( fromIndex && ! merge )) && against=()
     if (( discard )); then
-      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only HEAD -- "${paths[@]}") 2>/dev/null | while IFS= read -r p; do
+      (( fromIndex && ! merge )) && conflicted=$(cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only --diff-filter=U -- "${paths[@]}" 2>/dev/null)
+      (cd "$dir" && GIT_OPTIONAL_LOCKS=0 "$real" diff --name-only "${against[@]}" -- "${paths[@]}") 2>/dev/null | sort -u | grep -vxF -e "$conflicted" | while IFS= read -r p; do
         printf 'git %s\t%s\t%s\0' "$sub" "$top" "$p" >> "$KEYLING_DELETE_LOG"
       done
       exit 0
@@ -1246,37 +1257,31 @@ enum DeleteGuard {
         // Keyling tells the user on Discord when this waits too long while they are away.
         let key = "delete:\(getpid())"
         Agent.stuckBegin(key, kind: .deleteApproval)
-        let answer = showPopup(ask)
-        Agent.stuckEnd(key, answered: answer != .abort)
-        guard answer == .alertSecondButtonReturn else { throw CLIError("The user pressed \(ask.refuse), or nobody answered") }
-        try touchID("approve what Claude asked for", cancel: ask.refuse)
+        let result = MainActor.assumeIsolated { popup(ask, touchIDReason: "approve what Claude asked for").run() }
+        Agent.stuckEnd(key, answered: result.response != .abort)
+        guard result.response == .alertSecondButtonReturn else { throw CLIError("The user pressed \(ask.refuse), or nobody answered") }
+        switch result.touchID {
+        case .confirmed: return
+        case .failed(let why): throw CLIError("not approved: \(why)")
+        case .notAsked: try touchID("approve what Claude asked for", cancel: ask.refuse)
+        }
     }
 
-    /// The refusing button is the default, so Return or walking away never approves. `.abort`
+    /// The refusing button is the default, so Return, Esc or walking away never approve. `.abort`
     /// when nobody answered.
-    static func showPopup(_ ask: Ask) -> NSApplication.ModalResponse {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        let alert = popup(ask)
-        alert.window.level = .floating
-        app.activate(ignoringOtherApps: true)
-        let timer = Timer(timeInterval: popupTimeout, repeats: false) { _ in app.abortModal() }
-        RunLoop.main.add(timer, forMode: .modalPanel)
-        defer { timer.invalidate() }
-        return alert.runModal()
+    @MainActor static func showPopup(_ ask: Ask) -> NSApplication.ModalResponse {
+        popup(ask).run().response
     }
 
-    /// The alert without showing it. Its buttons and their keys are the safety; the rest is looks.
-    static func popup(_ ask: Ask) -> NSAlert {
-        let alert = NSAlert()
-        // Not .critical: that draws the app icon, in the accent, with the shield only as a badge.
-        alert.alertStyle = .warning
-        alert.messageText = ask.title
-        alert.addButton(withTitle: ask.refuse)
-        let approve = alert.addButton(withTitle: "Approve…")
-        approve.keyEquivalent = ""
-        DeleteGuardPopup.dress(alert, ask: ask)
-        return alert
+    /// The panel without showing it. Its keys and the first-press rule are the safety; the rest is looks.
+    @MainActor static func popup(_ ask: Ask, touchIDReason: String? = nil) -> DeleteGuardSession {
+        // The approved design's type is drawn without stem darkening (CSS -webkit-font-smoothing:
+        // antialiased). The hook's process shows only this panel, so it may switch it off for itself;
+        // it has to happen before AppKit draws any text.
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleFontSmoothing"] = 0
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        return DeleteGuardSession(ask: ask, touchIDReason: touchIDReason)
     }
 
     static func touchID(_ reason: String, cancel: String) throws {

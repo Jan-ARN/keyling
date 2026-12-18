@@ -207,13 +207,8 @@ struct ContentView: View {
             }
         }
         // The rail and the strip run up to the window's top edge; the traffic lights sit on the rail.
-        .ignoresSafeArea(.container, edges: .top)
+        .windowField(mood: watch.snapshot.unseenAlerts > 0 ? .alert : store.secrets.contains(where: \.unlocked) ? .unlocked : .locked)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
-        .coordinateSpace(.named(WindowField.space))
-        .backgroundPreferenceValue(FieldSceneKey.self) { scene in
-            WindowField(scene: scene, mood: watch.snapshot.unseenAlerts > 0 ? .alert
-                        : store.secrets.contains(where: \.unlocked) ? .unlocked : .locked)
-        }
         .background(Theme.background)
         .background { shortcuts }
         .onChange(of: selection) { _, new in

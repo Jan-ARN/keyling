@@ -29,8 +29,6 @@ struct FieldArt: View {
 
     let shape: FieldShape
     let state: State
-    /// At rest the field breathes slowly in this colour instead of lying still.
-    var breath: Color?
     var label: String?
     /// A fixed moment, for render tests: the state is drawn settled at this time, without a timeline.
     var still: TimeInterval?
@@ -42,10 +40,9 @@ struct FieldArt: View {
     @SwiftUI.State private var appeared = false
     @SwiftUI.State private var scrolledIn = true
 
-    init(_ shape: FieldShape, state: State, breath: Color? = nil, label: String? = nil, still: TimeInterval? = nil) {
+    init(_ shape: FieldShape, state: State, label: String? = nil, still: TimeInterval? = nil) {
         self.shape = shape
         self.state = state
-        self.breath = breath
         self.label = label
         self.still = still
     }
@@ -98,7 +95,7 @@ struct FieldArt: View {
 
     private func field(_ p: FieldProgress, time: TimeInterval) -> some View {
         Canvas { context, size in
-            Self.draw(shape, in: &context, size: size, p: p, t: time, breath: breath, environment: environment)
+            Self.draw(shape, in: &context, size: size, p: p, t: time, environment: environment)
         }
     }
 
@@ -137,7 +134,7 @@ struct FieldArt: View {
     private static let steps = 12
 
     fileprivate static func draw(_ shape: FieldShape, in context: inout GraphicsContext, size: CGSize, p: FieldProgress, t: Double,
-                                 breath: Color?, environment: EnvironmentValues) {
+                                 environment: EnvironmentValues) {
         let side = min(size.width, size.height)
         guard side > 1 else { return }
         let scale = side / 600
@@ -149,16 +146,10 @@ struct FieldArt: View {
 
         func resolve(_ color: Color) -> Color.Resolved { color.resolve(in: environment) }
         let lit = max(p.open, p.gather)
-        let rest = (1 - lit) * (1 - p.alert) * (1 - p.scan)
-        let pulse = breath == nil ? 0 : rest * (0.5 + 0.5 * sin(t * 1.25))
-        let restGlow = resolve(breath ?? Theme.muted)
-        let lineColor = mix(mix(mix(resolve(Theme.art), restGlow, pulse * 0.35), resolve(Theme.accent), lit),
-                            resolve(Theme.warning), p.alert)
-        let glowColor = mix(mix(breath == nil ? resolve(Theme.muted) : restGlow, resolve(Theme.accentFill), max(lit, p.scan)),
-                            resolve(Theme.warning), p.alert)
+        let lineColor = mix(mix(resolve(Theme.art), resolve(Theme.accent), lit), resolve(Theme.warning), p.alert)
+        let glowColor = mix(mix(resolve(Theme.muted), resolve(Theme.accentFill), max(lit, p.scan)), resolve(Theme.warning), p.alert)
 
         let glow = p.open * 0.55 + p.gather * (0.4 + 0.1 * sin(t * 1.2)) + p.alert * (0.25 + 0.15 * sin(t * 1.5))
-            + (breath == nil ? 0 : rest * (0.06 + 0.16 * pulse))
         if glow > 0.005 {
             let c = Color(glowColor), center = shape.glowCenter
             context.fill(Path(ellipseIn: CGRect(x: center.x - 190, y: center.y - 190, width: 380, height: 380)),
@@ -193,7 +184,7 @@ struct FieldArt: View {
                 op = p.open * 0.95 + band * 0.5 + fill
             } else {
                 len *= 1 + wave + inflow + 1.8 * band + 1.4 * ring
-                op = (0.16 + 0.72 * near) * (1 - 0.5 * p.scan) * (1 + 0.3 * pulse * near) + band * 0.9 + ring * 0.85
+                op = (0.16 + 0.72 * near) * (1 - 0.5 * p.scan) + band * 0.9 + ring * 0.85
                     + wave * 0.25 + inflow * 0.3
             }
             op = min(1, op * max(0, min(1, (330 - o.r) / 90)))
@@ -210,7 +201,7 @@ struct FieldArt: View {
         if p.gather > 0.01 {
             context.fill(shape.edge, with: .color(ink.opacity(p.gather * (0.3 + 0.1 * sin(t * 1.2)))))
         }
-        let edgeOpacity = min(1, 0.35 + 0.5 * p.scan + 0.4 * lit + 0.25 * pulse)
+        let edgeOpacity = min(1, 0.35 + 0.5 * p.scan + 0.4 * lit)
         context.stroke(shape.edge, with: .color(Color(glowColor).opacity(edgeOpacity)),
                        style: StrokeStyle(lineWidth: max(1.2, 0.9 / scale), dash: [3, 7].map { $0 * max(1, 0.5 / scale) },
                                           dashPhase: -t * 24 * (1 - 1.5 * p.gather)))

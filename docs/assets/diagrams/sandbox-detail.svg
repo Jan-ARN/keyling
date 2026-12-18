@@ -67,7 +67,7 @@
 <text x="64" y="702" class="S" font-size="15" font-weight="400" fill="#9299a5">Every child inherits the sandbox; nothing inside can start its own.</text>
 <rect x="610" y="480" width="550" height="262" rx="18" fill="#121418" fill-opacity="0.94" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
 <rect x="634" y="504" width="3" height="14" rx="1.5" fill="#ff5c84"/>
-<text x="645" y="516" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T DELETE · HOME, /APPLICATIONS, /VOLUMES</text>
+<text x="645" y="516" class="M" font-size="14" font-weight="600" fill="#9299a5" letter-spacing="2.2">CAN'T DELETE · CODE, /APPLICATIONS, /VOLUMES</text>
 <text x="634" y="546" class="S" font-size="15" font-weight="400" fill="#eceef1">Nothing unlinked or renamed, by any program. Except:</text>
 <rect x="634" y="562" width="128.9" height="30" rx="15" fill="#4ade80" fill-opacity="0.15"/>
 <text x="698.4" y="582.4" class="S" font-size="15" font-weight="600" fill="#4ade80" text-anchor="middle">node_modules</text>

@@ -83,6 +83,82 @@ final class LivingFieldTests: XCTestCase {
         }
     }
 
+    /// A lens that moves on the same page glides there in about 0.6 s; a new page puts it there at once.
+    func testTheLensGlidesToANewPlace() {
+        let engine = FieldEngine()
+        engine.start(.locked, progress: 0, now: 0)
+        let size = CGSize(width: 900, height: 600)
+        _ = engine.advance(to: 0, size: size, lens: CGPoint(x: 700, y: 160), unit: 80)
+        let early = engine.advance(to: 1.0 / 30, size: size, lens: CGPoint(x: 700, y: 400), unit: 80)
+        XCTAssertGreaterThan(early.lens.y, 160)
+        XCTAssertLessThan(early.lens.y, 220, "no jump")
+        var t = 1.0 / 30, frame = early
+        while t < 0.7 { t += 1.0 / 30; frame = engine.advance(to: t, size: size, lens: CGPoint(x: 700, y: 400), unit: 80) }
+        XCTAssertEqual(frame.lens.y, 400, accuracy: 6)
+        engine.move(to: .locked, progress: 0, now: t)
+        let moved = engine.advance(to: t + 1.0 / 30, size: size, lens: CGPoint(x: 100, y: 100), unit: 80)
+        XCTAssertEqual(moved.lens, CGPoint(x: 100, y: 100))
+    }
+
+    /// The lens a banner sets stays where it is when rows are added to the banner or below it.
+    func testAddingRowsDoesNotMoveABannersLens() throws {
+        _ = NSApplication.shared
+        final class Lens { var frame: CGRect? }
+        func lens(rows: Int) throws -> CGRect {
+            let seen = Lens()
+            let page = VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading) {
+                    Text("Watch").font(.title)
+                    ForEach(0..<rows, id: \.self) { Text("step \($0)") }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fieldBanner(.guarding, shape: .shield, lens: .leading(64, top: 56), lensHeight: 68)
+                ForEach(0..<rows, id: \.self) { Text("row \($0)") }
+            }
+            .frame(width: 600, height: 500, alignment: .top)
+            .coordinateSpace(.named(WindowField.space))
+            .onPreferenceChange(FieldSceneKey.self) { seen.frame = $0?.lens }
+            let host = NSHostingView(rootView: page)
+            host.frame = CGRect(x: 0, y: 0, width: 600, height: 500)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            return try XCTUnwrap(seen.frame)
+        }
+        XCTAssertEqual(try lens(rows: 0), try lens(rows: 6))
+    }
+
+    /// In a window with a hidden title bar, as the app's, a banner's lens lands inside its banner in
+    /// the field's coordinates (the field fills the window from its top edge), not a title bar higher.
+    func testALensLandsInItsBannerUnderAHiddenTitleBar() throws {
+        _ = NSApplication.shared
+        final class Seen { var lens: CGRect?; var banner: CGRect? }
+        let seen = Seen()
+        let page = VStack(spacing: 0) {
+            Color.clear.frame(height: 52)
+            Text("Watch").frame(maxWidth: .infinity, minHeight: 120)
+                .fieldBanner(.guarding, shape: .shield, lens: .leading(64, top: 56), lensHeight: 68)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.banner = $0 }
+            Spacer()
+        }
+        .windowField(mood: .locked)
+        .onPreferenceChange(FieldSceneKey.self) { seen.lens = $0?.lens }
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 600, height: 400),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.contentView = NSHostingView(rootView: page.environment(\.windowFieldStill, LivingField.restingTime))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertGreaterThan(try XCTUnwrap(window.contentView).safeAreaInsets.top, 0, "the window has a title bar inset")
+        let lens = try XCTUnwrap(seen.lens), banner = try XCTUnwrap(seen.banner)
+        XCTAssertEqual(banner.minY, 52, "the page runs up to the window's top edge")
+        XCTAssertTrue(banner.contains(lens), "lens \(lens) outside its banner \(banner)")
+        XCTAssertEqual(lens.minY - banner.minY, 56 - 68 / 2)
+    }
+
     private func run(_ engine: FieldEngine, seconds: Double, from start: Double = 0,
                      size: CGSize = CGSize(width: 900, height: 600)) -> FieldFrame {
         var frame = FieldFrame()

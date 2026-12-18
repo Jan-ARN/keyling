@@ -15,7 +15,7 @@ icon turns red and you get a notification. Watch warns; it never blocks or pause
 
 Fake password prompts, keychain grabs, browser cookie and password theft, new autostart entries,
 hooks and Claude Code skills planted in dev tools (where recent worms hide), what npm install
-worms start, new GitHub workflows, changed Claude Code plugins and browser extensions, suspicious installers and Homebrew
+worms start, new GitHub workflows, changed Claude Code plugins, new browser extensions, suspicious installers and Homebrew
 tampering, and safety switches like SIP or Gatekeeper turned off. It also looks for secret
 scanners. All checks are on by default, and each can be switched off. Keys saved in plain text
 are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-in-plain-text)). How each check works:

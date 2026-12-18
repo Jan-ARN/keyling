@@ -200,7 +200,10 @@ struct AccentButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
+        // A capsule's label never wraps ("Chec / k now"): it keeps its width and the row gives way.
         configuration.label
+            .lineLimit(1)
+            .fixedSize()
             .font(.body.weight(.semibold))
             .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, 14)
@@ -239,6 +242,8 @@ private struct SoftButtonBody: View {
 
     var body: some View {
         configuration.label
+            .lineLimit(1)
+            .fixedSize()
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(tint ?? Theme.text)
             .padding(.horizontal, 11)
