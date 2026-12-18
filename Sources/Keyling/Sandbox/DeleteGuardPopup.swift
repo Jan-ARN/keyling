@@ -40,6 +40,14 @@ enum DeleteTouchIDRoute: Equatable {
     static func choose(hasBiometrics: Bool, panelIsKey: Bool) -> DeleteTouchIDRoute {
         hasBiometrics && panelIsKey ? .keyhole : .systemSheet
     }
+
+    /// Only a finger macOS rejected refuses. Don't Delete and Esc leave `.authenticating` before the
+    /// keyhole's callback runs, so any other error came from macOS: in the CLI hook it has cancelled
+    /// the keyhole before the finger was read. The sheet still needs Touch ID or the
+    /// password, so asking there again approves nothing on its own.
+    static func asksInSheet(afterKeyholeError code: LAError.Code?) -> Bool {
+        code != .authenticationFailed
+    }
 }
 
 final class DeleteGuardPanelModel: ObservableObject {
@@ -226,10 +234,17 @@ final class DeleteGuardSession {
             guard let self, model.phase == .authenticating else { return }
             context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: touchIDReason ?? "") { @Sendable [weak self] ok, error in
                 let reason = error?.localizedDescription
+                let code = (error as? LAError)?.code
                 DispatchQueue.main.async { [weak self] in
                     MainActor.assumeIsolated {
                         guard let self, self.model.phase == .authenticating else { return }
-                        if ok { self.approved() } else { self.fail(reason.map { "Touch ID was not confirmed (\($0))" } ?? "Touch ID was not confirmed") }
+                        if ok {
+                            self.approved()
+                        } else if DeleteTouchIDRoute.asksInSheet(afterKeyholeError: code) {
+                            self.askInSheet()
+                        } else {
+                            self.fail(reason.map { "Touch ID was not confirmed (\($0))" } ?? "Touch ID was not confirmed")
+                        }
                     }
                 }
             }
@@ -242,6 +257,14 @@ final class DeleteGuardSession {
         model.phase = .approved
         model.mood = .success
         schedule(after: DeleteGuardPopup.bloomHold) { [weak self] in self?.close(.alertSecondButtonReturn, calm: false) }
+    }
+
+    /// Leaves `.authenticating` first: the sheet takes focus, and the focus watch would fail the delete.
+    private func askInSheet() {
+        invalidateTimers()
+        touchID = .notAsked
+        model.phase = .asking
+        close(.alertSecondButtonReturn, calm: false)
     }
 
     private func fail(_ why: String) {

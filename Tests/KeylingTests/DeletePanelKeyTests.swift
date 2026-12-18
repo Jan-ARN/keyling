@@ -1,3 +1,4 @@
+import LocalAuthentication
 import XCTest
 @testable import Keyling
 
@@ -19,6 +20,13 @@ final class DeletePanelKeyTests: XCTestCase {
         XCTAssertEqual(DeleteTouchIDRoute.choose(hasBiometrics: false, panelIsKey: true), .systemSheet)
         XCTAssertEqual(DeleteTouchIDRoute.choose(hasBiometrics: true, panelIsKey: false), .systemSheet)
         XCTAssertEqual(DeleteTouchIDRoute.choose(hasBiometrics: false, panelIsKey: false), .systemSheet)
+    }
+
+    func testAKeyholeCancelAsksInTheSheetAndOnlyARejectedFingerRefuses() {
+        for code: LAError.Code? in [.userCancel, .systemCancel, .appCancel, .notInteractive, .biometryLockout, nil] {
+            XCTAssertTrue(DeleteTouchIDRoute.asksInSheet(afterKeyholeError: code), "\(String(describing: code))")
+        }
+        XCTAssertFalse(DeleteTouchIDRoute.asksInSheet(afterKeyholeError: .authenticationFailed))
     }
 
     /// One step per line, the operator kept at the end of its step, and not one character changed.
