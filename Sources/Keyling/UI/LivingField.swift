@@ -668,6 +668,17 @@ extension View {
     }
 }
 
+extension View {
+    /// The window's field behind this view, which runs up under the hidden title bar.
+    func windowField(mood: LivingField.Mood) -> some View {
+        // Named inside ignoresSafeArea: outside it the space starts below the title bar while the
+        // content and the field start at the window's top, and every lens sits a title bar too high.
+        coordinateSpace(.named(WindowField.space))
+            .ignoresSafeArea(.container, edges: .top)
+            .backgroundPreferenceValue(FieldSceneKey.self) { WindowField(scene: $0, mood: mood) }
+    }
+}
+
 /// One living field behind the whole window, rail and lists included, as in the mockup: pages put
 /// their lens on it with fieldLens(_:), and without one it rests in `mood` near the top right.
 struct WindowField: View {

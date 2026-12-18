@@ -128,6 +128,37 @@ final class LivingFieldTests: XCTestCase {
         XCTAssertEqual(try lens(rows: 0), try lens(rows: 6))
     }
 
+    /// In a window with a hidden title bar, as the app's, a banner's lens lands inside its banner in
+    /// the field's coordinates (the field fills the window from its top edge), not a title bar higher.
+    func testALensLandsInItsBannerUnderAHiddenTitleBar() throws {
+        _ = NSApplication.shared
+        final class Seen { var lens: CGRect?; var banner: CGRect? }
+        let seen = Seen()
+        let page = VStack(spacing: 0) {
+            Color.clear.frame(height: 52)
+            Text("Watch").frame(maxWidth: .infinity, minHeight: 120)
+                .fieldBanner(.guarding, shape: .shield, lens: .leading(64, top: 56), lensHeight: 68)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.banner = $0 }
+            Spacer()
+        }
+        .windowField(mood: .locked)
+        .onPreferenceChange(FieldSceneKey.self) { seen.lens = $0?.lens }
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 600, height: 400),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.contentView = NSHostingView(rootView: page.environment(\.windowFieldStill, LivingField.restingTime))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertGreaterThan(try XCTUnwrap(window.contentView).safeAreaInsets.top, 0, "the window has a title bar inset")
+        let lens = try XCTUnwrap(seen.lens), banner = try XCTUnwrap(seen.banner)
+        XCTAssertEqual(banner.minY, 52, "the page runs up to the window's top edge")
+        XCTAssertTrue(banner.contains(lens), "lens \(lens) outside its banner \(banner)")
+        XCTAssertEqual(lens.minY - banner.minY, 56 - 68 / 2)
+    }
+
     private func run(_ engine: FieldEngine, seconds: Double, from start: Double = 0,
                      size: CGSize = CGSize(width: 900, height: 600)) -> FieldFrame {
         var frame = FieldFrame()
