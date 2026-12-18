@@ -31,7 +31,7 @@ usual, refuses the dangerous parts, and asks you only about the few that need a 
 | | |
 |---|---|
 | **Sandbox and delete guard.** In the default mode, every Bash call from Claude Code runs in a macOS sandbox. Nothing in your code folders (`~/workspace` unless you pick others) is deleted without your OK, except rebuildable folders (`node_modules`, `build`, caches) and files git can restore or the agent just made. A lighter popup-only mode asks before deletes without the sandbox. Keys, AWS credentials and `.env` files in your code folders can't be read, and the agent can't change its own settings. [Sandbox](docs/sandbox.md) | <img src="docs/assets/screens/delete-guard.png" alt="The delete guard asks before Claude deletes a worktree folder of 3.3 GB that holds unsaved changes" width="320"> |
-| **Secrets behind Touch ID.** gh and API clients get a random stand-in. Keyling's proxy adds the real token only to requests the policy allows. Merges ask for Touch ID each time. Deleting a repo or making it public is refused for agents, and asks for Touch ID when you run gh from your terminal. [Secrets and gh](docs/secrets-and-gh.md) | <img src="docs/assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked with 13:15 left, its unlock window, and a warning that the token expires in 5 days" width="320"> |
+| **Secrets behind Touch ID.** gh and API clients get a random stand-in. Keyling's proxy adds the real token only to requests the policy allows. Merges ask for Touch ID each time. Deleting a repo or making it public is refused for agents, and asks for Touch ID when you run gh from your terminal. While you are away, an agent's pull requests, merges and comments wait in a queue for your OK. [Secrets and gh](docs/secrets-and-gh.md) | <img src="docs/assets/screens/secret-gh.png" alt="The gh secret in Keyling: unlocked, its approval time, and a warning that the token expires in 5 days" width="320"> |
 | **Test logins.** Agents log in to apps on Android and in Firefox without seeing the password. In the iOS Simulator they fill the email and you type the password. [Logins](docs/logins.md) | <img src="docs/assets/diagrams/logins-simple.svg" alt="The agent runs keyling fill with the name of a test login. Keyling reads the password from the login keychain and puts it into the app under test: into an Android device through adb or into a Firefox started by WebDriver. On the iOS Simulator the agent fills only the email; the user types the password. The agent gets back only ok." width="320"> |
 | **Watch.** The menu bar icon turns red when something acts like an infostealer or a worm: fake password prompts, keychain grabs, cookie theft, planted hooks. [Watch](docs/watch.md) | <img src="docs/assets/screens/watch.png" alt="The Watch page with one warning: an unsigned program read a browser's password key from the keychain" width="320"> |
 | **Alerts.** A Discord message when an agent waits on you while you are away. [Alerts](docs/alerts.md) | <img src="docs/assets/screens/alerts.png" alt="Settings, Alerts: Discord alerts switched on after 2 minutes, with a webhook and a Send test message button" width="320"> |
@@ -53,7 +53,8 @@ Doesn't stop:
 - malware that runs as you from using a secret while it is unlocked
 - root or a kernel exploit
 - code an agent writes that you run later yourself (a git hook, a `package.json` script)
-- Claude Code's own Read, Grep and Glob tools, which run outside the sandbox
+- Claude Code's own Read, Grep and Glob tools, and MCP servers from `~/.claude.json` or a plugin,
+  which run outside the sandbox
 
 The full threat model: [SECURITY.md](SECURITY.md).
 
