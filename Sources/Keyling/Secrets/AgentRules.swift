@@ -122,7 +122,6 @@ enum AgentRules {
             "rules": rules.map { ["id": $0.id, "title": $0.title, "blocked": $0.blocked, "allowed": $0.allowed,
                                   "recognise": $0.recognise, "details": $0.details] as [String: Any] },
             "exitCodes": ["64": "usage", "69": "needs the user; do not retry", "75": "try again later", "77": "refused by policy; never retry"],
-            "sandboxDenial": "Operation not permitted",
         ]
         let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         return String(decoding: data, as: UTF8.self) + "\n"

@@ -116,5 +116,4 @@ Never retry a fill in a loop: at most one more try, after fixing the cause.
   fill once more.
 - Android "lock screen", "no input focus" or "several Android devices": unlock the device, tap the
   field, or pass `--device`, then fill once more.
-- "agent was started from inside the sandbox" (web): do not retry; ask the user.
 - Any other refusal: run `keyling rules` and use the allowed way it names.

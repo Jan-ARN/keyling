@@ -318,13 +318,16 @@ final class DeleteGuardTests: XCTestCase {
         XCTAssertTrue(asks(tool: "Edit", ["file_path": home + "/notes/plan.md"]))
         XCTAssertTrue(asks("echo x >> " + home + "/notes/plan.md"))
         XCTAssertFalse(asks("cat " + home + "/notes/plan.md"), "reading a change-protected file is fine")
-        XCTAssertFalse(asks("rm " + home + "/notes/plan.md"), "protected against change only")
+        XCTAssertTrue(asks("rm " + home + "/notes/plan.md"), "deleting it changes it too")
     }
 
     func testReadingSecretFilesAsks() {
         XCTAssertTrue(asks(tool: "Read", ["file_path": home + "/.ssh/id_ed25519"]))
         XCTAssertTrue(asks(tool: "Read", ["file_path": home + "/workspace/app/.env"]))
         XCTAssertTrue(asks("cat ~/.aws/credentials"))
+        XCTAssertTrue(asks("grep KEY .env"))
+        XCTAssertFalse(asks("ls ~/.ssh"), "a listing shows names, not keys")
+        XCTAssertFalse(asks("test -f .env && echo yes"))
         XCTAssertFalse(asks(tool: "Read", ["file_path": home + "/workspace/app/main.rs"]))
         XCTAssertFalse(asks(tool: "Grep", ["path": home + "/workspace/app"]))
     }

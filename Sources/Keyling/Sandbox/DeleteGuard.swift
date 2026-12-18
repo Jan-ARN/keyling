@@ -1019,14 +1019,31 @@ enum DeleteGuard {
     /// file is fine, so a call made only of read-only programs leaves those alone. A best-effort
     /// look at the words: what a script opens by itself isn't seen.
     static func touchesGuardedFiles(_ command: String, rules: DeleteRules, support: String) -> Touched? {
-        let words = command.components(separatedBy: CharacterSet(charactersIn: " \t\n;&|<>()'\"`="))
-            .filter { $0.contains("/") || $0.hasPrefix("~") || $0.hasPrefix(".") }
-        let paths = words.map { absolute($0, cwd: rules.cwd, home: rules.home) }.filter { !$0.isEmpty }
-        if let secret = paths.first(where: { isSecret($0, rules: rules) }) { return Touched(path: secret, kind: .read) }
-        let readsOnly = ShellWords.segments(command)?.allSatisfy { $0.words.first.map(ShellWords.readOnlyPrograms.contains) ?? true } ?? false
-        guard !readsOnly else { return nil }
-        return paths.first { isChangeGuarded($0, rules: rules, support: support) }.map { Touched(path: $0, kind: .change) }
+        func paths(_ text: String) -> [String] {
+            text.components(separatedBy: CharacterSet(charactersIn: " \t\n;&|<>()'\"`="))
+                .filter { $0.contains("/") || $0.hasPrefix("~") || $0.hasPrefix(".") }
+                .map { absolute($0, cwd: rules.cwd, home: rules.home) }.filter { !$0.isEmpty }
+        }
+        // Without segments (a write redirect, a loop, $()), every word counts.
+        let segments = ShellWords.segments(command)
+        func words(skipping programs: Set<String>) -> String {
+            segments.map { list in
+                list.filter { !programs.contains(($0.words.first.map { ($0 as NSString).lastPathComponent }) ?? "") }
+                    .flatMap(\.words).joined(separator: " ")
+            } ?? command
+        }
+        // Listing, moving or deleting a secret file doesn't put its content in the conversation.
+        if let secret = paths(words(skipping: namesWithoutReading)).first(where: { isSecret($0, rules: rules) }) {
+            return Touched(path: secret, kind: .read)
+        }
+        return paths(words(skipping: namesWithoutWriting)).first { isChangeGuarded($0, rules: rules, support: support) }
+            .map { Touched(path: $0, kind: .change) }
     }
+
+    static let namesWithoutReading: Set<String> = ["ls", "test", "[", "stat", "rm", "rmdir", "unlink", "mv", "mkdir", "touch", "chmod",
+                                                   "ln", "realpath", "dirname", "basename", "du"]
+    static let namesWithoutWriting: Set<String> = ShellWords.readOnlyPrograms.union(["ls", "test", "[", "stat", "realpath", "du", "file",
+                                                   "diff", "cmp", "shasum", "md5", "codesign", "otool", "plutil", "pgrep", "sort"])
 
     /// Nil when the user approved.
     private static func ask(_ touched: Touched, input: Input, rules: DeleteRules, confirm: (Ask) throws -> Void) -> Decision? {

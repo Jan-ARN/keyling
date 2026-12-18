@@ -88,7 +88,7 @@ enum ProtectedPaths {
 
     static let usage = """
       keyling protect add <path> [--delete] [--change] [--watch]
-          Protects a file or folder. Without flags: against delete and change, and watched. Watch alerts
+          Protects a file or folder. Without flags: against delete and change. --watch: Watch alerts
           when a program that isn't yours opens or changes it.
       keyling protect remove <path>
           Stops protecting it. Asks for Touch ID; only from your own terminal or the app.
@@ -115,9 +115,9 @@ enum ProtectedPaths {
                 try save(list.filter { $0.path != path })
                 return "no longer protected: \(Home.tilde(path))\n"
             }
-            let all = flags.isEmpty
-            let entry = ProtectedPath(path: path, delete: all || flags.contains("--delete"), change: all || flags.contains("--change"),
-                                      watch: all || flags.contains("--watch"))
+            let both = flags.subtracting(["--watch"]).isEmpty
+            let entry = ProtectedPath(path: path, delete: both || flags.contains("--delete"), change: both || flags.contains("--change"),
+                                      watch: flags.contains("--watch"))
             let (updated, loosens) = setting(entry, in: list)
             if loosens { try TouchID.confirm("protect \(Home.tilde(path)) less") }
             try save(updated)

@@ -33,9 +33,9 @@ jobs:
         run: swift build --build-tests
       - name: Test
         run: scripts/test.sh
-      # The sandbox suites can't run here, but the generated profile must at least compile.
-      - name: Sandbox profile compiles
-        run: swift test --skip-build --filter SandboxProfileTests
+      # The DeleteGuard suites can't run here, but the preview's sandbox profile must at least compile.
+      - name: Preview profile compiles
+        run: swift test --skip-build --filter testPreviewProfileCompiles
       - name: Proxy end to end
         run: Tests/integration/proxy.sh
       - name: Scripts parse
