@@ -100,6 +100,9 @@ a/b"). The full list:
   plugin.** They run outside the sandbox; a repo's `.mcp.json` servers stay inside.
   Close them with `permissions.deny` rules in Claude Code's settings.
 - **The network.** A file an allowed tool reads can still be sent anywhere.
+- **`keyling browser chrome`.** The Chrome it starts runs outside the sandbox. Anything that reaches
+  its DevTools port on localhost can open `file://` URLs, so secret files are readable there, like
+  through the Chrome and Firefox MCP tools.
 - **Fills that leak to same-user code.** A fill keeps a password out of the agent's transcript.
   The simulator pasteboard, the adb server and a web page's own field can still be read by a
   program that goes looking.

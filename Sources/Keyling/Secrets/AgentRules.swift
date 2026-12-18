@@ -117,6 +117,14 @@ enum AgentRules {
                  allowed: "Run the program through Keyling: `keyling exec <id> -- <program>` (`keyling secret list` shows the ids). The "
                      + "program gets the token in its variable, or talks to a local socket and Keyling adds the token per request.",
                  recognise: "\"Refused by policy: … may not read the environment\" or \"refusing to print the token\"."),
+            Rule(id: "browsers",
+                 title: "Browsers for tests",
+                 blocked: "Chrome and Firefox can't start inside the sandbox, also not with --headless.",
+                 allowed: "In a script: `keyling browser chrome [--headless]` starts Chrome outside the sandbox and prints its "
+                     + "DevTools endpoint; connect with Playwright's chromium.connectOverCDP(endpoint) or Puppeteer's "
+                     + "connect({ browserWSEndpoint: endpoint }), and run `keyling browser stop` when done. Playwright's default "
+                     + "headless Chromium runs as is. To look at a page yourself, use the Chrome DevTools or Firefox MCP tools.",
+                 recognise: "\"spawn …/Google Chrome… EPERM\" or \"operation not permitted: …/firefox\"."),
             Rule(id: "notify",
                  title: "Telling the user you are blocked",
                  blocked: "You cannot post to Discord or any webhook yourself.",
@@ -149,6 +157,7 @@ enum AgentRules {
         - Don't save by renaming over a file (perl -pi, swift format -i): use the Edit tool. `sed -i` works.
         - `swift build` and `swift test` need --disable-sandbox. xcodebuild can't run here: ask the user.
         - ps and top can't start: use `pgrep -fl <name>`.
+        - Chrome and Firefox can't start here: scripts use `keyling browser chrome [--headless]` and connect over CDP.
         - gh "is locked" or "Needs the user": tell the user and wait. "queued for the user's approval as #N": not done yet; \
         carry on with other work and don't retry.
         - "Operation not permitted" is Keyling's sandbox, not a broken disk.

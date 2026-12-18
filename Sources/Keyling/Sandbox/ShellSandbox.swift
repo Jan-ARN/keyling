@@ -167,7 +167,7 @@ enum ShellSandbox {
     /// The folders holding those: moved away, edited and moved back, they change the files without a write to their paths.
     static let protectedPatternFolders = [#"/\.git/hooks$"#, #"/\.git/modules/.*/hooks$"#, #"/\.(claude|husky|cursor|gemini)$"#]
     /// `update-build`: the updater builds that checkout outside the sandbox.
-    static let protectedSupportFiles = ["delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
+    static let protectedSupportFiles = [AgentBrowser.profilesName, "delete-passes", "delete-guard.log", "watch-settings.json", "watch-allowlist.json", "update-build",
                                         SecretReads.exceptionsName, DiscordAlertSettings.fileName, CodeFolders.fileName, SandboxCLI.allowedFileName,
                                         WatchDecoys.fileName, QueueFile.fileName]
 
@@ -277,6 +277,10 @@ enum ShellSandbox {
         return folders.sorted()
     }
 
+    /// Browsers with a window, also with --headless: `keyling browser chrome` starts Chrome for agents.
+    /// chrome-headless-shell needs no LaunchServices and runs here with --no-sandbox.
+    static let guiBrowserPattern = #"\.app/Contents/MacOS/(Google Chrome( for Testing| Canary| Beta| Dev)?|Chromium|firefox|Firefox Nightly|Microsoft Edge|Brave Browser)$"#
+
     static let refusedPrograms = ["/usr/bin/osascript", "/usr/bin/open", "/bin/launchctl", "/usr/bin/crontab", "/usr/bin/at",
                                   "/usr/bin/batch", "/usr/bin/shortcuts", "/usr/bin/automator", "/usr/bin/sudo", "/usr/bin/su",
                                   "/usr/bin/login", "/usr/bin/screen", "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux",
@@ -342,6 +346,8 @@ enum ShellSandbox {
     /// Ways to have a process outside the sandbox do the work. Also used by the delete preview.
     static var escapeDenials: [String] {
         ["(deny process-exec " + refusedPrograms.map { "(literal \(q($0)))" }.joined(separator: " ") + ")",
+         // Not an escape: they abort without LaunchServices, and each abort is a crash dialog for the user.
+         "(deny process-exec (regex \(re(guiBrowserPattern))))",
          "(deny appleevent-send)",
          #"(deny mach-lookup (global-name-regex #"^com\.apple\.(coreservices\.launchservicesd|lsd\.)"))"#,
          #"(deny network-outbound (remote ip "localhost:22"))"#,

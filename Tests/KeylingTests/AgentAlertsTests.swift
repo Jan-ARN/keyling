@@ -26,7 +26,7 @@ final class AgentRulesTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let rules = try XCTUnwrap(object["rules"] as? [[String: Any]])
         XCTAssertEqual(rules.compactMap { $0["id"] as? String },
-                       ["deletes", "git", "secret-files", "protected-files", "escape-programs", "github", "releases", "sealed-secrets", "notify"])
+                       ["deletes", "git", "secret-files", "protected-files", "escape-programs", "github", "releases", "sealed-secrets", "browsers", "notify"])
         let keys = json.split(separator: "\n").compactMap { line -> String? in
             guard line.hasPrefix("  \""), let end = line.dropFirst(3).firstIndex(of: "\"") else { return nil }
             return String(line[line.index(line.startIndex, offsetBy: 3)..<end])

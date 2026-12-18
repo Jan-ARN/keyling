@@ -186,7 +186,7 @@ enum ChildProcess {
 
     /// Starts `argv` in its own session with stdin, stdout and stderr on /dev/null, and does not
     /// wait for it. `env` is the child's whole environment. Returns posix_spawn's status (0 = started).
-    static func spawnDetached(_ argv: [String], env: [String]) -> Int32 {
+    static func spawnDetached(_ argv: [String], env: [String], pid started: UnsafeMutablePointer<pid_t>? = nil) -> Int32 {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -199,6 +199,8 @@ enum ChildProcess {
         let cEnv = env.map { strdup($0) } + [nil]
         defer { (cArgs + cEnv).forEach { free($0) } }
         var pid: pid_t = 0
-        return posix_spawn(&pid, argv[0], &actions, &attributes, cArgs, cEnv)
+        let status = posix_spawn(&pid, argv[0], &actions, &attributes, cArgs, cEnv)
+        started?.pointee = pid
+        return status
     }
 }
