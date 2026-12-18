@@ -4,9 +4,10 @@ When Keyling refuses something, an agent should find out why and use the allowed
 work around it.
 
 - `keyling rules` (or `--json`) lists everything Keyling blocks for agents and the allowed way for
-  each. It is built from the same lists the sandbox uses, so it can't drift.
-- Every Keyling refusal ends with `(see: keyling rules)`. A bare `Operation not permitted` in a
-  Bash call is the sandbox.
+  each. It is built from the same lists the delete guard and the proxy use, so it can't drift.
+- Every Keyling refusal ends with `(see: keyling rules)`.
+- "Keyling blocked this" from a Bash, Write, Edit or Read call means the user said no or didn't
+  answer a popup. Don't retry it or do it another way: tell the user what and why, and wait.
 - `keyling status` shows whether gh and other secrets are unlocked.
 - `Queued by Keyling ... as #3` means a gh action waits for the user's approval. Keep working;
   don't retry it.
@@ -20,8 +21,7 @@ work around it.
 ## When Keyling blocks something
 
 - Run `keyling rules`. It lists everything Keyling blocks for agents and the allowed way for each.
-  Every refusal ends with "(see: keyling rules)"; a bare "Operation not permitted" in Bash is
-  Keyling's sandbox too.
+  Every refusal ends with "(see: keyling rules)".
 - Use the allowed way it names, once. Never look for another way around a block.
 - If only the user can unblock you (gh locked, a Touch ID prompt, a delete to approve), say so,
   then run `keyling notify "<what you wait for, one sentence>"` once. No links or secrets.
@@ -31,5 +31,5 @@ work around it.
 ## Suggested line for a global CLAUDE.md
 
 ```markdown
-When Keyling blocks something ("blocked by Keyling", "see: keyling rules", or "Operation not permitted" in Bash), run `keyling rules` and use the allowed way it names; if only the user can unblock it, run `keyling notify "<why>"` once and wait.
+When Keyling blocks something ("blocked by Keyling", "Keyling blocked this", or "see: keyling rules"), run `keyling rules` and use the allowed way it names; if only the user can unblock it, run `keyling notify "<why>"` once and wait.
 ```

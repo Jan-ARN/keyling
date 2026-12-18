@@ -34,8 +34,8 @@ def centered_chip(cv, cx, y, label, color, size=15, h=30, mono=False, glyph_name
 
 def overview():
     h = 760
-    cv = Canvas("overview", h, "Keyling at a glance: between your AI agent and your Mac sit four guards. The shell sandbox "
-                "and delete guard, the secrets proxy that adds real tokens, Watch, which looks for stealers and warns, and "
+    cv = Canvas("overview", h, "Keyling at a glance: between your AI agent and your Mac sit four guards. The delete "
+                "guard that asks before what you can't get back, the secrets proxy that adds real tokens, Watch, which looks for stealers and warns, and "
                 "test logins that Keyling types into the app you test.", [(600, 430, 460, 0.32)])
     cv.add(field(keyhole_distance, 600, 380, 1.0, (300, 150, 900, 720), 560, opacity=0.4))
     cv.header("KEYLING AT A GLANCE", "Four guards between your AI agent and your Mac",
@@ -61,8 +61,8 @@ def overview():
     cv.eyebrow(fx + 44, top + 36, "KEYLING", ACCENT_TEXT, None)
     gx, gw = fx + 22, fw - 44
     guards = [
-        ("shield", ACCENT, "Shell sandbox and delete guard", "Every Bash call runs under sandbox-exec.",
-         [("runs", GREEN), ("asks first", AMBER), ("refused", ROSE)]),
+        ("shield", ACCENT, "Delete guard", "Asks before what you can't get back.",
+         [("runs", GREEN), ("asks first", AMBER)]),
         ("key", ACCENT, "Secrets proxy", "The agent holds a stand-in; Keyling adds the token.",
          [("allowed", GREEN), ("Touch ID", AMBER), ("refused", ROSE)]),
         ("shieldcheck", GREEN, "Watch", "Looks for what stealers and worms do.",
@@ -166,8 +166,8 @@ def step_box(cv, x, y, w, h, n, title, color=ACCENT):
 
 def proxy_detail():
     h = 1200
-    cv = Canvas("proxy-detail", h, "One gh request in detail. Claude Code runs every Bash call in keyling-shell under "
-                "sandbox-exec. keyling exec opens a session over agent.sock and starts the pinned gh with a stand-in. gh "
+    cv = Canvas("proxy-detail", h, "One gh request in detail. Claude Code runs a Bash call after Keyling's delete "
+                "guard has looked at it. keyling exec opens a session over agent.sock and starts the pinned gh with a stand-in. gh "
                 "calls Keyling's local proxy, which checks the caller's pid, pinned cdhash and stand-in, applies the policy "
                 "(allow, Touch ID or refuse), checks the caller's approval, unseals the token with the Secure Enclave and sends "
                 "the request upstream. A call Claude Code started is refused where your own call asks for Touch ID.",
@@ -183,8 +183,8 @@ def proxy_detail():
     cv.add(arrow([(bx + bw / 2, 270), (bx + bw / 2, 318)], MUTED, 2, 7))
     cv.text(bx + bw / 2 + 14, 300, "every Bash call", 15, MUTED)
     cv.add(rect(bx, 322, bw, 814, 16, ACCENT, 0.04, ACCENT2, 0.55, 1.6, "7 6"))
-    cv.mono(bx + 20, 354, "keyling-shell", 18, TEXT, 700)
-    cv.text(bx + 20, 378, "sandbox-exec, no way out", 15, MUTED, maxw=bw - 40)
+    cv.mono(bx + 20, 354, "a Bash call", 18, TEXT, 700)
+    cv.text(bx + 20, 378, "after the delete guard's look", 15, MUTED, maxw=bw - 40)
     ix, iw = bx + 18, bw - 36
     cv.add(card(ix, 402, iw, 128, 14))
     cv.mono(ix + 18, 434, "keyling exec gh", 17, TEXT, 700, maxw=iw - 36)
@@ -196,9 +196,9 @@ def proxy_detail():
     cv.text(ix + 52, 620, "the pinned program", 15, MUTED, maxw=iw - 70)
     chip(cv, ix + 18, 640, "stand-in", ACCENT_TEXT, 16, True, 34, glyph_name="key")
     cv.para(ix + 18, 700, "A random 32-byte stand-in. The real token never enters gh.", 15, iw - 36)
-    cv.eyebrow(ix, 806, "ALSO REFUSED HERE", MUTED, ROSE, maxw=iw)
-    cv.para(ix, 834, "Reading ~/.ssh, ~/.config/gh and .env files, and writing Claude Code's settings or Keyling.", 15, iw)
-    cv.para(ix, 924, "So the agent can neither read the token nor loosen the rules.", 15, iw, TEXT)
+    cv.eyebrow(ix, 806, "ASKS YOU FIRST", MUTED, AMBER, maxw=iw)
+    cv.para(ix, 834, "Naming ~/.ssh, ~/.config/gh or a .env file, and changing Claude Code's settings or Keyling.", 15, iw)
+    cv.para(ix, 924, "Whatever the agent runs, the token never reaches it.", 15, iw, TEXT)
 
     mx, mw = 400, 470
     zone(cv, mx, 160, mw, 1000, "KEYLING AGENT \u00b7 TRUSTED", ACCENT_TEXT, ACCENT, None)
@@ -277,157 +277,6 @@ def proxy_detail():
             xx = rx + 22
         xx += chip(cv, xx, 1082 + row * 36, name, None, 15, h=30, pad=10) + 8
     cv.add(arrow([(sx + sw, 1090), (rx - 2, 1090)], GREEN, 2.4, 7))
-    return cv
-
-
-# Shell sandbox.
-
-def sandbox_simple():
-    h = 610
-    cv = Canvas("sandbox-simple", h, "Shell sandbox. Builds, tests, git and gh run as usual, and rebuildable folders can be "
-                "deleted. Deletes in your code folders and git discards ask you first with Touch ID. Reading keys and .env "
-                "files, changing agent settings and hooks, and running osascript, launchctl or sudo are refused.",
-                [(600, 120, 520, 0.22)])
-    cv.header("SHELL SANDBOX", "Every Bash call runs in keyling-shell under sandbox-exec")
-    cols = [
-        ("ok", "Runs as usual", GREEN, [
-            ("", ["builds, tests, commits", "git checkout, pull, rebase", "gh, behind the secrets proxy"]),
-            ("DELETES THAT PASS", ["node_modules, build, DerivedData", "caches and temp files"]),
-        ]),
-        ("touch", "Asks you first", AMBER, [
-            ("", ["rm in your code folders,", "/Applications or /Volumes", "git restore, reset --hard"]),
-            ("WITH TOUCH ID", ["that command, those paths, once"]),
-            ("NO ANSWER IN 110 S", ["nothing is deleted"]),
-        ]),
-        ("no", "Refused", ROSE, [
-            ("READ", ["~/.ssh keys, cloud logins, .env"]),
-            ("WRITE", ["agent settings and hooks,", "shell startup, LaunchAgents"]),
-            ("RUN", ["osascript, launchctl, sudo"]),
-        ]),
-    ]
-    cw, gap, top, ch = 360, 20, 164, 372
-    for i, (kind, title, color, groups) in enumerate(cols):
-        x = 40 + i * (cw + gap)
-        cv.add(tinted(x, top, cw, ch, color, 20, 0.07))
-        cv.add(badge(x + 44, top + 46, kind, 22))
-        cv.text(x + 80, top + 55, title, 24, color, 750, maxw=cw - 100)
-        y = top + 112
-        for label, items in groups:
-            if label:
-                cv.eyebrow(x + 28, y, label, color, None, maxw=cw - 56)
-                y += 32
-            for s in items:
-                cv.text(x + 28, y, s, 18, TEXT, maxw=cw - 56)
-                y += 29
-            y += 18
-    cv.text(48, 580, "A bare “Operation not permitted” in Bash is the sandbox. keyling rules names the allowed way.",
-            16, MUTED, maxw=W - 96)
-    return cv
-
-
-def settings_rows(cv, x, y, w, rows, lh=34):
-    for i, (name, value) in enumerate(rows):
-        yy = y + i * lh
-        if i:
-            cv.add(hairline(x, x + w, yy - 23))
-        cv.text(x, yy, name, 15, TEXT, 500, maxw=170)
-        cv.text(x + w, yy, value, 15, MUTED, anchor="end", maxw=w - 170)
-    return y + len(rows) * lh
-
-
-def sandbox_detail():
-    h = 1310
-    cv = Canvas("sandbox-detail", h, "The sandbox profile in detail: which secret files cannot be read, what cannot be written, "
-                "which programs cannot run and what cannot be deleted. Then the delete guard: a hook previews the delete, "
-                "a popup asks you, Touch ID writes a one-time pass for exactly that command and those paths. Last, what "
-                "runs outside the sandbox.", [(600, 140, 520, 0.2)])
-    cv.header("SHELL SANDBOX · IN DETAIL", "What the profile refuses, and how an approved delete gets through")
-
-    L, R, cw = 40, 610, 550
-    cv.add(card(L, 160, cw, 300, 18))
-    cv.eyebrow(L + 24, 196, "CAN'T READ · SECRET FILES", MUTED, ROSE)
-    settings_rows(cv, L + 24, 236, cw - 48, [
-        ("SSH private keys", "~/.ssh (config, known_hosts, .pub stay)"),
-        ("Cloud and CLI logins", "~/.aws, ~/.config/gh, ~/.netrc"),
-        ("Docker, Kubernetes", "~/.docker/config.json, ~/.kube/config"),
-        ("More keys", "GnuPG, 1Password CLI, atuin, claude-mem"),
-        (".env files", "in code folders, not .example, .sample"),
-    ])
-    cv.para(L + 24, 418, "Code folders: ~/workspace by default. Exceptions only in the app, with Touch ID: for good, "
-            "1 h or 1 day.", 15, cw - 48, lh=20)
-
-    cv.add(card(R, 160, cw, 300, 18))
-    cv.eyebrow(R + 24, 196, "CAN'T WRITE · NO WAY OUT", MUTED, ROSE)
-    settings_rows(cv, R + 24, 236, cw - 48, [
-        ("Claude Code", "settings, hooks, ~/.claude.json"),
-        ("Keyling", "the app, the CLI, its support folder"),
-        ("Your shell", "startup files, ~/.gitconfig, ~/.ssh"),
-        ("Runs later", "LaunchAgents, git hooks"),
-        ("Your PATH", "the bin folders on it"),
-    ])
-    cv.para(R + 24, 418, "Overwriting a file is not a delete; repo files stay writable.", 15, cw - 48, lh=20)
-
-    cv.add(card(L, 480, cw, 262, 18))
-    cv.eyebrow(L + 24, 516, "CAN'T RUN", MUTED, ROSE)
-    x, y = L + 24, 536
-    for name in ["osascript", "open", "Apple events", "launchctl", "crontab", "at", "sudo", "screen", "tmux", "ssh to this Mac"]:
-        wv = text_width(name, 15, 600, True) + 22
-        if x + wv > L + cw - 24:
-            x, y = L + 24, y + 38
-        x += chip(cv, x, y, name, ROSE, 15, True, 30, pad=11) + 8
-    cv.para(L + 24, 702, "Every child inherits the sandbox; nothing inside can start its own.", 15, cw - 48, lh=20)
-
-    cv.add(card(R, 480, cw, 262, 18))
-    cv.eyebrow(R + 24, 516, "CAN'T DELETE · CODE, /APPLICATIONS, /VOLUMES", MUTED, ROSE, maxw=cw - 48)
-    cv.text(R + 24, 546, "Nothing unlinked or renamed, by any program. Except:", 15, TEXT, maxw=cw - 48)
-    x, y = R + 24, 562
-    for name in ["node_modules", "build", "DerivedData", "caches", "temp files", "renamed lockfiles", "SQLite journals",
-                 "git bookkeeping"]:
-        wv = text_width(name, 15, 600) + 22
-        if x + wv > R + cw - 24:
-            x, y = R + 24, y + 36
-        x += chip(cv, x, y, name, GREEN, 15, False, 30, pad=11) + 8
-    cv.para(R + 24, 688, "Plain git checkout, pull, rebase or stash may unlink tracked files in their repo; "
-            "restore and reset --hard ask.", 15, cw - 48, lh=20)
-
-    cv.eyebrow(48, 790, "DELETE GUARD", AMBER, AMBER)
-    steps = [
-        ("trash", MUTED, "Agent runs rm", "rm -r ~/old-app", "Keyling's hook sees it before it runs."),
-        ("eye", MUTED, "Preview", None, "rm and friends become stubs, in a sandbox, for 15 s at most."),
-        ("warn", MUTED, "Popup", None, "What goes, its size, work only on this Mac. No answer in 110 s means no."),
-        ("touch", AMBER, "Touch ID", None, "You approve. Nothing is deleted without it."),
-        ("key", GREEN, "One-time pass", None, "That command, those paths, for 120 s. Used once."),
-    ]
-    sg = 24
-    sw = (W - 80 - 4 * sg) / 5
-    for i, (icon, color, title, code, sub) in enumerate(steps):
-        x = 40 + i * (sw + sg)
-        cv.add(tinted(x, 808, sw, 214, color, 16, 0.1) if color != MUTED else card(x, 808, sw, 214, 16))
-        cv.add(tile(x + 18, 826, 40, color if color != MUTED else ACCENT, icon))
-        cv.text(x + 18, 892, title, 18, TEXT, 700, maxw=sw - 36)
-        y = 918
-        if code:
-            cv.mono(x + 18, y, code, 15, TEXT, 500, maxw=sw - 36)
-            y += 24
-        cv.para(x + 18, y, sub, 15, sw - 36, lh=20)
-        if i < 4:
-            cv.add(arrow([(x + sw + 3, 903), (x + sw + sg - 3, 903)], AMBER, 2, 6))
-    cv.add(card(40, 1038, W - 80, 58, 14))
-    cv.add(glyph("terminal", 60, 1055, 24, ACCENT_TEXT))
-    cv.text(96, 1073, "keyling-shell takes the pass and opens only those paths. No pass or a bad one: the strict profile. "
-            "A broken profile runs nothing.", 15, TEXT, maxw=W - 160)
-
-    cv.eyebrow(48, 1138, "OUTSIDE THE SANDBOX", MUTED)
-    items = [("hook", "Your hooks", "Exact matches from your settings: zsh -f, a fixed PATH, no DYLD_* or NODE_OPTIONS."),
-             ("server", "MCP servers", "From ~/.claude.json or a plugin. A repo's .mcp.json servers stay inside."),
-             ("search", "Read, Grep, Glob", "Claude Code's own tools. Close them with permissions.deny rules.")]
-    iw = (W - 80 - 2 * 20) / 3
-    for i, (icon, title, sub) in enumerate(items):
-        x = 40 + i * (iw + 20)
-        cv.add(card(x, 1154, iw, 126, 14))
-        cv.add(neutral_tile(x + 16, 1170, 36, icon, MUTED))
-        cv.text(x + 64, 1186, title, 16, TEXT, 700, maxw=iw - 80)
-        cv.para(x + 64, 1210, sub, 15, iw - 80, lh=20)
     return cv
 
 
@@ -681,7 +530,7 @@ def logins_detail():
 
 def main():
     OUT.mkdir(exist_ok=True)
-    for build in (overview, proxy_simple, proxy_detail, sandbox_simple, sandbox_detail, watch_simple, watch_detail,
+    for build in (overview, proxy_simple, proxy_detail, watch_simple, watch_detail,
                   logins_simple, logins_detail):
         cv = build()
         (OUT / f"{cv.name}.svg").write_text(cv.svg(), encoding="utf-8")

@@ -29,24 +29,21 @@ open each login once, allow Keyling in Accessibility again and turn Launch at Lo
 
 ## Claude Code
 
-Pick how Keyling guards Claude Code:
-
-| Mode | What it protects | What it costs |
-|---|---|---|
-| **Sandbox** (recommended) | Every Bash call runs in a macOS sandbox. Deletes in your code folders (`~/workspace` unless you pick others) need a pass: silent when git can restore the files or the agent made them, a popup otherwise. Keys, `~/.ssh`, `~/.aws`, gh's config and `.env` files can't be read, and the agent can't change its own settings or hooks. Stops prompts that contain a key. | Some tools hit "Operation not permitted"; each session starts with the few rules agents trip on (`keyling rules --brief`), Keyling tells the agent the allowed way after a refusal, and you free a generated folder with `keyling sandbox allow <folder>`. Claude Code's Read, Grep and Glob tools run outside it. |
-| **Popup only** | Asks before a delete it can preview (`rm`, `find -delete`, `git clean`, `reset --hard`), except files git can restore, new untracked files and a Claude Code worktree with nothing uncommitted. Stops prompts that contain a key. | A delete it can't preview, such as a script that deletes, runs and is only logged. Nothing stops reads of your keys. |
-| **Off** | Nothing in Claude Code. gh, secrets, logins and Watch work as in the other modes. | Nothing stands between the agent and your files. |
-
 Run in your own terminal, not in Claude Code:
 
 ```sh
-keyling setup claude                 # sandbox; or --mode popup, --mode off
+keyling setup claude                 # on; --mode off takes Keyling's hooks out again
 ```
 
-It lists what it adds to or removes from `~/.claude/settings.json` and asks first; the rest of the
-file stays as it is. Restart open Claude Code sessions afterwards. `keyling sandbox off` and
-`keyling sandbox on` switch between sandbox and popup only later. The menu bar menu shows the
-current mode. Once the sandbox runs, an agent can't change this file.
+`on` adds two hooks to `~/.claude/settings.json`: `keyling delete-guard` before each Bash, Write,
+Edit, Read, Grep and Glob call, and a prompt check that stops prompts containing a key. What they
+ask about: [Protection](protection.md). gh, secrets, logins and Watch work the same either way.
+
+Setup lists what it adds or removes and asks first; the rest of the file stays as it is. Either
+mode also takes out the shell sandbox of older Keyling versions (`keyling-shell`), and
+`keyling doctor` flags it while it is still there. Restart open Claude Code sessions afterwards.
+The menu bar menu shows whether Claude Code is guarded. An agent's change to this file asks you
+first.
 
 To tell your agent what to do when Keyling blocks it, see [For agents](agents.md).
 

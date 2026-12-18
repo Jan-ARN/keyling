@@ -94,7 +94,7 @@ refusing it. What it keeps and how it runs:
   queued. Approving builds a fresh REST request from those fields; the bytes the agent sent are
   never replayed.
 - **What you see is what runs.** The file (`github-queue.json`, 0600) is written only by the agent
-  and protected by the sandbox; entries never change and numbers are never reused. Approve names
+  and is a protected file, so Claude Code changing it asks you first; entries never change and numbers are never reused. Approve names
   entries by number. Identical waiting actions share one number, and at most 30 wait.
 - **One Touch ID per batch, inside the agent.** It opens the gh record with a prompt that names
   every action by number (in words as far as they fit) and who sent the approval; it opens no grant. A denied prompt leaves the queue as it
