@@ -96,6 +96,8 @@ enum AgentBrowser {
                 if onlyExited { continue }
                 kill(pid, SIGTERM)
                 quit += 1
+                // Chrome writes into its profile while it quits; deleting earlier leaves a folder behind.
+                for _ in 0..<50 where isOurChrome(pid) { usleep(100_000) }
             }
             try? FileManager.default.removeItem(atPath: profile)
         }
