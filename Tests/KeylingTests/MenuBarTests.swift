@@ -20,7 +20,7 @@ enum MenuBarSamples {
     /// Jan's menu on a normal day: one Claude Code session on gh, one repo, a few checks off.
     static var typical: MenuBarFacts {
         MenuBarFacts(grants: [grant("gh", "Claude Code session in ~/workspace/dev-login", left: 6 * 3600)], repos: [repo],
-                     checksOff: 3, claudeMode: .sandbox, codeFolders: ["workspace"], startsAtLogin: true,
+                     checksOff: 3, claudeMode: .on, codeFolders: ["workspace"], startsAtLogin: true,
                      updates: [UpdateCenter.MenuEntry(title: "Check for Updates…", checks: true)], now: now)
     }
 

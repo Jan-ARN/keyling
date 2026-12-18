@@ -158,6 +158,7 @@ final class Watcher {
             }
             scanProcesses()
             every(2, leeway: 0.5) { [weak self] in self?.scanProcesses() }
+            every(2, leeway: 0.5) { [weak self] in self?.checkProtected() }
             updateDecoyTimer()
             every(10, leeway: 2) { [weak self] in self?.pollStartupFiles() }
             every(Self.fullPassSeconds, leeway: Self.fullPassLeeway) { [weak self] in
@@ -343,6 +344,37 @@ final class Watcher {
                               detail: "Keyling planted these fakes for stealers; nothing normal touches them. The program was gone before Keyling could name it. Check what ran just now.",
                               file: home + "/" + unreported[0].path, critical: true))
         }
+        flushBanners()
+        push()
+    }
+
+    private var protectedSeen: [String: WatchProtected.Seen] = [:]
+
+    /// Every 2 seconds: the files the user marked "watch". The first look only takes a baseline.
+    func checkProtected() {
+        guard settings.isOn(.protectedFiles) else { protectedSeen = [:]; return }
+        var next: [String: WatchProtected.Seen] = [:]
+        var events: [WatchEvent] = []
+        for path in ProtectedPaths.load(home: home).filter(\.watch).map(\.path) {
+            let before = protectedSeen[path]
+            let isFile = WatchProtected.isFile(path)
+            if before == nil, isFile { _ = WatchDecoys.arm(path) }
+            let change = WatchProtected.compare(before, WatchProtected.seen(path))
+            if change != nil, isFile { _ = WatchDecoys.arm(path) }
+            next[path] = WatchProtected.seen(path)
+            guard let change else { continue }
+            let opener = processScanner.opener(of: path)
+            if change == .opened, opener?.isUsers ?? false { continue }
+            let foreign = opener.map { !$0.isUsers } ?? false
+            let agent = opener?.byClaudeCode == true ? " Claude Code started it: check what it was asked to do." : ""
+            events.append(WatchEvent(date: Date(), detector: .protectedFiles, severity: foreign ? .alert : .info,
+                                     title: WatchProtected.title(change, path: path, home: home, by: opener?.name),
+                                     detail: (foreign ? "A program that isn't yours touched a file you watch." : "Keyling couldn't tell which program it was; if it wasn't you, check what ran just now.") + agent,
+                                     process: opener?.process, file: path, critical: foreign ? true : nil))
+        }
+        protectedSeen = next
+        guard !events.isEmpty else { return }
+        for e in events { record(e) }
         flushBanners()
         push()
     }
@@ -675,6 +707,7 @@ final class Watcher {
         case .decoys: return e.frozen == nil ? "A program read one of Keyling's decoy secrets. Open Keyling to see which."
             : "Keyling paused a program that read a decoy secret. Open Keyling to stop or resume it."
         case .worms: return "A program did what npm worms do. If you didn't start it, open Keyling."
+        case .protectedFiles: return "A file you watch was changed or opened. If it wasn't you, open Keyling."
         }
     }
 

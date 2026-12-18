@@ -81,7 +81,7 @@ final class DeleteGuardRenderTests: XCTestCase {
         XCTAssertEqual(many.items[0].path, "~/workspace/c1")
         XCTAssertEqual(many.items[0].risks, ["1 with unsaved changes"])
         let safety = DeleteGuard.protectedAsk("/Users/me/.claude/settings.json", home: home)
-        XCTAssertEqual(safety.body, "“settings.json” in ~/.claude.\n\nThis file can switch off the protection that stops Claude from deleting your files, or run commands outside it later.\n\nApprove only if you asked Claude to change this file.")
+        XCTAssertEqual(safety.body, "“settings.json” in ~/.claude.\n\nYou protect this file against change, or it can switch off Keyling's checks or run commands later.\n\nApprove only if you asked Claude to change this file.")
     }
 
     /// The safety lives in the keys: Return and Esc refuse, nothing approves.
@@ -139,12 +139,11 @@ final class DeleteGuardRenderTests: XCTestCase {
         giveUp.invalidate()
     }
 
-    func testTheGitPopupRefusesWithoutSayingDelete() {
+    func testTheReadPopupRefusesWithoutSayingDelete() {
         _ = NSApplication.shared
-        let change = GitSafetyChanges.Change(path: "/Users/me/app/.mcp.json", state: .changed, starts: [])
-        let ask = GitSafetyChanges.ask([change], repo: "/Users/me/app", home: home)
+        let ask = DeleteGuard.readAsk("/Users/me/.ssh/id_ed25519", home: home)
         let session = DeleteGuard.popup(ask)
-        XCTAssertEqual(session.buttonTitles, ["Don't Change", "Approve…"])
+        XCTAssertEqual(session.buttonTitles, ["Don't Allow", "Approve…"])
         XCTAssertFalse((ask.title + ask.body + ask.refuse).contains("Delete"))
     }
 }

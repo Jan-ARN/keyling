@@ -21,6 +21,14 @@ scanners. All checks are on by default, and each can be switched off. Keys saved
 are found on demand with `keyling scan` ([Secrets](secrets-and-gh.md#keys-left-in-plain-text)). How each check works:
 [Watch checks](security/watch-checks.md).
 
+## Files you watch
+
+Files you mark **watch** in `keyling protect` or Settings > Protected ([Protection](protection.md))
+are checked every 2 s. Keyling alerts when one changes, is deleted, or is opened by a program that
+isn't yours. Opens by Finder, Spotlight, backups, editors and your terminal stay quiet; an opener
+Keyling can't name is a note, not an alert. Opens are seen for files only; for a folder, Keyling
+notices files added to it, taken out of it or renamed in it.
+
 ## Decoy secrets
 
 Off by default. Turn on **Decoy secrets** under Watch > Checks and Keyling plants fakes where only

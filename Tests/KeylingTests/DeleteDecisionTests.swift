@@ -2,8 +2,7 @@ import XCTest
 @testable import Keyling
 
 /// `DeleteGuard.decide` with the preview handed in, so these run where sandbox-exec can't nest
-/// (CI, or inside Keyling's own sandbox). git checks that need sandbox-exec find nothing there, so
-/// these tests only claim what holds either way.
+/// (CI, or inside another sandbox).
 final class DeleteDecisionTests: XCTestCase {
     private var root: String!
     private var home: String!
@@ -26,25 +25,18 @@ final class DeleteDecisionTests: XCTestCase {
     private struct Outcome {
         var decision: DeleteGuard.Decision
         var asked: DeleteGuard.Ask?
-        var passed: [String]?
     }
 
-    private func decide(_ command: String, sandboxed: Bool = true, cwd: String? = nil, preview: DeleteGuard.Preview,
-                        approve: Bool = false) -> Outcome {
-        var environment = ["PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh", "HOME": home!]
-        if sandboxed { environment["CLAUDE_CODE_SHELL_PREFIX"] = "/Users/x/.local/bin/keyling-shell" }
+    private func decide(_ command: String, cwd: String? = nil, preview: DeleteGuard.Preview, approve: Bool = false) -> Outcome {
         let data = try! JSONSerialization.data(withJSONObject: [
             "tool_name": "Bash", "tool_input": ["command": command], "cwd": cwd ?? app,
         ])
         var outcome = Outcome(decision: DeleteGuard.Decision(code: -1))
-        outcome.decision = DeleteGuard.decide(data, environment: environment, home: home, support: root + "/support",
+        outcome.decision = DeleteGuard.decide(data, environment: ["PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh", "HOME": home!],
+                                              home: home, support: root + "/support",
                                               confirm: { ask in
                                                   outcome.asked = ask
                                                   if !approve { throw CLIError("no") }
-                                              },
-                                              issuePass: { _, paths, _ in
-                                                  outcome.passed = paths
-                                                  return String(repeating: "a", count: 32)
                                               },
                                               previewing: { _, _ in preview })
         return outcome
@@ -87,30 +79,24 @@ final class DeleteDecisionTests: XCTestCase {
     }
 
     func testAFailedStepBeforeTheDeleteStillShowsWhatItDeletes() {
-        let notReached = DeleteGuard.Preview()
-        for sandboxed in [true, false] {
-            let outcome = decide("touch m && rm -rf ~/Documents/x", sandboxed: sandboxed, preview: notReached)
-            XCTAssertEqual(outcome.asked?.items.first?.path, "~/Documents/x", "sandboxed: \(sandboxed)")
-            XCTAssertEqual(outcome.decision.code, 2)
-        }
+        let outcome = decide("touch m && rm -rf ~/Documents/x", preview: DeleteGuard.Preview())
+        XCTAssertEqual(outcome.asked?.items.first?.path, "~/Documents/x")
+        XCTAssertEqual(outcome.decision.code, 2)
     }
 
-    func testADeleteThePreviewCouldNotListIsNeverFree() {
-        let notReached = DeleteGuard.Preview()
-        let sandboxed = decide(#"touch m && rm -rf "$DIR""#, preview: notReached)
-        XCTAssertEqual(sandboxed.decision.code, 2, "refused before it runs")
-        XCTAssertNil(sandboxed.asked)
-        XCTAssertTrue(sandboxed.decision.message.contains("alone in its own Bash call"))
-        let popupOnly = decide(#"touch m && rm -rf "$DIR""#, sandboxed: false, preview: notReached)
-        XCTAssertNotNil(popupOnly.asked)
-        XCTAssertEqual(popupOnly.decision.code, 2)
+    func testADeleteThePreviewCouldNotListAsksWithTheCommand() {
+        let unlisted = decide(#"touch m && rm -rf "$DIR""#, preview: DeleteGuard.Preview())
+        XCTAssertTrue(unlisted.asked?.body.contains(#"rm -rf "$DIR""#) == true)
+        XCTAssertEqual(unlisted.decision.code, 2)
+        XCTAssertTrue(unlisted.decision.message.contains("alone in its own Bash call"))
+        XCTAssertEqual(decide(#"touch m && rm -rf "$DIR""#, preview: DeleteGuard.Preview(), approve: true).decision.code, 0)
         var reached = DeleteGuard.Preview()
         reached.reached = true
         XCTAssertEqual(decide(#"rm -rf "$DIR""#, preview: reached).decision.code, 0, "it ran and found nothing")
-        XCTAssertEqual(decide("git checkout main", sandboxed: false, preview: reached).decision.code, 0)
+        XCTAssertEqual(decide("git checkout main", preview: reached).decision.code, 0)
         var stopped = reached
         stopped.finished = false
-        XCTAssertEqual(decide(#"find . -name "*.o" -delete"#, preview: stopped).decision.code, 2, "a stopped preview lists nothing for sure")
+        XCTAssertNotNil(decide(#"find . -name "*.o" -delete"#, preview: stopped).asked, "a stopped preview lists nothing for sure")
     }
 
     func testABuildBeforeDeletingItsOutputStaysFree() {
@@ -125,31 +111,15 @@ final class DeleteDecisionTests: XCTestCase {
         return preview
     }
 
-    /// A code folder's direct children are projects, whatever their name.
-    func testAProjectNamedLikeABuildFolderAsksInPopupOnlyMode() throws {
+    func testAProjectNamedLikeABuildFolderAsks() throws {
         for name in ["dist", "build"] {
             try FileManager.default.createDirectory(atPath: home + "/workspace/" + name, withIntermediateDirectories: true)
-            for sandboxed in [true, false] {
-                let outcome = decide("rm -rf ../" + name, sandboxed: sandboxed, preview: reached(home + "/workspace/" + name))
-                XCTAssertNotNil(outcome.asked, "\(name), sandboxed: \(sandboxed)")
-            }
+            XCTAssertNotNil(decide("rm -rf ../" + name, preview: reached(home + "/workspace/" + name)).asked, name)
         }
         try FileManager.default.createDirectory(atPath: app + "/dist", withIntermediateDirectories: true)
-        XCTAssertNil(decide("rm -rf dist", sandboxed: false, preview: reached(app + "/dist")).asked)
+        XCTAssertNil(decide("rm -rf dist", preview: reached(app + "/dist")).asked)
     }
 
-    func testFolderNamesTheUserAllowedGoFreeInPopupOnlyModeToo() throws {
-        try FileManager.default.createDirectory(atPath: app + "/src/generated", withIntermediateDirectories: true)
-        try "old".write(toFile: app + "/src/generated/x.ts", atomically: false, encoding: .utf8)
-        try FileManager.default.createDirectory(atPath: root + "/support", withIntermediateDirectories: true)
-        try SandboxCLI.saveAllowed(["src/generated"], support: root + "/support")
-        for sandboxed in [true, false] {
-            XCTAssertNil(decide("rm -rf src/generated", sandboxed: sandboxed, preview: reached(app + "/src/generated")).asked)
-        }
-        try FileManager.default.createDirectory(atPath: home + "/Documents/src/generated", withIntermediateDirectories: true)
-        XCTAssertNotNil(decide("rm -rf ~/Documents/src/generated", sandboxed: false, preview: reached(home + "/Documents/src/generated")).asked,
-                        "only inside the code folders")
-    }
 
     func testALeadingCdIsNotAnotherStep() throws {
         try "old".write(toFile: home + "/Documents/x/a", atomically: false, encoding: .utf8)
@@ -223,10 +193,8 @@ final class DeleteDecisionTests: XCTestCase {
     }
 
     func testDroppingAStashAsks() {
-        for sandboxed in [true, false] {
-            let outcome = decide("git stash drop", sandboxed: sandboxed, preview: reached(app + "/.git/refs/stash"))
-            XCTAssertEqual(outcome.asked?.items.first?.warning?.contains("git stash saved"), true, "sandboxed: \(sandboxed)")
-        }
+        let outcome = decide("git stash drop", preview: reached(app + "/.git/refs/stash"))
+        XCTAssertEqual(outcome.asked?.items.first?.warning?.contains("git stash saved"), true)
     }
 
     private func moved(_ source: String, to landing: String) -> DeleteGuard.Preview {
@@ -235,27 +203,13 @@ final class DeleteDecisionTests: XCTestCase {
         return preview
     }
 
-    /// Sandboxed, a move in the code folders needs a pass like a delete. Inside its repo the content
-    /// stays, so it goes without asking; what it replaces or takes out of the repo is judged as a delete.
-    func testAMoveInsideItsRepoGoesWithoutAsking() throws {
-        let rename = decide("mv src/a.rs src/b.rs", preview: moved(app + "/src/a.rs", to: app + "/src/b.rs"))
-        XCTAssertNil(rename.asked)
-        XCTAssertEqual(rename.passed, [app + "/src/a.rs"])
-        XCTAssertEqual(rename.decision.code, 0)
-
-        try "old".write(toFile: app + "/src/b.rs", atomically: false, encoding: .utf8)
-        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: app + "/src/b.rs")
-        let over = decide("mv src/a.rs src/b.rs", preview: moved(app + "/src/a.rs", to: app + "/src/b.rs"))
-        XCTAssertEqual(over.asked?.items.map(\.path), ["~/workspace/app/src/b.rs"], "it replaces b.rs")
-
-        let out = decide("mv src/a.rs ~/Documents/", preview: moved(app + "/src/a.rs", to: home + "/Documents/a.rs"))
-        XCTAssertEqual(out.asked?.items.map(\.path), ["~/workspace/app/src/a.rs"], "it leaves the repo")
-
-        XCTAssertEqual(decide("mv ~/Documents/x ~/Desktop/x", preview: moved(home + "/Documents/x", to: home + "/Desktop/x")).decision.output, "",
-                       "the kernel doesn't guard moves outside the code folders")
-        XCTAssertNil(decide("mv src/a.rs ~/Documents/", sandboxed: false, preview: moved(app + "/src/a.rs", to: home + "/Documents/a.rs")).asked,
-                     "popup-only mode doesn't guard moves")
-        XCTAssertNotNil(decide("mv src/a.rs /dev/null", sandboxed: false, preview: moved(app + "/src/a.rs", to: "/dev/null")).asked)
+    /// A move keeps the content, so only moving a protected path away, or into /dev/null, asks.
+    func testOnlyAMoveOfAProtectedPathAsks() throws {
+        XCTAssertNil(decide("mv src/a.rs src/b.rs", preview: moved(app + "/src/a.rs", to: app + "/src/b.rs")).asked)
+        XCTAssertNil(decide("mv src/a.rs ~/Documents/", preview: moved(app + "/src/a.rs", to: home + "/Documents/a.rs")).asked)
+        XCTAssertNotNil(decide("mv ../app /tmp/app", preview: moved(app, to: "/tmp/app")).asked)
+        XCTAssertNotNil(decide("mv ~/Documents/x /tmp/x", preview: moved(home + "/Documents/x", to: "/tmp/x")).asked)
+        XCTAssertNotNil(decide("mv src/a.rs /dev/null", preview: moved(app + "/src/a.rs", to: "/dev/null")).asked)
     }
 
     func testThePreviewListsWhereAMoveLands() throws {

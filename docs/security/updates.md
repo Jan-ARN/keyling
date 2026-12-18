@@ -8,7 +8,8 @@ The release repository and the maintainer's public signing key are compiled into
 check runs `git ls-remote` over ssh from `/`, so a checkout's own git config cannot redirect it.
 Local tags, local commits and `refs/remotes/origin/*` never trigger an update, since an agent can
 write them. git runs with `GIT_NO_REPLACE_OBJECTS`, so a `refs/replace/` ref can't show another
-tree under the signed commit, and the sandbox can't write the folder the update is built in.
+tree under the signed commit. The folder the update is built in is protected, so Claude Code
+changing anything in it asks you first; a program that writes there by itself is not stopped.
 
 ## Before a release is offered
 

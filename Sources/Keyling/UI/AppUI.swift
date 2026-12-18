@@ -31,12 +31,15 @@ struct KeylingApp: App {
 /// Keyling > Settings (⌘,).
 struct SettingsTabs: View {
     @StateObject private var secretFiles = SecretExceptionsModel()
+    @StateObject private var protected = ProtectedPathsModel()
     @StateObject private var alerts = DiscordAlertsModel()
 
     var body: some View {
         TabView {
             AppearanceSettings()
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
+            ProtectedFilesSettings(model: protected)
+                .tabItem { Label("Protected", systemImage: "checkmark.shield") }
             SecretFilesSettings(model: secretFiles)
                 .tabItem { Label("Secret files", systemImage: "lock.doc") }
             DiscordAlertsSettings(model: alerts)

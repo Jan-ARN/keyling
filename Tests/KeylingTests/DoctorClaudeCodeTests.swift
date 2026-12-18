@@ -9,18 +9,12 @@ final class DoctorClaudeCodeTests: XCTestCase {
         { path in path == self.installed ? self.installed : links[path] }
     }
 
-    func testShellPrefix() {
-        let good = resolve([shell: installed])
-        func check(_ value: String?, _ resolve: (String) -> String?, signed: Bool = true) -> Doctor.Check {
-            Doctor.shellPrefixCheck(value, home: home, installed: installed, resolve: resolve, isSigned: { _ in signed })
-        }
-        XCTAssertEqual(check(shell, good).state, .ok)
-        XCTAssertEqual(check(nil, good).state, .info, "popup-only mode is a documented choice")
-        XCTAssertEqual(check("~/.local/bin/keyling-shell", good).state, .fix)
-        XCTAssertEqual(check(cli, resolve([cli: installed])).state, .fix, "the plain CLI name would not sandbox")
-        XCTAssertTrue(check(shell, resolve([:])).detail.contains("is missing"))
-        XCTAssertTrue(check(shell, resolve([shell: "/tmp/evil"])).detail.contains("leads to /tmp/evil"))
-        XCTAssertTrue(check(shell, good, signed: false).detail.contains("no valid code signature"))
+    func testTheOldShellSandboxIsFlagged() {
+        XCTAssertNil(Doctor.oldSandboxCheck(["model": "x"]))
+        XCTAssertEqual(Doctor.oldSandboxCheck(["env": [Doctor.shellPrefixKey: shell]])?.state, .fix)
+        XCTAssertNil(Doctor.oldSandboxCheck(["env": [Doctor.shellPrefixKey: "/usr/local/bin/other"]]), "someone else's prefix is theirs")
+        let hint: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "~/.local/bin/keyling sandbox-hint"]]]
+        XCTAssertEqual(Doctor.oldSandboxCheck(["hooks": ["PostToolUseFailure": [hint]]])?.state, .fix)
     }
 
     func testDeleteHook() {
@@ -38,7 +32,7 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard", matcher: "Write|Edit"), linked).detail.contains("leaves out Bash"))
         let bashOnly = check(settings("~/.local/bin/keyling delete-guard", matcher: "Bash"), linked)
         XCTAssertEqual(bashOnly.state, .fix, "doctor wants every tool setup installs the hook for")
-        XCTAssertTrue(bashOnly.detail.contains("leaves out Write, Edit, MultiEdit, NotebookEdit"), bashOnly.detail)
+        XCTAssertTrue(bashOnly.detail.contains("leaves out Write, Edit, MultiEdit, NotebookEdit, Read, Grep, Glob"), bashOnly.detail)
         XCTAssertTrue(check(settings("keyling delete-guard"), linked).detail.contains("without a full path"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("is missing"))
         XCTAssertTrue(check(settings("~/.local/bin/keyling delete-guard")).detail.contains("./build.sh install"), "setup can't fix a broken install")
@@ -58,7 +52,9 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(checks(nil).map(\.state), [.info])
         XCTAssertEqual(checks("{ broken").map(\.state), [.fix], "a broken file is no choice")
         let popup = #"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.local/bin/keyling delete-guard"}]}]}}"#
-        XCTAssertEqual(checks(popup).map(\.name), ["Prompt hook", "Shell sandbox", "Delete hook"], "popup mode still checks each hook")
+        XCTAssertEqual(checks(popup).map(\.name), ["Prompt hook", "Delete hook"], "on still checks each hook")
+        let old = #"{"env":{"CLAUDE_CODE_SHELL_PREFIX":"/Users/x/.local/bin/keyling-shell"},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"~/.local/bin/keyling delete-guard"}]}]}}"#
+        XCTAssertEqual(checks(old).map(\.name), ["Prompt hook", "Delete hook", "Old shell sandbox"])
     }
 
     func testKeylingHookIsTheProgramAndItsFirstWord() {
@@ -66,25 +62,5 @@ final class DoctorClaudeCodeTests: XCTestCase {
         XCTAssertEqual(Doctor.keylingHook("~/.local/bin/devlogin prompt-check"), "prompt-check")
         XCTAssertNil(Doctor.keylingHook("echo keyling delete-guard"))
         XCTAssertNil(Doctor.keylingHook("/x/keyling list"))
-    }
-
-    func testTheSandboxHintIsNeededAfterFailedCallsToo() {
-        let hook: [String: Any] = ["matcher": "Bash", "hooks": [["type": "command", "command": "~/.local/bin/keyling sandbox-hint"]]]
-        XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
-        XCTAssertEqual(Doctor.sandboxHintCheck(["hooks": ["PostToolUse": [hook], "PostToolUseFailure": [hook]]]).state, .ok)
-    }
-
-    func testTheSessionBriefIsChecked() {
-        let hook: [String: Any] = ["hooks": [["type": "command", "command": "~/.local/bin/keyling rules --brief"]]]
-        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["SessionStart": [hook]]]).state, .ok)
-        XCTAssertEqual(Doctor.sessionBriefCheck(["hooks": ["PostToolUse": [hook]]]).state, .fix)
-        XCTAssertEqual(Doctor.sessionBriefCheck(nil).state, .fix)
-    }
-
-    /// Every session pays for the brief in context.
-    func testTheSessionBriefIsShort() {
-        XCTAssertLessThanOrEqual(AgentRules.brief.split(separator: "\n").count, 15)
-        XCTAssertLessThan(AgentRules.brief.count, 1500)
-        XCTAssertTrue(AgentRules.brief.contains("keyling rules"))
     }
 }

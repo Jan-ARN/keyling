@@ -265,7 +265,7 @@ final class AlertCenter {
         if let outer = caller.label.components(separatedBy: " ← ").last, !who.contains(outer), outer != "unknown" {
             who += ", " + outer
         }
-        let repo = SystemProcessSource().cwd(pid).map { ShellSandbox.repoRoot($0) ?? $0 }
+        let repo = SystemProcessSource().cwd(pid).map { Protection.repoRoot($0) ?? $0 }
             .map { URL(fileURLWithPath: $0).lastPathComponent }
         return (who, repo)
     }

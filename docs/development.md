@@ -21,17 +21,14 @@ swift build                       # debug build; no signing identity needed
 ```sh
 swift build --build-tests
 scripts/test.sh [--filter <Suite>]   # what CI runs; extra arguments go to swift test
-scripts/test.sh --all                # also the sandbox, Touch ID and adb tests; your own terminal only
+scripts/test.sh --all                # also the delete guard, Touch ID and adb tests; on your Mac
 Tests/integration/proxy.sh           # gh proxy end to end, fake token and upstream
 ```
 
-`scripts/test.sh` skips what a CI runner can't do: the `DeleteGuard` and `ShellSandbox` suites
-(they nest sandboxes or need the real home folder) and tests that need Touch ID or read real
-machine state, like the installed adb. Inside Keyling's own sandbox (an agent's Bash call) it adds
-`--disable-sandbox` by itself, because sandboxes can't nest.
-CI still compiles the generated profile (`SandboxProfileTests`). Before you change the sandbox,
-run `scripts/test.sh --all` on your Mac: it runs every suite, and refuses to start inside
-Keyling's sandbox.
+`scripts/test.sh` skips what a CI runner can't do: the `DeleteGuard` suites (the delete preview
+runs under `sandbox-exec`, which can't nest, and they need the real home folder) and tests that
+need Touch ID or read real machine state, like the installed adb. Before you change the delete
+guard, run `scripts/test.sh --all` on your Mac: it runs every suite.
 
 `swift test` covers the request parser, policies, the GraphQL scanner, the prompt broker, sessions
 (real fork and exec), peer identity and argument rules. `Tests/integration/proxy.sh` runs the

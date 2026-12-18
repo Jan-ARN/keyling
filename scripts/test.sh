@@ -1,7 +1,7 @@
 #!/bin/bash
 # The test run CI does: builds if needed, then skips what a plain Mac or the CI runner can't run.
 #   scripts/test.sh [--filter <Suite>] [other swift test arguments]
-#   scripts/test.sh --all [...]   also the sandbox suites and the Touch ID and adb tests: run it on your own Mac
+#   scripts/test.sh --all [...]   also the DeleteGuard suites and the Touch ID and adb tests: run it on your own Mac
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,11 +20,10 @@ if [[ ${KEYLING_SANDBOX:-} == 1 ]]; then SANDBOX_ARGS=(--disable-sandbox); fi
 
 swift build --build-tests ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"}
 if [[ $ALL == 1 ]]; then exec swift test --skip-build "$@"; fi
-# DeleteGuard and ShellSandbox need sandbox-exec nesting or the real home folder; the other
+# DeleteGuard needs sandbox-exec, which can't nest; the other
 # skips need Touch ID or Google's adb, which a CI runner lacks.
 swift test --skip-build ${SANDBOX_ARGS[@]+"${SANDBOX_ARGS[@]}"} \
     --skip DeleteGuard \
-    --skip ShellSandbox \
     --skip testTheRealAdbPassesIfInstalled \
     --skip testAPolicyChangeKeepsTheIcon \
     --skip testExtraRuleUnderAHardDenyIsRefusedBeforeAnyPrompt \

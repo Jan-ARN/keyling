@@ -38,7 +38,7 @@ enum AgentServer {
             sessions.drain()
             alerts.tick()
             // ppid 1: whoever started it is gone; the app keeps its own agent for as long as it runs.
-            if Date().timeIntervalSince(started) > 30, getppid() == 1, AgentBrowser.running().isEmpty, grants.isIdle, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
+            if Date().timeIntervalSince(started) > 30, getppid() == 1, grants.isIdle, sessions.isEmpty, !broker.isBusy, alerts.isIdle, requestsRunning.isEmpty,
                !queue.hasWaiting { stop() }
         }
         sweep.resume()
@@ -211,13 +211,6 @@ enum AgentServer {
             requestsRunning.enter()
             defer { requestsRunning.leave() }
             response.value = try WebFill.fill(id: id, field: field, requested: request.pid, caller: peer.pid, inAgent: true)
-        case "browser":
-            if Callers.isSandboxed(pid: getpid()) { throw CLIError(sandboxedBrowser, kind: .needsUser) }
-            requestsRunning.enter()
-            defer { requestsRunning.leave() }
-            response.value = try AgentBrowser.launch(headless: request.headless ?? false)
-        case "browser-stop":
-            response.value = AgentBrowser.stopAll()
         case "queue-approve", "queue-reject":
             // The queue is the user's: an agent running `keyling queue` may neither approve nor reject
             // (rejecting needs no Touch ID, and could drop another session's work).
@@ -257,9 +250,6 @@ enum AgentServer {
         return response
     }
 
-    static let sandboxedBrowser = "Keyling's background agent was started from inside the sandbox, so Chrome can't start from it. "
-        + "Do not retry. Ask the user to run `keyling __stop-agent` in their own terminal with the Keyling app open, then try again."
-
     static let sandboxedQueue = "Keyling's background agent was started from inside the sandbox, so it can't change the GitHub queue; "
         + "nothing ran. Run `keyling __stop-agent` in your own terminal, then try again: Keyling starts a new agent."
 
@@ -268,7 +258,7 @@ enum AgentServer {
     static func mayRejectQueued(_ caller: CallerClass, peerArguments: [String]?) -> Bool {
         if caller == .human { return true }
         guard caller == .unknown, let argv = peerArguments, let zero = argv.first,
-              URL(fileURLWithPath: zero).lastPathComponent != ShellSandbox.executableName else { return false }
+              URL(fileURLWithPath: zero).lastPathComponent != LegacyHooks.shellName else { return false }
         return argv.dropFirst().first.map(isAppLaunchArgument) ?? true
     }
 

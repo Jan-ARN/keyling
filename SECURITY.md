@@ -14,32 +14,29 @@ reproduce it and which version (`keyling version`) you ran.
 
 | Threat | What it typically tries | What Keyling does |
 |---|---|---|
-| A prompt-injected or careless AI agent | delete a folder, read `~/.ssh` or a `.env`, push to a repo, change its own hooks | sandbox, delete guard, secret-file rules, gh policy |
+| A prompt-injected or careless AI agent | delete a folder, read `~/.ssh` or a `.env`, push to a repo, change its own hooks | delete guard hook, gh policy |
 | A malicious package or worm | steal tokens, create public repos, add hooks and autostart entries | stand-in tokens, write policy, Watch |
 | An infostealer | fake password dialog, keychain dump, cookie theft | Watch alerts, Touch ID on sealed secrets |
 | Someone with your GitHub account | swap a release build | signed release tags, a signature on every download |
 
 ## The layers
 
-1. **Sandbox.** In sandbox mode (the default), every Bash call from Claude Code runs under
-   `sandbox-exec`. Every child inherits it and nothing inside can lift it.
-   [Sandbox profile](docs/security/sandbox-profile.md)
-2. **Delete guard.** A hook previews each delete and asks you in plain words, unless git can
-   restore the files or the agent made them. Approving needs Touch ID and gives a one-time pass
-   for exactly those paths.
-3. **Secret files.** The sandbox refuses to read private keys, AWS credentials and `.env` files in
-   your code folders.
-4. **Prompt check.** A hook stops a prompt that contains a key before it reaches the model.
-5. **Sealed secrets and the proxy.** Tokens are sealed to a Secure Enclave key that needs your
+1. **Delete guard.** A Claude Code hook that runs before each Bash, Write, Edit, Read, Grep and
+   Glob call. It asks you, with Touch ID, before a call deletes a project, its git history or
+   something on your protected list, discards uncommitted work, changes Claude Code's settings,
+   hooks, MCP configs, shell startup files, LaunchAgents or Keyling, or reads a secret file.
+   It reads the words of each call, so it catches accidents and an agent doing the usual thing.
+   It is not a security boundary: a program that opens files itself gets past it.
+   [Protection](docs/protection.md)
+2. **Prompt check.** A hook stops a prompt that contains a key before it reaches the model.
+3. **Sealed secrets and the proxy.** Tokens are sealed to a Secure Enclave key that needs your
    fingerprint. The program gets a random stand-in; Keyling checks who is calling and what is
-   asked, then adds the real token. [Secrets and proxy](docs/security/secrets-and-proxy.md)
-6. **Watch.** The menu bar app looks for what stealers and worms do. It warns; it never blocks.
-   [Watch checks](docs/security/watch-checks.md)
-7. **Signed updates.** A release is offered only when its tag is signed by the maintainer's key,
+   asked, then adds the real token. This holds whatever the agent runs.
+   [Secrets and proxy](docs/security/secrets-and-proxy.md)
+4. **Watch.** The menu bar app looks for what stealers and worms do, and for changes to and opens
+   of files you watch. It warns; it never blocks. [Watch checks](docs/security/watch-checks.md)
+5. **Signed updates.** A release is offered only when its tag is signed by the maintainer's key,
    which is compiled into the app. [Update trust chain](docs/security/updates.md)
-
-Agents cannot change their own settings, hooks, MCP configs, shell startup files, LaunchAgents or
-Keyling itself from Bash. When Claude Code's Write or Edit tools try, the delete guard asks you first.
 
 ## What gh may do
 
@@ -94,15 +91,16 @@ a/b"). The full list:
   script in your terminal) can use that caller's approval through `keyling exec`. Notifications and the activity log are how you notice.
 - **Root or a kernel exploit.** The hardened runtime and Developer Mode staying off keep
   same-user debuggers out of Keyling's memory; root or a kernel exploit gets past that.
-- **Code you run yourself.** Repo files stay writable, so code an agent writes (a git hook, a
-  `package.json` script, a Makefile) can run outside the sandbox later when you run it.
-- **Claude Code's own Read, Grep and Glob tools, and MCP servers from `~/.claude.json` or a
-  plugin.** They run outside the sandbox; a repo's `.mcp.json` servers stay inside.
-  Close them with `permissions.deny` rules in Claude Code's settings.
+- **An agent's programs.** The delete guard checks the words of a call, not what runs. A script,
+  test, build or npm install script an agent starts runs with your rights and can delete, read
+  or change any file without naming it. So can an agent that hides a path in a variable or a
+  script it wrote first.
+- **Code you run yourself.** Code an agent writes in a repo (a git hook, a `package.json` script,
+  a Makefile) runs when you run it.
+- **MCP servers, browser tools and other agents.** MCP servers, WebFetch and the Chrome and
+  Firefox MCP tools are not checked, nor are agents other than Claude Code. A browser can open
+  `file://` URLs, so secret files are readable there.
 - **The network.** A file an allowed tool reads can still be sent anywhere.
-- **`keyling browser chrome`.** The Chrome it starts runs outside the sandbox. Anything that reaches
-  its DevTools port on localhost can open `file://` URLs, so secret files are readable there, like
-  through the Chrome and Firefox MCP tools.
 - **Fills that leak to same-user code.** A fill keeps a password out of the agent's transcript.
   The simulator pasteboard, the adb server and a web page's own field can still be read by a
   program that goes looking.
@@ -112,7 +110,8 @@ a/b"). The full list:
 - **Broad tokens.** A classic GitHub token reads every repo it can see. Use a fine-grained token with
   [these permissions](docs/secrets-and-gh.md#the-gh-token).
 - **Comments that trigger automation.** Allowed comments can start workflows or bots.
-- **A determined attacker on Watch.** Watch polls every 2 s, sees arguments, not file opens, and
+- **A determined attacker on Watch.** Watch polls every 2 s, sees arguments and the access times of
+  decoys and files you watch, not other file opens, and
   can be killed or fooled by renamed tools. It catches off-the-shelf stealers and worms, not a
   targeted attack.
 - **Same-user denial of service.** Malware can delete Keyling's files or kill it. That breaks

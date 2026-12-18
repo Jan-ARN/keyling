@@ -2,18 +2,15 @@
 import XCTest
 
 final class AgentRulesTests: XCTestCase {
-    func testRulesComeFromTheSandboxLists() {
+    func testRulesComeFromTheGuardLists() {
         let text = AgentRules.text()
         for guarded in SecretReads.guarded(codeFolders: CodeFolders.load()) {
             XCTAssertTrue(text.contains(guarded.title), guarded.title)
             XCTAssertTrue(text.contains(guarded.place), guarded.place)
         }
-        for command in ShellSandbox.gitWorkingTreeCommands { XCTAssertTrue(text.contains(command), command) }
-        for word in ShellSandbox.forcingGitWords { XCTAssertTrue(text.contains(" " + word), word) }
-        for program in ShellSandbox.refusedPrograms { XCTAssertTrue(text.contains(URL(fileURLWithPath: program).lastPathComponent), program) }
-        for file in ShellSandbox.protectedFiles { XCTAssertTrue(text.contains("~/" + file), file) }
+        for file in Protection.protectedFiles { XCTAssertTrue(text.contains("~/" + file), file) }
+        XCTAssertTrue(text.contains("keyling protect list"))
         XCTAssertTrue(text.contains("\(Int(DeleteGuard.popupTimeout)) s"))
-        XCTAssertTrue(text.contains("Operation not permitted"))
         XCTAssertTrue(text.contains("keyling notify"))
         XCTAssertTrue(text.contains("keyling status"))
         XCTAssertFalse(text.contains("\u{2014}"), "no em dashes")
@@ -26,7 +23,7 @@ final class AgentRulesTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         let rules = try XCTUnwrap(object["rules"] as? [[String: Any]])
         XCTAssertEqual(rules.compactMap { $0["id"] as? String },
-                       ["deletes", "git", "secret-files", "protected-files", "escape-programs", "github", "releases", "sealed-secrets", "browsers", "notify"])
+                       ["deletes", "git", "secret-files", "protected-files", "github", "releases", "sealed-secrets", "notify"])
         let keys = json.split(separator: "\n").compactMap { line -> String? in
             guard line.hasPrefix("  \""), let end = line.dropFirst(3).firstIndex(of: "\"") else { return nil }
             return String(line[line.index(line.startIndex, offsetBy: 3)..<end])
@@ -61,8 +58,8 @@ final class AgentRulesTests: XCTestCase {
     }
 
     func testAlertSettingsAreProtectedFromAgents() {
-        XCTAssertTrue(ShellSandbox.isProtected("/h/s/" + DiscordAlertSettings.fileName, home: "/h", support: "/h/s"))
-        XCTAssertFalse(ShellSandbox.isProtected("/h/s/" + AlertLedger.fileName, home: "/h", support: "/h/s"),
+        XCTAssertTrue(Protection.isProtected("/h/s/" + DiscordAlertSettings.fileName, home: "/h", support: "/h/s"))
+        XCTAssertFalse(Protection.isProtected("/h/s/" + AlertLedger.fileName, home: "/h", support: "/h/s"),
                        "the agent may run sandboxed and must keep its ledger")
     }
 }

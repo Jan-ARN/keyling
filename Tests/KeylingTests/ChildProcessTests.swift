@@ -29,6 +29,10 @@ final class ChildProcessTests: XCTestCase {
     /// A login shell that execs a script, as the updater's build runs; `-f` skips the rc files.
     /// SIGTERM to the group must reach the script's own trap.
     func testCancelReachesTheScriptsTrap() throws {
+        // With a terminal, `zsh -i` in its own process group stops on SIGTTOU before printing; the app has none.
+        let tty = open("/dev/tty", O_RDWR)
+        if tty >= 0 { close(tty) }
+        try XCTSkipIf(tty >= 0, "needs no controlling terminal: run it from CI or Keyling's session")
         let script = "trap 'print trapped; exit 0' TERM; print ready; while :; do sleep 0.1; done"
         let (lines, code) = try runAndStop(["/bin/zsh", "-f", "-i", "-c", #"exec "$@""#, "zsh", "/bin/zsh", "-c", script], grace: 3)
         XCTAssertTrue(lines.contains("trapped"), "\(lines)")

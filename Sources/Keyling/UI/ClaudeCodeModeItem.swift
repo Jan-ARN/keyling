@@ -4,10 +4,8 @@ import Foundation
 enum ClaudeCodeModeItem {
     static func row(_ mode: ClaudeSetup.Mode, codeFolders: [String]) -> MenuRow {
         switch mode {
-        case .sandbox:
-            MenuRow(title: "Claude Code: Sandbox", subtitle: codeFolders.map { "~/" + $0 }.joined(separator: ", "), symbol: "checkmark.shield")
-        case .popup:
-            MenuRow(title: "Claude Code: Popup Only", subtitle: "No sandbox", symbol: "shield")
+        case .on:
+            MenuRow(title: "Claude Code: Guarded", subtitle: codeFolders.map { "~/" + $0 }.joined(separator: ", "), symbol: "checkmark.shield")
         case .off:
             MenuRow(title: "Claude Code: Not Guarded", subtitle: "Run keyling setup claude", symbol: "exclamationmark.shield")
         }
